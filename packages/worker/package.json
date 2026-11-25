@@ -9,9 +9,11 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@hono/zod-validator": "^0.9.1",
     "argon2-wasm-edge": "^1.0.23",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.0"
+    "hono": "^4.13.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",

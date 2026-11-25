@@ -1,0 +1,141 @@
+import { zValidator } from "@hono/zod-validator";
+import { and, eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
+import { z } from "zod";
+import { hashPassword, verifyPassword } from "../auth/crypto";
+import { createSession, destroySession } from "../auth/session";
+import { createDb } from "../db/client";
+import { memberships, tenants, users } from "../db/schema";
+import {
+  SESSION_COOKIE,
+  clearedSessionCookie,
+  requireAuth,
+  sessionCookie,
+  type AppEnv,
+} from "../middleware/auth";
+
+const registerSchema = z.object({
+  email: z.email(),
+  name: z.string().trim().min(1).max(100),
+  password: z.string().min(8).max(128),
+});
+
+const loginSchema = z.object({
+  email: z.email(),
+  password: z.string().min(1).max(128),
+});
+
+const auth = new Hono<AppEnv>();
+
+auth.post("/register", zValidator("json", registerSchema), async (c) => {
+  const { email, name, password } = c.req.valid("json");
+  const db = createDb(c.env);
+
+  // First-user bootstrap: registration closes once any user exists.
+  const existing = await db.select({ id: users.id }).from(users).limit(1);
+  if (existing.length > 0) {
+    return c.json({ error: "registration_closed" }, 403);
+  }
+
+  const tenantId = crypto.randomUUID();
+  const userId = crypto.randomUUID();
+  const passwordHash = await hashPassword(password);
+
+  try {
+    await db.insert(tenants).values({ id: tenantId, name: `${name} 的团队` });
+    await db.insert(users).values({
+      id: userId,
+      tenantId,
+      email,
+      name,
+      passwordHash,
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId,
+      role: "tenant_admin",
+    });
+  } catch (err) {
+    // Concurrent first registrations racing on the same email: the unique
+    // constraint is the final arbiter.
+    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+      return c.json({ error: "email_taken" }, 409);
+    }
+    throw err;
+  }
+
+  const token = await createSession(c.env.SESSIONS, { userId, tenantId });
+  c.header("Set-Cookie", sessionCookie(token));
+  return c.json({
+    user: { id: userId, email, name, roles: ["tenant_admin"] },
+  });
+});
+
+auth.post("/login", zValidator("json", loginSchema), async (c) => {
+  const { email, password } = c.req.valid("json");
+  const db = createDb(c.env);
+
+  const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  const user = rows[0];
+
+  // Do not distinguish unknown email from wrong password.
+  const ok =
+    user !== undefined &&
+    user.status === "active" &&
+    (await verifyPassword(user.passwordHash, password));
+  if (!ok) {
+    return c.json({ error: "invalid_credentials" }, 401);
+  }
+
+  const token = await createSession(c.env.SESSIONS, {
+    userId: user.id,
+    tenantId: user.tenantId,
+  });
+  c.header("Set-Cookie", sessionCookie(token));
+  return c.json({
+    user: { id: user.id, email: user.email, name: user.name },
+  });
+});
+
+auth.post("/logout", requireAuth, async (c) => {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) {
+    await destroySession(c.env.SESSIONS, token);
+  }
+  c.header("Set-Cookie", clearedSessionCookie());
+  return c.json({ ok: true });
+});
+
+auth.get("/me", requireAuth, async (c) => {
+  const session = c.get("session");
+  const db = createDb(c.env);
+
+  const rows = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+  const user = rows[0];
+  if (!user || user.status !== "active") {
+    return c.json({ error: "unauthorized" }, 401);
+  }
+
+  const roleRows = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.userId, session.userId),
+        eq(memberships.tenantId, session.tenantId),
+      ),
+    );
+
+  return c.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      roles: roleRows.map((r) => r.role),
+    },
+  });
+});
+
+export default auth;
