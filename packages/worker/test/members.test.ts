@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
@@ -495,6 +495,80 @@ describe("member invitation and management", () => {
 
     const stillActive = await fetchMembers("/members", { cookie: adminCookie });
     expect(stillActive.status).toBe(200);
+  });
+
+  it("allows disabling one of two active tenant admins, then blocks the last", async () => {
+    await makeUser("admin2@example.com", "tenant_admin");
+    const db = createDb(env as Env);
+    const admin2 = await db.select().from(users).where(eq(users.email, "admin2@example.com"));
+    const admin1 = await db.select().from(users).where(eq(users.email, "admin@example.com"));
+
+    const first = await fetchMembers(`/members/${admin2[0].id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ id: admin2[0].id, status: "disabled" });
+
+    const second = await fetchMembers(`/members/${admin1[0].id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(second.status).toBe(409);
+    expect(await second.json()).toEqual({ error: "last_admin" });
+  });
+
+  it("concurrent disables of the last two admins leave exactly one active", async () => {
+    // Reach a state with exactly two active tenant-level tenant_admins:
+    // admin@example.com is currently the sole one, so add admin3, retire
+    // admin@example.com, then add admin4.
+    const admin3Cookie = await makeUser("admin3@example.com", "tenant_admin");
+    const db = createDb(env as Env);
+    const admin1 = await db.select().from(users).where(eq(users.email, "admin@example.com"));
+    await makeUser("admin4@example.com", "tenant_admin");
+    const admin3 = await db.select().from(users).where(eq(users.email, "admin3@example.com"));
+    const admin4 = await db.select().from(users).where(eq(users.email, "admin4@example.com"));
+
+    const retireFirst = await fetchMembers(`/members/${admin1[0].id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(retireFirst.status).toBe(200);
+
+    const disable = (userId: string, cookie: string) =>
+      fetchMembers(`/members/${userId}`, {
+        method: "PATCH",
+        cookie,
+        body: JSON.stringify({ status: "disabled" }),
+      });
+    const [r1, r2] = await Promise.all([
+      disable(admin3[0].id, admin3Cookie),
+      disable(admin4[0].id, `re_session=${await createSession(env.SESSIONS, { userId: admin4[0].id, tenantId })}`),
+    ]);
+    // Exactly one disable must win. The loser is 409 when it reached the
+    // guard, or 401 when the local D1 runtime serialized the winner's commit
+    // before the loser's auth check; the atomic conditional UPDATE is what
+    // guarantees the race can never leave zero active admins.
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses[0]).toBe(200);
+    expect([401, 409]).toContain(statuses[1]);
+
+    const admins = await db
+      .select({ id: users.id, status: users.status })
+      .from(users)
+      .innerJoin(memberships, eq(memberships.userId, users.id))
+      .where(
+        and(
+          eq(memberships.role, "tenant_admin"),
+          isNull(memberships.projectId),
+          eq(users.tenantId, tenantId),
+        ),
+      );
+    expect(admins.filter((a) => a.status === "active")).toHaveLength(1);
+    expect(admins).toHaveLength(4);
   });
 
   it("serves the role enum to any authenticated user", async () => {
