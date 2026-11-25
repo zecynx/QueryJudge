@@ -1,0 +1,81 @@
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./api/client", () => ({
+  api: vi.fn(),
+}));
+
+import { api } from "./api/client";
+import { requireAuthGuard } from "./router";
+import { useAuthStore } from "./stores/auth";
+
+const apiMock = vi.mocked(api);
+
+function to(path: string) {
+  return { path, fullPath: path } as never;
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia());
+  apiMock.mockReset();
+});
+
+describe("requireAuthGuard", () => {
+  it("allows navigation when /me succeeds", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["tenant_admin"] },
+    });
+
+    await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toBe(true);
+    expect(apiMock).toHaveBeenCalledWith("/api/auth/me");
+  });
+
+  it("redirects to /setup when there are no users yet", async () => {
+    apiMock
+      .mockRejectedValueOnce(new Error("401"))
+      .mockResolvedValueOnce({ needsSetup: true });
+
+    await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toEqual({
+      path: "/setup",
+    });
+  });
+
+  it("redirects to /login with a redirect query when logged out", async () => {
+    apiMock
+      .mockRejectedValueOnce(new Error("401"))
+      .mockResolvedValueOnce({ needsSetup: false });
+
+    await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toEqual({
+      path: "/login",
+      query: { redirect: "/projects" },
+    });
+  });
+
+  it("always allows /login and /setup", async () => {
+    await expect(requireAuthGuard(to("/login"), {} as never, {} as never)).resolves.toBe(true);
+    await expect(requireAuthGuard(to("/setup"), {} as never, {} as never)).resolves.toBe(true);
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it("sees a fresh login within the same tab (negative cache is reset)", async () => {
+    // First navigation: unauthenticated, negative result cached.
+    apiMock
+      .mockRejectedValueOnce(new Error("401"))
+      .mockResolvedValueOnce({ needsSetup: false });
+    await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toEqual({
+      path: "/login",
+      query: { redirect: "/projects" },
+    });
+
+    // User logs in: /me must be re-fetched and navigation must pass.
+    const store = useAuthStore();
+    apiMock
+      .mockResolvedValueOnce({ user: { id: "u1", email: "a@b.com", name: "A" } })
+      .mockResolvedValueOnce({
+        user: { id: "u1", email: "a@b.com", name: "A", roles: ["tenant_admin"] },
+      });
+    await store.login("a@b.com", "password123");
+
+    await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toBe(true);
+  });
+});

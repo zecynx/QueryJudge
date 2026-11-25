@@ -32,6 +32,18 @@ function postAuth(path: string, body: unknown): Promise<Response> {
   });
 }
 
+describe("setup status", () => {
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  });
+
+  it("returns needsSetup true while the users table is empty", async () => {
+    const res = await SELF.fetch(`${BASE}/api/setup/status`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ needsSetup: true });
+  });
+});
+
 describe("auth routes", () => {
   let cookie: string;
 
@@ -91,6 +103,12 @@ describe("auth routes", () => {
       headers: { cookie: cookie2 },
     });
     expect(me3.status).toBe(200);
+  });
+
+  it("returns needsSetup false once a user exists", async () => {
+    const res = await SELF.fetch(`${BASE}/api/setup/status`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ needsSetup: false });
   });
 
   it("sets the session cookie with the required attributes", async () => {
