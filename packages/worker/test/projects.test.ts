@@ -1,0 +1,199 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
+import { createDb } from "../src/db/client";
+import { memberships, tenants, users, type MembershipRole } from "../src/db/schema";
+import type { Env } from "../src/env";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+
+function sessionCookieOf(res: Response): string {
+  const setCookie = res.headers.get("set-cookie");
+  expect(setCookie).not.toBeNull();
+  return setCookie!.split(";")[0];
+}
+
+async function fetchProjects(
+  path: string,
+  init: RequestInit & { cookie?: string } = {},
+): Promise<Response> {
+  const { cookie, ...rest } = init;
+  return SELF.fetch(`${BASE}/api/projects${path}`, {
+    ...rest,
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { cookie } : {}),
+    },
+  });
+}
+
+describe("project CRUD with tenant scoping", () => {
+  let adminCookie: string;
+  let raterCookie: string;
+  let otherTenantCookie: string;
+  let tenantId: string;
+
+  /** Inserts a user + tenant-level membership directly and returns its
+   * session cookie (Task 7's member-invite API does not exist yet). */
+  async function makeUser(email: string, role: MembershipRole): Promise<string> {
+    const db = createDb(env as Env);
+    const userId = crypto.randomUUID();
+    await db.insert(users).values({
+      id: userId,
+      tenantId,
+      email,
+      name: email,
+      passwordHash: "unused",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId,
+      role,
+    });
+    const token = await createSession(env.SESSIONS, { userId, tenantId });
+    return `re_session=${token}`;
+  }
+
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    const res = await SELF.fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "admin@example.com",
+        name: "Admin",
+        password: "password123",
+      }),
+    });
+    expect(res.status).toBe(200);
+    adminCookie = sessionCookieOf(res);
+
+    const db = createDb(env as Env);
+    const rows = await db
+      .select({ tenantId: users.tenantId })
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    tenantId = rows[0].tenantId;
+
+    raterCookie = await makeUser("rater@example.com", "rater");
+
+    // A user in a different tenant, to prove id-guessing yields 404.
+    const otherTenantId = crypto.randomUUID();
+    const otherUserId = crypto.randomUUID();
+    await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
+    await db.insert(users).values({
+      id: otherUserId,
+      tenantId: otherTenantId,
+      email: "other@example.com",
+      name: "Other",
+      passwordHash: "unused",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: otherUserId,
+      tenantId: otherTenantId,
+      role: "tenant_admin",
+    });
+    const token = await createSession(env.SESSIONS, {
+      userId: otherUserId,
+      tenantId: otherTenantId,
+    });
+    otherTenantCookie = `re_session=${token}`;
+  });
+
+  it("returns 401 unauthorized without a session", async () => {
+    const res = await fetchProjects("");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("returns 403 forbidden when a rater tries to create a project", async () => {
+    const res = await fetchProjects("", {
+      method: "POST",
+      cookie: raterCookie,
+      body: JSON.stringify({ name: "nope" }),
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("supports the full admin flow: create → list → get → patch → delete", async () => {
+    const created = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "搜索相关性" }),
+    });
+    expect(created.status).toBe(201);
+    const project = (await created.json()) as { id: string; name: string };
+    expect(project).toMatchObject({ name: "搜索相关性" });
+    expect(project.id).toEqual(expect.any(String));
+
+    const list = await fetchProjects("", { cookie: adminCookie });
+    expect(list.status).toBe(200);
+    const listBody = (await list.json()) as { projects: Array<{ id: string; name: string }> };
+    expect(listBody.projects).toContainEqual(
+      expect.objectContaining({ id: project.id, name: "搜索相关性" }),
+    );
+
+    const got = await fetchProjects(`/${project.id}`, { cookie: adminCookie });
+    expect(got.status).toBe(200);
+    expect(await got.json()).toMatchObject({ id: project.id, name: "搜索相关性" });
+
+    const patched = await fetchProjects(`/${project.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "搜索相关性 v2" }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      id: project.id,
+      name: "搜索相关性 v2",
+    });
+
+    const deleted = await fetchProjects(`/${project.id}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(deleted.status).toBe(200);
+
+    const after = await fetchProjects(`/${project.id}`, { cookie: adminCookie });
+    expect(after.status).toBe(404);
+    expect(await after.json()).toEqual({ error: "not_found" });
+  });
+
+  it("returns 404 (not 403) for a project id owned by another tenant", async () => {
+    const created = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "tenant-a-secret" }),
+    });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+
+    const res = await fetchProjects(`/${id}`, { cookie: otherTenantCookie });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+
+    // The other tenant's list must not leak it either.
+    const list = await fetchProjects("", { cookie: otherTenantCookie });
+    const listBody = (await list.json()) as { projects: Array<{ id: string }> };
+    expect(listBody.projects.map((p) => p.id)).not.toContain(id);
+  });
+});
