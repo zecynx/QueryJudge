@@ -9,6 +9,7 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "argon2-wasm-edge": "^1.0.23",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.0"
   },
@@ -16,7 +17,6 @@
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261125.1",
     "drizzle-kit": "^0.31.11",
-    "hash-wasm": "^4.13.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.168.0"
