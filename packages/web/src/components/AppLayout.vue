@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
+
+import { useAuthStore } from "../stores/auth";
+
+const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
+
+// Menu hiding is UX only; the API enforces roles (403) regardless.
+const isTenantAdmin = computed(() => (auth.user?.roles ?? []).includes("tenant_admin"));
+
+async function onLogout(): Promise<void> {
+  await auth.logout().catch(() => undefined);
+  await router.replace("/login");
+}
+</script>
+
+<template>
+  <el-container class="app-layout">
+    <el-aside width="220px" class="app-aside">
+      <div class="app-brand">{{ t("layout.brand") }}</div>
+      <el-menu :default-active="route.path" router class="app-menu">
+        <el-menu-item index="/projects">{{ t("layout.navProjects") }}</el-menu-item>
+        <el-menu-item v-if="isTenantAdmin" index="/members">
+          {{ t("layout.navMembers") }}
+        </el-menu-item>
+      </el-menu>
+      <div class="app-aside-footer">
+        <div class="app-user">
+          <div class="app-user-name">{{ auth.user?.name }}</div>
+          <div class="app-user-email">{{ auth.user?.email }}</div>
+        </div>
+        <el-button class="logout-button" @click="onLogout">{{ t("layout.logout") }}</el-button>
+      </div>
+    </el-aside>
+    <el-main class="app-main">
+      <router-view />
+    </el-main>
+  </el-container>
+</template>
+
+<style scoped>
+.app-layout {
+  min-height: 100vh;
+}
+.app-aside {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #e4e7ed;
+  background: #fff;
+}
+.app-brand {
+  padding: 16px;
+  font-size: 16px;
+  font-weight: 600;
+  border-bottom: 1px solid #e4e7ed;
+}
+.app-menu {
+  flex: 1;
+  border-right: none;
+}
+.app-aside-footer {
+  padding: 16px;
+  border-top: 1px solid #e4e7ed;
+}
+.app-user {
+  margin-bottom: 8px;
+}
+.app-user-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+.app-user-email {
+  font-size: 12px;
+  color: #909399;
+  word-break: break-all;
+}
+.logout-button {
+  width: 100%;
+}
+.app-main {
+  background: #f5f7fa;
+}
+</style>

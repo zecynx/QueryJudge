@@ -1,8 +1,10 @@
-import { defineComponent, h } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import type { NavigationGuard } from "vue-router";
 
+import AppLayout from "./components/AppLayout.vue";
 import LoginPage from "./pages/LoginPage.vue";
+import MembersPage from "./pages/MembersPage.vue";
+import ProjectsPage from "./pages/ProjectsPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
 
@@ -22,18 +24,20 @@ export const requireAuthGuard: NavigationGuard = async (to) => {
   return { path: "/login", query: { redirect: to.fullPath } };
 };
 
-// Tasks 10+ mount real pages onto these routes.
-const stub = (name: string) =>
-  defineComponent({ name, setup: () => () => h("div", { class: "route-stub" }) });
-
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: "/", redirect: "/projects" },
     { path: "/login", component: LoginPage },
     { path: "/setup", component: SetupPage },
-    { path: "/projects", component: stub("ProjectsPage") },
-    { path: "/members", component: stub("MembersPage") },
+    {
+      path: "/",
+      component: AppLayout,
+      children: [
+        { path: "projects", component: ProjectsPage },
+        { path: "members", component: MembersPage },
+      ],
+    },
   ],
 });
 
