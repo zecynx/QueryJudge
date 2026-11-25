@@ -76,7 +76,7 @@ pnpm --filter web build && pnpm --filter worker deploy
 ### CI/CD
 
 - push / PR：运行 `pnpm -r test` 与 `pnpm --filter web build`（`.github/workflows/ci.yml`）。
-- 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行 测试 → 前端构建 → `wrangler deploy`；未配置 secrets 时部署 job 自动跳过。
+- 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行 测试 → 前端构建 → `wrangler deploy`；未配置 secrets 时部署步骤自动跳过。
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
@@ -85,8 +85,8 @@ git tag v0.1.0 && git push origin v0.1.0
 ## M1 功能清单
 
 - **首个用户引导**：`GET /api/setup/status` 暴露是否待初始化；首个注册用户自动成为租户管理员（tenant_admin），之后公开注册关闭
-- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；KV session（随机 256-bit token，7 天滑动过期，滑动续期）
-- **成员管理**：租户管理员邀请成员、调整角色（tenant_admin / project_manager / rater / arbitrator）、重置成员密码；`GET /api/roles/available`
+- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；KV session（随机 256-bit token，7 天滑动过期，按小时节流续期）
+- **成员管理**：租户管理员邀请成员、邀请时分配角色（tenant_admin / project_manager / rater / arbitrator）、重置成员密码；`GET /api/roles/available`
 - **项目管理**：项目 CRUD，写操作按角色门禁（tenant_admin / project_manager）
 - **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
 - **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
