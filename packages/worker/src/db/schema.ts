@@ -9,7 +9,7 @@ import {
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch() * 1000)`);
+    .default(sql`(unixepoch())`);
 
 export const tenants = sqliteTable("tenants", {
   id: text("id").primaryKey(),

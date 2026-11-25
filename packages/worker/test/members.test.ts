@@ -159,6 +159,37 @@ describe("member invitation and management", () => {
     });
   });
 
+  it("stores createdAt in seconds for default-reliant inserts (regression)", async () => {
+    const invited = await fetchMembers("/members", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        email: "timestamp@example.com",
+        name: "Timestamp",
+        role: "rater",
+      }),
+    });
+    expect(invited.status).toBe(201);
+
+    // GET /api/auth/me does not include createdAt, so assert via the list.
+    const list = await fetchMembers("/members", { cookie: adminCookie });
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as {
+      members: Array<{ email: string; createdAt: string }>;
+    };
+
+    const now = Date.now();
+    for (const email of ["timestamp@example.com", "admin@example.com"]) {
+      const member = body.members.find((m) => m.email === email);
+      expect(member, `member ${email} in list`).toBeDefined();
+      const createdAt = new Date(member!.createdAt);
+      expect(createdAt.getTime()).not.toBeNaN();
+      // A milliseconds-in-seconds-column bug reads back as year ~56000.
+      expect(createdAt.getTime()).toBeGreaterThan(now - 60_000);
+      expect(createdAt.getTime()).toBeLessThanOrEqual(now);
+    }
+  });
+
   it("returns 409 email_taken when inviting an existing email", async () => {
     const res = await fetchMembers("/members", {
       method: "POST",
