@@ -6,6 +6,7 @@ compatibility_date = "2025-10-01"
 binding = "DB"
 database_name = "relevance-evaluation"
 database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
