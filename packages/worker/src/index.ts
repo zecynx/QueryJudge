@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
 import { createDb } from "./db/client";
-import { users } from "./db/schema";
+import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import membersRoutes from "./routes/members";
 import projectsRoutes from "./routes/projects";
@@ -18,7 +18,7 @@ app.get("/api/health", (c) => c.json({ ok: true }));
 // Public: tells the frontend whether first-user setup is still open.
 app.get("/api/setup/status", async (c) => {
   const db = createDb(c.env);
-  const rows = await db.select({ id: users.id }).from(users).limit(1);
+  const rows = await db.select({ id: setupState.id }).from(setupState).limit(1);
   return c.json({ needsSetup: rows.length === 0 });
 });
 

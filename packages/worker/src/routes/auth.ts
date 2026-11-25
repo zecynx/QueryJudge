@@ -6,7 +6,7 @@ import { z } from "zod";
 import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createSession, destroySession } from "../auth/session";
 import { createDb } from "../db/client";
-import { memberships, tenants, users } from "../db/schema";
+import { memberships, setupState, tenants, users } from "../db/schema";
 import {
   SESSION_COOKIE,
   clearedSessionCookie,
@@ -32,8 +32,9 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const { email, name, password } = c.req.valid("json");
   const db = createDb(c.env);
 
-  // First-user bootstrap: registration closes once any user exists.
-  const existing = await db.select({ id: users.id }).from(users).limit(1);
+  // First-user bootstrap: the sentinel closes registration and its primary
+  // key arbitrates every concurrent attempt, regardless of email.
+  const existing = await db.select({ id: setupState.id }).from(setupState).limit(1);
   if (existing.length > 0) {
     return c.json({ error: "registration_closed" }, 403);
   }
@@ -43,25 +44,31 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const passwordHash = await hashPassword(password);
 
   try {
-    await db.insert(tenants).values({ id: tenantId, name: `${name} 的团队` });
-    await db.insert(users).values({
-      id: userId,
-      tenantId,
-      email,
-      name,
-      passwordHash,
-    });
-    await db.insert(memberships).values({
-      id: crypto.randomUUID(),
-      userId,
-      tenantId,
-      role: "tenant_admin",
-    });
+    await db.batch([
+      db.insert(setupState).values({ id: "bootstrap" }),
+      db.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
+      db.insert(users).values({
+        id: userId,
+        tenantId,
+        email,
+        name,
+        passwordHash,
+      }),
+      db.insert(memberships).values({
+        id: crypto.randomUUID(),
+        userId,
+        tenantId,
+        role: "tenant_admin",
+      }),
+    ]);
   } catch (err) {
-    // Concurrent first registrations racing on the same email: the unique
-    // constraint is the final arbiter.
     if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
-      return c.json({ error: "email_taken" }, 409);
+      if (err.message.includes("setup_state.id")) {
+        return c.json({ error: "bootstrap_conflict" }, 409);
+      }
+      if (err.message.includes("users.email")) {
+        return c.json({ error: "email_taken" }, 409);
+      }
     }
     throw err;
   }

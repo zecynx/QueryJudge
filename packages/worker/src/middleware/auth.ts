@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
-import { readSession, type SessionData } from "../auth/session";
+import { readSessionWithRenewal, type SessionReadResult } from "../auth/session";
 import { createDb } from "../db/client";
 import { memberships, type MembershipRole } from "../db/schema";
 import type { Env } from "../env";
@@ -41,17 +41,20 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return unauthorized(c);
   }
 
-  let session: SessionData | null = null;
+  let result: SessionReadResult | null = null;
   try {
-    session = await readSession(c.env.SESSIONS, token);
+    result = await readSessionWithRenewal(c.env.SESSIONS, token);
   } catch {
     return unauthorized(c);
   }
-  if (!session) {
+  if (!result) {
     return unauthorized(c);
   }
 
-  c.set("session", session);
+  if (result.renewed) {
+    c.header("Set-Cookie", sessionCookie(token));
+  }
+  c.set("session", result.session);
   await next();
 });
 

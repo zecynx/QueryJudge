@@ -125,6 +125,38 @@ describe("auth routes", () => {
     expect(setCookie).toContain("Max-Age=604800");
   });
 
+  it("refreshes the cookie only when a throttled session renewal succeeds", async () => {
+    const login = await postAuth("/login", {
+      email: "admin@example.com",
+      password: "password123",
+    });
+    expect(login.status).toBe(200);
+    const cookie = sessionCookieOf(login);
+    const token = cookie.split("=")[1];
+    const key = `sess:${token}`;
+
+    const fresh = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { cookie },
+    });
+    expect(fresh.status).toBe(200);
+    expect(fresh.headers.get("set-cookie")).toBeNull();
+
+    const stored = JSON.parse((await env.SESSIONS.get(key))!) as {
+      userId: string;
+      tenantId: string;
+      lastRenewedAt?: number;
+    };
+    stored.lastRenewedAt = Date.now() - 3_600_001;
+    await env.SESSIONS.put(key, JSON.stringify(stored), { expirationTtl: 604800 });
+
+    const renewed = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { cookie },
+    });
+    expect(renewed.status).toBe(200);
+    expect(renewed.headers.get("set-cookie")).toContain(`${cookie};`);
+    expect(renewed.headers.get("set-cookie")).toContain("Max-Age=604800");
+  });
+
   it("rejects a second registration with 403 registration_closed", async () => {
     const res = await postAuth("/register", {
       email: "other@example.com",

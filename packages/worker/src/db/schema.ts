@@ -11,6 +11,11 @@ const createdAt = () =>
     .notNull()
     .default(sql`(unixepoch())`);
 
+export const setupState = sqliteTable("setup_state", {
+  id: text("id").primaryKey(),
+  createdAt: createdAt(),
+});
+
 export const tenants = sqliteTable("tenants", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

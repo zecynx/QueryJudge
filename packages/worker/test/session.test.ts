@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSession,
   destroySession,
@@ -12,6 +12,43 @@ const sampleSession: SessionData = {
   userId: "user-123",
   tenantId: "tenant-456",
 };
+
+const NOW = 1_800_000_000_000;
+
+function makeFakeKv() {
+  let value: string | null = null;
+  let writes = 0;
+  let failWrites = false;
+
+  const kv = {
+    get: async () => value,
+    put: async (_key: string, nextValue: string) => {
+      writes += 1;
+      if (failWrites) throw new Error("KV write limit exceeded");
+      value = nextValue;
+    },
+    delete: async () => {
+      value = null;
+    },
+  } as unknown as KVNamespace;
+
+  return {
+    kv,
+    get value() {
+      return value;
+    },
+    get writes() {
+      return writes;
+    },
+    set failWrites(next: boolean) {
+      failWrites = next;
+    },
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("session service", () => {
   it("creates a session and reads it back", async () => {
@@ -55,17 +92,40 @@ describe("session service", () => {
     expect(metadata.metadata).toBeNull();
   });
 
-  it("renews TTL on read (sliding expiration)", async () => {
-    const token = await createSession(env.SESSIONS, sampleSession);
-    const key = `sess:${token}`;
+  it("does not rewrite a session younger than one hour", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const fake = makeFakeKv();
+    const token = await createSession(fake.kv, sampleSession);
+    expect(fake.writes).toBe(1);
 
-    const before = await env.SESSIONS.getWithMetadata(key);
-    expect(before.value).not.toBeNull();
+    await expect(readSession(fake.kv, token)).resolves.toEqual(sampleSession);
+    expect(fake.writes).toBe(1);
+  });
 
-    // Read should trigger a put that resets the expiration.
-    await readSession(env.SESSIONS, token);
+  it("renews a session older than one hour and advances lastRenewedAt", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const fake = makeFakeKv();
+    const token = await createSession(fake.kv, sampleSession);
 
-    const after = await env.SESSIONS.getWithMetadata(key);
-    expect(after.value).not.toBeNull();
+    clock.mockReturnValue(NOW + 3_600_001);
+    await expect(readSession(fake.kv, token)).resolves.toEqual(sampleSession);
+
+    expect(fake.writes).toBe(2);
+    expect(JSON.parse(fake.value!)).toMatchObject({
+      ...sampleSession,
+      lastRenewedAt: NOW + 3_600_001,
+    });
+  });
+
+  it("still returns the session when a due renewal write fails", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fake = makeFakeKv();
+    const token = await createSession(fake.kv, sampleSession);
+    fake.failWrites = true;
+
+    clock.mockReturnValue(NOW + 3_600_001);
+    await expect(readSession(fake.kv, token)).resolves.toEqual(sampleSession);
+    expect(fake.writes).toBe(2);
   });
 });
