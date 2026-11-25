@@ -17,6 +17,11 @@ function post(path: string, body: unknown): Promise<unknown> {
   });
 }
 
+/** Monotonic sequence for /me requests. A response (success or failure)
+ * whose sequence is no longer current is stale — e.g. a slow pre-login
+ * /me resolving after a fresh login — and must not clobber newer state. */
+let meRequestSeq = 0;
+
 export const useAuthStore = defineStore("auth", {
   state: () => ({
     user: null as AuthUser | null,
@@ -39,10 +44,13 @@ export const useAuthStore = defineStore("auth", {
      * truth for the user and their roles after any auth change (the login
      * response does not include roles). */
     async refreshUser(): Promise<void> {
+      const seq = ++meRequestSeq;
       try {
         const res = await api<{ user: AuthUser }>("/api/auth/me");
+        if (seq !== meRequestSeq) return;
         this.user = res.user;
       } catch {
+        if (seq !== meRequestSeq) return;
         this.user = null;
       }
       this.checked = true;
@@ -59,6 +67,9 @@ export const useAuthStore = defineStore("auth", {
     },
 
     async logout(): Promise<void> {
+      // Invalidate any in-flight /me so its late resolution cannot
+      // resurrect the user after logout.
+      meRequestSeq += 1;
       await api("/api/auth/logout", { method: "POST" });
       this.user = null;
       this.checked = true;

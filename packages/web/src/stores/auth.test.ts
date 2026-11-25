@@ -74,6 +74,54 @@ describe("auth store", () => {
     expect(store.user).toBeNull();
   });
 
+  it("ignores a stale in-flight /me that resolves after login", async () => {
+    // Guard fires /me #1 on a slow network; it stays in flight while the
+    // user logs in. /me #2 (from login's refreshUser) resolves first with
+    // the user; the late /me #1 failure must not clear them.
+    let rejectMe1!: (err: Error) => void;
+    const me1 = new Promise<never>((_resolve, reject) => {
+      rejectMe1 = reject;
+    });
+    apiMock
+      .mockImplementationOnce(() => me1) // /me #1 (fetchMe)
+      .mockResolvedValueOnce({ ok: true }) // login POST
+      .mockResolvedValueOnce(ME); // /me #2 (refreshUser)
+
+    const store = useAuthStore();
+    const guardPromise = store.fetchMe();
+    await store.login("admin@example.com", "password123");
+    expect(store.user).toEqual(ME.user);
+
+    rejectMe1(new Error("401"));
+    await guardPromise;
+
+    expect(store.user).toEqual(ME.user);
+    expect(store.checked).toBe(true);
+  });
+
+  it("logout invalidates an in-flight /me so it cannot resurrect the user", async () => {
+    // /me is in flight when logout runs; its late success must not restore
+    // the user after the session is destroyed.
+    let resolveMe1!: (value: unknown) => void;
+    const me1 = new Promise((resolve) => {
+      resolveMe1 = resolve;
+    });
+    apiMock
+      .mockImplementationOnce(() => me1) // /me #1 (fetchMe)
+      .mockResolvedValueOnce({ ok: true }); // logout POST
+
+    const store = useAuthStore();
+    const guardPromise = store.fetchMe();
+    await store.logout();
+    expect(store.user).toBeNull();
+
+    resolveMe1(ME);
+    await guardPromise;
+
+    expect(store.user).toBeNull();
+    expect(store.checked).toBe(true);
+  });
+
   it("register posts the setup form, then refreshes the user from /me", async () => {
     apiMock.mockResolvedValueOnce({ user: ME.user }).mockResolvedValueOnce(ME);
 
