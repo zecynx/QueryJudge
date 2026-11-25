@@ -1,6 +1,5 @@
 .worktrees/
 node_modules/
 dist/
-!packages/web/dist/
 .wrangler/
 *.log
