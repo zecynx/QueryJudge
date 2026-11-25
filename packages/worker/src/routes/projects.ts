@@ -86,37 +86,42 @@ app.get("/:id", async (c) => {
   return c.json(serialize(row));
 });
 
-app.patch("/:id", zValidator("json", patchSchema), async (c) => {
-  const db = createDb(c.env);
-  const id = c.req.param("id");
-  const tenantId = c.get("tenantId");
+app.patch(
+  "/:id",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("json", patchSchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const id = c.req.param("id");
+    const tenantId = c.get("tenantId");
 
-  const existing = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)));
-  if (existing.length === 0) {
-    return c.json({ error: "not_found" }, 404);
-  }
+    const existing = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)));
+    if (existing.length === 0) {
+      return c.json({ error: "not_found" }, 404);
+    }
 
-  const body = c.req.valid("json");
-  const patch: Partial<Project> = {};
-  if (body.name !== undefined) patch.name = body.name;
-  if (body.gradingConfig !== undefined)
-    patch.gradingConfig = JSON.stringify(body.gradingConfig);
-  if (body.fingerprintFields !== undefined)
-    patch.fingerprintFields = JSON.stringify(body.fingerprintFields);
-  if (body.dispatchConfig !== undefined)
-    patch.dispatchConfig = JSON.stringify(body.dispatchConfig);
-  if (body.qcConfig !== undefined) patch.qcConfig = JSON.stringify(body.qcConfig);
+    const body = c.req.valid("json");
+    const patch: Partial<Project> = {};
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.gradingConfig !== undefined)
+      patch.gradingConfig = JSON.stringify(body.gradingConfig);
+    if (body.fingerprintFields !== undefined)
+      patch.fingerprintFields = JSON.stringify(body.fingerprintFields);
+    if (body.dispatchConfig !== undefined)
+      patch.dispatchConfig = JSON.stringify(body.dispatchConfig);
+    if (body.qcConfig !== undefined) patch.qcConfig = JSON.stringify(body.qcConfig);
 
-  await db.update(projects).set(patch).where(eq(projects.id, id));
+    await db.update(projects).set(patch).where(eq(projects.id, id));
 
-  const rows = await db.select().from(projects).where(eq(projects.id, id));
-  return c.json(serialize(rows[0]));
-});
+    const rows = await db.select().from(projects).where(eq(projects.id, id));
+    return c.json(serialize(rows[0]));
+  },
+);
 
-app.delete("/:id", async (c) => {
+app.delete("/:id", requireRole("tenant_admin", "project_manager"), async (c) => {
   const db = createDb(c.env);
   const result = await db
     .delete(projects)

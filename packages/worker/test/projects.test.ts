@@ -124,14 +124,49 @@ describe("project CRUD with tenant scoping", () => {
     expect(await res.json()).toEqual({ error: "unauthorized" });
   });
 
-  it("returns 403 forbidden when a rater tries to create a project", async () => {
-    const res = await fetchProjects("", {
+  it("returns 403 forbidden when a rater tries to create, patch, or delete a project", async () => {
+    const created = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "rater-target" }),
+    });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+
+    const postRes = await fetchProjects("", {
       method: "POST",
       cookie: raterCookie,
       body: JSON.stringify({ name: "nope" }),
     });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "forbidden" });
+    expect(postRes.status).toBe(403);
+    expect(await postRes.json()).toEqual({ error: "forbidden" });
+
+    const patchRes = await fetchProjects(`/${id}`, {
+      method: "PATCH",
+      cookie: raterCookie,
+      body: JSON.stringify({ name: "hijacked" }),
+    });
+    expect(patchRes.status).toBe(403);
+    expect(await patchRes.json()).toEqual({ error: "forbidden" });
+
+    const deleteRes = await fetchProjects(`/${id}`, {
+      method: "DELETE",
+      cookie: raterCookie,
+    });
+    expect(deleteRes.status).toBe(403);
+    expect(await deleteRes.json()).toEqual({ error: "forbidden" });
+
+    // The rater's attempts must have left the project untouched.
+    const got = await fetchProjects(`/${id}`, { cookie: adminCookie });
+    expect(got.status).toBe(200);
+    expect(await got.json()).toMatchObject({ id, name: "rater-target" });
+
+    // Clean up the fixture project.
+    const deleted = await fetchProjects(`/${id}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(deleted.status).toBe(200);
   });
 
   it("supports the full admin flow: create → list → get → patch → delete", async () => {
