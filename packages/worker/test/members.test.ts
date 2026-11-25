@@ -2,10 +2,16 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
-import { memberships, users, type MembershipRole } from "../src/db/schema";
+import {
+  memberships,
+  projects,
+  tenants,
+  users,
+  type MembershipRole,
+} from "../src/db/schema";
 import type { Env } from "../src/env";
 
 declare global {
@@ -54,11 +60,17 @@ describe("member invitation and management", () => {
   let adminCookie: string;
   let raterCookie: string;
   let tenantId: string;
+  let otherTenantUserId: string;
+  let otherTenantProjectId: string;
 
   /** Inserts a user + tenant-level membership directly and returns its
    * session cookie, so we have a non-admin caller before the invite API
    * has created anyone. */
-  async function makeUser(email: string, role: MembershipRole): Promise<string> {
+  async function makeUser(
+    email: string,
+    role: MembershipRole,
+    projectId?: string,
+  ): Promise<string> {
     const db = createDb(env as Env);
     const userId = crypto.randomUUID();
     await db.insert(users).values({
@@ -73,6 +85,7 @@ describe("member invitation and management", () => {
       userId,
       tenantId,
       role,
+      projectId,
     });
     const token = await createSession(env.SESSIONS, { userId, tenantId });
     return `re_session=${token}`;
@@ -101,6 +114,29 @@ describe("member invitation and management", () => {
     tenantId = rows[0].tenantId;
 
     raterCookie = await makeUser("rater@example.com", "rater");
+
+    // Registration is closed, so build a real second tenant directly for
+    // cross-tenant member and project fixtures.
+    const otherTenantId = crypto.randomUUID();
+    otherTenantUserId = crypto.randomUUID();
+    otherTenantProjectId = crypto.randomUUID();
+    await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
+    await db.insert(users).values({
+      id: otherTenantUserId,
+      tenantId: otherTenantId,
+      email: "other-tenant@example.com",
+      name: "Other Tenant User",
+      passwordHash: "unused",
+    });
+    await db.insert(projects).values({
+      id: otherTenantProjectId,
+      tenantId: otherTenantId,
+      name: "Other Tenant Project",
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("returns 403 forbidden when a non-admin invites a member", async () => {
@@ -128,6 +164,104 @@ describe("member invitation and management", () => {
     });
     expect(patch.status).toBe(403);
     expect(await patch.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("rejects projectId for tenant_admin and project_manager invitations", async () => {
+    const created = await fetchMembers("/projects", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "privileged-invite-scope" }),
+    });
+    expect(created.status).toBe(201);
+    const { id: projectId } = (await created.json()) as { id: string };
+
+    for (const role of ["tenant_admin", "project_manager"]) {
+      const res = await fetchMembers("/members", {
+        method: "POST",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          email: `${role}@example.com`,
+          name: role,
+          role,
+          projectId,
+        }),
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("returns invalid_project for missing and cross-tenant invite projects", async () => {
+    for (const [email, projectId] of [
+      ["missing-project@example.com", crypto.randomUUID()],
+      ["cross-project@example.com", otherTenantProjectId],
+    ]) {
+      const res = await fetchMembers("/members", {
+        method: "POST",
+        cookie: adminCookie,
+        body: JSON.stringify({ email, name: email, role: "rater", projectId }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_project" });
+    }
+  });
+
+  it("does not let a project-scoped tenant_admin administer members", async () => {
+    const created = await fetchMembers("/projects", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "scoped-admin-target" }),
+    });
+    expect(created.status).toBe(201);
+    const { id: projectId } = (await created.json()) as { id: string };
+    const scopedAdminCookie = await makeUser(
+      "scoped-admin@example.com",
+      "tenant_admin",
+      projectId,
+    );
+
+    const res = await fetchMembers("/members", { cookie: scopedAdminCookie });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("rolls back the user when the membership insert fails", async () => {
+    const db = createDb(env as Env);
+    const existingMembership = await db.select({ id: memberships.id }).from(memberships).limit(1);
+    const newUserId = crypto.randomUUID();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(crypto, "randomUUID")
+      .mockReturnValueOnce(newUserId)
+      .mockReturnValueOnce(existingMembership[0].id);
+
+    let failed: Response;
+    try {
+      failed = await fetchMembers("/members", {
+        method: "POST",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          email: "rollback@example.com",
+          name: "Rollback",
+          role: "rater",
+        }),
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(failed.status).toBeGreaterThanOrEqual(400);
+    const orphaned = await db.select().from(users).where(eq(users.email, "rollback@example.com"));
+    expect(orphaned).toHaveLength(0);
+
+    const retry = await fetchMembers("/members", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        email: "rollback@example.com",
+        name: "Rollback",
+        role: "rater",
+      }),
+    });
+    expect(retry.status).toBe(201);
   });
 
   it("lets an admin invite a rater who can then log in with the initial password", async () => {
@@ -241,6 +375,10 @@ describe("member invitation and management", () => {
       initialPassword: string;
     };
 
+    const existingLogin = await postLogin("toggle@example.com", initialPassword);
+    expect(existingLogin.status).toBe(200);
+    const existingCookie = sessionCookieOf(existingLogin);
+
     const disabled = await fetchMembers(`/members/${user.id}`, {
       method: "PATCH",
       cookie: adminCookie,
@@ -252,6 +390,10 @@ describe("member invitation and management", () => {
     const blocked = await postLogin("toggle@example.com", initialPassword);
     expect(blocked.status).toBe(401);
     expect(await blocked.json()).toEqual({ error: "invalid_credentials" });
+
+    const revoked = await fetchMembers("/projects", { cookie: existingCookie });
+    expect(revoked.status).toBe(401);
+    expect(await revoked.json()).toEqual({ error: "unauthorized" });
 
     const reenabled = await fetchMembers(`/members/${user.id}`, {
       method: "PATCH",
@@ -315,21 +457,44 @@ describe("member invitation and management", () => {
     expect(newLogin.status).toBe(200);
   });
 
-  it("returns 404 for a member id from another tenant or a missing id", async () => {
-    const missing = await fetchMembers(`/members/${crypto.randomUUID()}`, {
+  it("returns 404 when patching or resetting a real user in another tenant", async () => {
+    const patched = await fetchMembers(`/members/${otherTenantUserId}`, {
       method: "PATCH",
       cookie: adminCookie,
-      body: JSON.stringify({ name: "Nobody" }),
+      body: JSON.stringify({ name: "Cross Tenant Hijack" }),
     });
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: "not_found" });
+    expect(patched.status).toBe(404);
+    expect(await patched.json()).toEqual({ error: "not_found" });
 
-    const missingReset = await fetchMembers(
-      `/members/${crypto.randomUUID()}/reset-password`,
-      { method: "POST", cookie: adminCookie },
-    );
-    expect(missingReset.status).toBe(404);
-    expect(await missingReset.json()).toEqual({ error: "not_found" });
+    const reset = await fetchMembers(`/members/${otherTenantUserId}/reset-password`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(reset.status).toBe(404);
+    expect(await reset.json()).toEqual({ error: "not_found" });
+
+    const db = createDb(env as Env);
+    const otherUser = await db.select().from(users).where(eq(users.id, otherTenantUserId));
+    expect(otherUser[0]).toMatchObject({
+      name: "Other Tenant User",
+      passwordHash: "unused",
+    });
+  });
+
+  it("rejects disabling the sole active tenant administrator", async () => {
+    const db = createDb(env as Env);
+    const admin = await db.select().from(users).where(eq(users.email, "admin@example.com"));
+
+    const res = await fetchMembers(`/members/${admin[0].id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ status: "disabled" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "last_admin" });
+
+    const stillActive = await fetchMembers("/members", { cookie: adminCookie });
+    expect(stillActive.status).toBe(200);
   });
 
   it("serves the role enum to any authenticated user", async () => {

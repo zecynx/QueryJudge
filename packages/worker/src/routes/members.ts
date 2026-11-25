@@ -1,10 +1,10 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
 import { createDb } from "../db/client";
-import { memberships, users } from "../db/schema";
+import { memberships, projects, users } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -15,12 +15,22 @@ const ROLES = [
   "arbitrator",
 ] as const;
 
-const inviteSchema = z.object({
-  email: z.email(),
-  name: z.string().trim().min(1).max(100),
-  role: z.enum(ROLES),
-  projectId: z.string().optional(),
-});
+const inviteSchema = z
+  .object({
+    email: z.email(),
+    name: z.string().trim().min(1).max(100),
+    role: z.enum(ROLES),
+    projectId: z.string().optional(),
+  })
+  .refine(
+    (data) =>
+      data.projectId === undefined ||
+      (data.role !== "tenant_admin" && data.role !== "project_manager"),
+    {
+      path: ["projectId"],
+      message: "Tenant-level roles cannot be scoped to a project",
+    },
+  );
 
 const patchSchema = z
   .object({
@@ -101,6 +111,17 @@ members.post(
     const db = createDb(c.env);
     const tenantId = c.get("tenantId");
 
+    if (projectId !== undefined) {
+      const projectRows = await db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+        .limit(1);
+      if (projectRows.length === 0) {
+        return c.json({ error: "invalid_project" }, 400);
+      }
+    }
+
     const existing = await db
       .select({ id: users.id })
       .from(users)
@@ -115,24 +136,27 @@ members.post(
     const userId = crypto.randomUUID();
 
     try {
-      await db.insert(users).values({
-        id: userId,
-        tenantId,
-        email,
-        name,
-        passwordHash,
-      });
-      await db.insert(memberships).values({
-        id: crypto.randomUUID(),
-        userId,
-        tenantId,
-        role,
-        projectId: projectId ?? null,
-      });
+      await db.batch([
+        db.insert(users).values({
+          id: userId,
+          tenantId,
+          email,
+          name,
+          passwordHash,
+        }),
+        db.insert(memberships).values({
+          id: crypto.randomUUID(),
+          userId,
+          tenantId,
+          role,
+          projectId: projectId ?? null,
+        }),
+      ]);
     } catch (err) {
       // A concurrent invite racing on the same email: the unique
-      // constraint is the final arbiter.
-      if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
+      // constraint is the final arbiter. Other constraint errors must not
+      // be mislabeled, and the batch leaves no membership-less user.
+      if (err instanceof Error && err.message.includes("users.email")) {
         return c.json({ error: "email_taken" }, 409);
       }
       throw err;
@@ -167,6 +191,25 @@ members.patch(
     }
 
     const body = c.req.valid("json");
+    if (body.status === "disabled") {
+      const activeAdmins = await db
+        .select({ id: users.id })
+        .from(memberships)
+        .innerJoin(users, eq(memberships.userId, users.id))
+        .where(
+          and(
+            eq(memberships.tenantId, tenantId),
+            eq(memberships.role, "tenant_admin"),
+            isNull(memberships.projectId),
+            eq(users.tenantId, tenantId),
+            eq(users.status, "active"),
+          ),
+        );
+      if (activeAdmins.length === 1 && activeAdmins[0].id === id) {
+        return c.json({ error: "last_admin" }, 409);
+      }
+    }
+
     const patch: Partial<Pick<typeof users.$inferSelect, "name" | "status">> = {};
     if (body.name !== undefined) patch.name = body.name;
     if (body.status !== undefined) patch.status = body.status;

@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
-import { projects } from "../db/schema";
+import { memberships, projects } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -123,17 +123,25 @@ app.patch(
 
 app.delete("/:id", requireRole("tenant_admin", "project_manager"), async (c) => {
   const db = createDb(c.env);
-  const result = await db
-    .delete(projects)
-    .where(
-      and(eq(projects.id, c.req.param("id")), eq(projects.tenantId, c.get("tenantId"))),
-    );
-  // D1 reports changes; a zero-row delete means the id was absent or
-  // belonged to another tenant — indistinguishable, so 404 either way.
-  if ((result.meta?.changes ?? 0) === 0) {
+  const id = c.req.param("id");
+  const tenantId = c.get("tenantId");
+
+  const existing = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  if (existing.length === 0) {
     return c.json({ error: "not_found" }, 404);
   }
-  return c.json({ ok: true });
+
+  await db.batch([
+    db
+      .delete(memberships)
+      .where(and(eq(memberships.projectId, id), eq(memberships.tenantId, tenantId))),
+    db.delete(projects).where(and(eq(projects.id, id), eq(projects.tenantId, tenantId))),
+  ]);
+  return c.body(null, 204);
 });
 
 export default app;

@@ -1,9 +1,13 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
-import { readSessionWithRenewal, type SessionReadResult } from "../auth/session";
+import {
+  readSessionWithRenewal,
+  type SessionData,
+  type SessionReadResult,
+} from "../auth/session";
 import { createDb } from "../db/client";
-import { memberships, type MembershipRole } from "../db/schema";
+import { memberships, users, type MembershipRole } from "../db/schema";
 import type { Env } from "../env";
 
 export const SESSION_COOKIE = "re_session";
@@ -51,6 +55,24 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return unauthorized(c);
   }
 
+  // KV only carries identity. Check the current D1 row on every protected
+  // request so disabling a user immediately revokes existing sessions.
+  const db = createDb(c.env);
+  const activeUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, result.session.userId),
+        eq(users.tenantId, result.session.tenantId),
+        eq(users.status, "active"),
+      ),
+    )
+    .limit(1);
+  if (activeUsers.length === 0) {
+    return unauthorized(c);
+  }
+
   if (result.renewed) {
     c.header("Set-Cookie", sessionCookie(token));
   }
@@ -73,6 +95,7 @@ export const requireRole = (...roles: MembershipRole[]) =>
           eq(memberships.userId, session.userId),
           eq(memberships.tenantId, session.tenantId),
           inArray(memberships.role, roles),
+          isNull(memberships.projectId),
         ),
       );
 

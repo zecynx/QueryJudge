@@ -50,7 +50,11 @@ describe("project CRUD with tenant scoping", () => {
 
   /** Inserts a user + tenant-level membership directly and returns its
    * session cookie (Task 7's member-invite API does not exist yet). */
-  async function makeUser(email: string, role: MembershipRole): Promise<string> {
+  async function makeUser(
+    email: string,
+    role: MembershipRole,
+    projectId?: string,
+  ): Promise<string> {
     const db = createDb(env as Env);
     const userId = crypto.randomUUID();
     await db.insert(users).values({
@@ -65,6 +69,7 @@ describe("project CRUD with tenant scoping", () => {
       userId,
       tenantId,
       role,
+      projectId,
     });
     const token = await createSession(env.SESSIONS, { userId, tenantId });
     return `re_session=${token}`;
@@ -166,7 +171,7 @@ describe("project CRUD with tenant scoping", () => {
       method: "DELETE",
       cookie: adminCookie,
     });
-    expect(deleted.status).toBe(200);
+    expect(deleted.status).toBe(204);
   });
 
   it("supports the full admin flow: create → list → get → patch → delete", async () => {
@@ -206,11 +211,69 @@ describe("project CRUD with tenant scoping", () => {
       method: "DELETE",
       cookie: adminCookie,
     });
-    expect(deleted.status).toBe(200);
+    expect(deleted.status).toBe(204);
 
     const after = await fetchProjects(`/${project.id}`, { cookie: adminCookie });
     expect(after.status).toBe(404);
     expect(await after.json()).toEqual({ error: "not_found" });
+  });
+
+  it("deletes a project and its project-scoped memberships atomically", async () => {
+    const created = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "delete-with-members" }),
+    });
+    expect(created.status).toBe(201);
+    const { id: projectId } = (await created.json()) as { id: string };
+
+    const db = createDb(env as Env);
+    const rater = await db.select().from(users).where(eq(users.email, "rater@example.com"));
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: rater[0].id,
+      tenantId,
+      role: "rater",
+      projectId,
+    });
+
+    const deleted = await fetchProjects(`/${projectId}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(deleted.status).toBe(204);
+    expect(await deleted.text()).toBe("");
+
+    const after = await fetchProjects(`/${projectId}`, { cookie: adminCookie });
+    expect(after.status).toBe(404);
+    const remainingMemberships = await db
+      .select()
+      .from(memberships)
+      .where(eq(memberships.projectId, projectId));
+    expect(remainingMemberships).toHaveLength(0);
+  });
+
+  it("does not let a project-scoped project_manager mutate projects", async () => {
+    const created = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "scoped-manager-target" }),
+    });
+    expect(created.status).toBe(201);
+    const { id: projectId } = (await created.json()) as { id: string };
+    const scopedManagerCookie = await makeUser(
+      "scoped-manager@example.com",
+      "project_manager",
+      projectId,
+    );
+
+    const res = await fetchProjects("", {
+      method: "POST",
+      cookie: scopedManagerCookie,
+      body: JSON.stringify({ name: "tenant-wide-hijack" }),
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
   });
 
   it("returns 404 (not 403) for a project id owned by another tenant", async () => {

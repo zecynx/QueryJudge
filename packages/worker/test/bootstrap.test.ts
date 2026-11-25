@@ -21,7 +21,7 @@ declare global {
 
 const BASE = "http://example.com";
 
-function register(email: string, name: string): Promise<Response> {
+async function register(email: string, name: string): Promise<Response> {
   return app.request(
     `${BASE}/api/auth/register`,
     {
