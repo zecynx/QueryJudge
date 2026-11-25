@@ -19,6 +19,7 @@ const projects = ref<Project[]>([]);
 
 const dialogVisible = ref(false);
 const submitting = ref(false);
+const createError = ref("");
 const formRef = ref<FormInstance>();
 const form = reactive({ name: "" });
 
@@ -45,10 +46,12 @@ async function load(): Promise<void> {
 
 function openDialog(): void {
   form.name = "";
+  createError.value = "";
   dialogVisible.value = true;
 }
 
 async function onSubmit(): Promise<void> {
+  createError.value = "";
   await formRef.value?.validate();
   submitting.value = true;
   try {
@@ -61,6 +64,7 @@ async function onSubmit(): Promise<void> {
     await load();
   } catch {
     // Keep the dialog open so the admin can retry.
+    createError.value = t("page.projects.createError");
   } finally {
     submitting.value = false;
   }
@@ -92,6 +96,7 @@ onMounted(load);
       width="420px"
       @closed="formRef?.resetFields()"
     >
+      <el-alert v-if="createError" type="error" :title="createError" class="dialog-error" />
       <el-form
         ref="formRef"
         :model="form"
@@ -135,6 +140,9 @@ onMounted(load);
   font-size: 20px;
 }
 .page-error {
+  margin-bottom: 16px;
+}
+.dialog-error {
   margin-bottom: 16px;
 }
 </style>
