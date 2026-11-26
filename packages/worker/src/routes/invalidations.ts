@@ -1,0 +1,324 @@
+import { zValidator } from "@hono/zod-validator";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { createDb } from "../db/client";
+import {
+  evalRounds,
+  judgments,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+} from "../db/schema";
+import { jsonColumn } from "../judging/json";
+import { requireAuth, requireRole } from "../middleware/auth";
+import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+
+type Round = typeof evalRounds.$inferSelect;
+type Snapshot = typeof productSnapshots.$inferSelect;
+type Db = ReturnType<typeof createDb>;
+
+// Mirrors rounds.ts/reuse.ts: chunked writes keep every D1 batch well under
+// the statement/variable caps regardless of queue size.
+const INSERT_CHUNK_SIZE = 9;
+
+const resolveSchema = z
+  .object({
+    pair_ids: z.array(z.string().min(1)).min(1),
+    action: z.enum(["rejudge", "reuse"]),
+    reason: z.string().optional(),
+  })
+  .strict();
+
+const app = new Hono<TenantAppEnv>();
+
+app.use("*", requireAuth, tenantScope);
+
+/** Loads a round together with its project, scoped to the caller's tenant.
+ * Same contract as rounds.ts: cross-tenant ids are indistinguishable from
+ * missing rows (404). */
+async function findOwningRound(
+  db: Db,
+  roundId: string,
+  tenantId: string,
+): Promise<{ round: Round; fingerprintFields: string[] } | null> {
+  const rows = await db
+    .select({ round: evalRounds, project: projects })
+    .from(evalRounds)
+    .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+    .where(and(eq(evalRounds.id, roundId), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  if (rows.length === 0) {
+    return null;
+  }
+  let fingerprintFields: string[] = ["title", "category", "image_url", "price"];
+  try {
+    const parsed: unknown = JSON.parse(rows[0].project.fingerprintFields);
+    if (Array.isArray(parsed) && parsed.every((f) => typeof f === "string")) {
+      fingerprintFields = parsed;
+    }
+  } catch {
+    // Keep the default on malformed config.
+  }
+  return { round: rows[0].round, fingerprintFields };
+}
+
+/** API shape for queue snapshots; attrs is parsed JSON (never a raw
+ * string), matching the task payload convention. */
+function serializeSnapshot(snapshot: Snapshot) {
+  return {
+    title: snapshot.title,
+    category: snapshot.category,
+    image_url: snapshot.imageUrl,
+    price: snapshot.price,
+    attrs: jsonColumn(snapshot.attrs),
+  };
+}
+
+/** Flat record with the same keys the fingerprint canonicalizes over
+ * (fingerprint.ts), so changed-field detection compares exactly the values
+ * the fingerprint hashed. */
+function fingerprintRecord(
+  snapshot: Snapshot,
+  productId: string,
+): Record<string, unknown> {
+  return {
+    title: snapshot.title,
+    category: snapshot.category,
+    image_url: snapshot.imageUrl,
+    price: snapshot.price,
+    attrs: snapshot.attrs,
+    product_id: productId,
+  };
+}
+
+function canonicalValue(record: Record<string, unknown>, field: string): string {
+  const value = record[field];
+  return value == null ? "" : String(value);
+}
+
+/** Names of the project's fingerprint fields whose canonical values differ
+ * between the current and the previous snapshot, in configured field order
+ * (fingerprint.ts semantics: null and "" are equivalent). */
+function changedFields(
+  fields: string[],
+  current: Snapshot,
+  previous: Snapshot,
+  productId: string,
+): string[] {
+  const cur = fingerprintRecord(current, productId);
+  const prev = fingerprintRecord(previous, productId);
+  return fields.filter((f) => canonicalValue(cur, f) !== canonicalValue(prev, f));
+}
+
+/**
+ * Invalidation review queue (M3).
+ *
+ * GET /api/rounds/:id/invalidations  (tenant_admin / project_manager)
+ *
+ * Lists the round's `invalidated` pairs for the PM review UI. Each item
+ * carries the query text, the staged previous grade, the current snapshot,
+ * the previous snapshot, and the changed fingerprint fields. The previous
+ * snapshot is looked up as the most recently captured snapshot of the SAME
+ * product in any OTHER round whose fingerprint equals the staged
+ * `prev_fingerprint` — i.e. the snapshot the old label was finalized
+ * against. A null `prev_fingerprint` (pre-M3 label) or an orphan fingerprint
+ * (no matching snapshot) yields `previous_snapshot: null` and an empty
+ * `changed_fields` (the UI shows "无历史快照" instead of a per-field diff).
+ *
+ * Read-only: any round status may be viewed; only resolve is draft-gated.
+ */
+app.get(
+  "/rounds/:id/invalidations",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const rows = await db
+      .select({ pair: pairs, queryText: queries.text, snapshot: productSnapshots })
+      .from(pairs)
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+      .where(and(eq(pairs.roundId, roundId), eq(pairs.status, "invalidated")))
+      .orderBy(asc(pairs.id));
+
+    // One batched history query for all queued pairs, then the latest
+    // captured_at per (product, fingerprint) wins.
+    const productIds = [...new Set(rows.map((r) => r.pair.productId))];
+    const prevFingerprints = [
+      ...new Set(
+        rows
+          .map((r) => r.pair.prevFingerprint)
+          .filter((f): f is string => f !== null),
+      ),
+    ];
+    const history =
+      productIds.length === 0 || prevFingerprints.length === 0
+        ? []
+        : await db
+            .select()
+            .from(productSnapshots)
+            .where(
+              and(
+                eq(productSnapshots.projectId, found.round.projectId),
+                inArray(productSnapshots.productId, productIds),
+                inArray(productSnapshots.fingerprint, prevFingerprints),
+              ),
+            );
+    const previousByKey = new Map<string, Snapshot>();
+    for (const snap of history) {
+      // The current round's own snapshots are never "previous".
+      if (snap.roundId === roundId) {
+        continue;
+      }
+      const key = `${snap.productId}|${snap.fingerprint}`;
+      const kept = previousByKey.get(key);
+      if (
+        !kept ||
+        snap.capturedAt.getTime() > kept.capturedAt.getTime() ||
+        (snap.capturedAt.getTime() === kept.capturedAt.getTime() &&
+          snap.id > kept.id)
+      ) {
+        previousByKey.set(key, snap);
+      }
+    }
+
+    const items = rows.map(({ pair, queryText, snapshot }) => {
+      const previous =
+        pair.prevFingerprint === null
+          ? null
+          : (previousByKey.get(`${pair.productId}|${pair.prevFingerprint}`) ??
+            null);
+      return {
+        pair_id: pair.id,
+        query_text: queryText,
+        product_id: pair.productId,
+        prev_grade: pair.prevGrade,
+        current_snapshot: serializeSnapshot(snapshot),
+        previous_snapshot: previous ? serializeSnapshot(previous) : null,
+        changed_fields: previous
+          ? changedFields(found.fingerprintFields, snapshot, previous, pair.productId)
+          : [],
+      };
+    });
+    return c.json({ items });
+  },
+);
+
+/**
+ * POST /api/rounds/:id/invalidations/resolve  (tenant_admin / project_manager)
+ * body { pair_ids: string[], action: 'rejudge' | 'reuse', reason?: string }
+ *
+ * Batch-resolves queued pairs of a DRAFT round (anything else is a 409
+ * `round_not_draft` — the queue must be emptied before start, and a started
+ * round's pairs are no longer the PM's to re-route here):
+ *
+ * - rejudge → the pair returns to `pending` for normal dispatch and the
+ *   staged prev_grade/prev_fingerprint are cleared;
+ * - reuse (exemption) → the pair is finalized in place with the staged
+ *   grade: `reuse_flag=1`, a `source='reused'` judgment with reason
+ *   `豁免复用：<理由>` (reason is required, else 400 `reason_required`), and
+ *   the staging columns kept as history. Like automatic reuse, NO new gold
+ *   label version is created — exemption is a reference, not a re-verdict.
+ *
+ * Only pairs of this round still sitting in the queue are resolvable; any
+ * other requested id (unknown, another round's, or no longer invalidated)
+ * is counted in `skipped` and left untouched.
+ */
+app.post(
+  "/rounds/:id/invalidations/resolve",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("json", resolveSchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (found.round.status !== "draft") {
+      return c.json({ error: "round_not_draft" }, 409);
+    }
+
+    const { pair_ids, action, reason } = c.req.valid("json");
+    const reasonText = reason?.trim() ?? "";
+    if (action === "reuse" && reasonText === "") {
+      return c.json({ error: "reason_required" }, 400);
+    }
+
+    // Only pairs of THIS round still sitting in the queue are resolvable.
+    const requested = [...new Set(pair_ids)];
+    const queued = await db
+      .select()
+      .from(pairs)
+      .where(
+        and(
+          eq(pairs.roundId, roundId),
+          eq(pairs.status, "invalidated"),
+          inArray(pairs.id, requested),
+        ),
+      );
+
+    if (action === "reuse") {
+      // Exemption finalizes with the staged grade; an invalidated pair
+      // always carries one (detectReuse stages it) — a null would be
+      // corrupt staging, so such a pair is skipped defensively.
+      const exempt = queued.filter(
+        (p): p is typeof p & { prevGrade: number } => p.prevGrade !== null,
+      );
+      const judgmentReason = `豁免复用：${reasonText}`;
+      for (let i = 0; i < exempt.length; i += INSERT_CHUNK_SIZE) {
+        const [first, ...rest] = exempt
+          .slice(i, i + INSERT_CHUNK_SIZE)
+          .flatMap((p) => [
+            db
+              .update(pairs)
+              .set({ status: "finalized", reuseFlag: 1 })
+              .where(eq(pairs.id, p.id)),
+            db.insert(judgments).values({
+              id: crypto.randomUUID(),
+              pairId: p.id,
+              assignmentId: null,
+              source: "reused",
+              grade: p.prevGrade,
+              reason: judgmentReason,
+              judgeId: null,
+            }),
+          ]);
+        await db.batch([first, ...rest]);
+      }
+      return c.json({
+        resolved: exempt.length,
+        skipped: requested.length - exempt.length,
+      });
+    }
+
+    for (let i = 0; i < queued.length; i += INSERT_CHUNK_SIZE) {
+      const [first, ...rest] = queued
+        .slice(i, i + INSERT_CHUNK_SIZE)
+        .map((p) =>
+          db
+            .update(pairs)
+            .set({ status: "pending", prevGrade: null, prevFingerprint: null })
+            .where(eq(pairs.id, p.id)),
+        );
+      await db.batch([first, ...rest]);
+    }
+    return c.json({
+      resolved: queued.length,
+      skipped: requested.length - queued.length,
+    });
+  },
+);
+
+export default app;
