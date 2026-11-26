@@ -416,11 +416,15 @@ app.get("/rounds/:id/progress", async (c) => {
     .from(pairs)
     .where(eq(pairs.roundId, roundId));
 
-  const counts: Record<(typeof PAIR_STATUSES)[number], number> = {
+  // Count every pair status (incl. 'invalidated' from M3) so the index
+  // below type-checks; the response shape is unchanged for now — exposing
+  // invalidation/reuse stats is Task 5's job.
+  const counts: Record<(typeof pairs.status.enumValues)[number], number> = {
     pending: 0,
     rating: 0,
     arbitration: 0,
     finalized: 0,
+    invalidated: 0,
   };
   for (const row of rows) {
     counts[row.status]++;

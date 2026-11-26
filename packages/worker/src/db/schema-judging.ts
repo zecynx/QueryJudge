@@ -99,12 +99,18 @@ export const pairs = sqliteTable(
       .notNull()
       .references(() => productSnapshots.id),
     rank: integer("rank").notNull(),
+    // 'invalidated' (M3) marks pairs held in the invalidation review queue.
+    // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
     status: text("status", {
-      enum: ["pending", "rating", "arbitration", "finalized"],
+      enum: ["pending", "rating", "arbitration", "finalized", "invalidated"],
     })
       .notNull()
       .default("pending"),
     reuseFlag: integer("reuse_flag").notNull().default(0),
+    // Invalidation staging (M3): previous gold label's grade/fingerprint,
+    // recorded when the pair is flagged 'invalidated'; cleared on rejudge.
+    prevGrade: integer("prev_grade"),
+    prevFingerprint: text("prev_fingerprint"),
   },
   (t) => [
     uniqueIndex("pairs_round_id_query_id_product_id_unique").on(
@@ -147,7 +153,9 @@ export const judgments = sqliteTable(
       .notNull()
       .references(() => pairs.id),
     assignmentId: text("assignment_id").references(() => assignments.id),
-    source: text("source", { enum: ["human", "arbitration"] }).notNull(),
+    // 'reused' (M3) marks judgments written by automatic label reuse.
+    // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
+    source: text("source", { enum: ["human", "arbitration", "reused"] }).notNull(),
     grade: integer("grade").notNull(),
     reason: text("reason"),
     judgeId: text("judge_id").references(() => users.id),
@@ -182,6 +190,9 @@ export const goldLabels = sqliteTable(
       .references(() => queries.id),
     productId: text("product_id").notNull(),
     grade: integer("grade").notNull(),
+    // Fingerprint of the snapshot the label was finalized against (M3).
+    // Null for pre-M3 labels — reuse detection treats null as stale.
+    fingerprint: text("fingerprint"),
     version: integer("version").notNull().default(1),
     source: text("source").notNull(),
     active: integer("active").notNull().default(1),

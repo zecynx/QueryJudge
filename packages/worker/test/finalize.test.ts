@@ -189,6 +189,49 @@ describe("finalizePair", () => {
     expect(pairRows[0].status).toBe("finalized");
   });
 
+  it("records the pair snapshot's fingerprint on the gold label", async () => {
+    const pairId = await makePair("fp");
+
+    const result = await finalizePair(db, pairId, 2, "human");
+
+    const labels = await activeLabels();
+    expect(labels).toHaveLength(1);
+    expect(labels[0].id).toBe(result.goldLabelId);
+    expect(labels[0].fingerprint).toBe("fp-fp");
+  });
+
+  it("records the new snapshot's fingerprint when superseding", async () => {
+    const firstPairId = await makePair("fp-old");
+    await finalizePair(db, firstPairId, 3, "human");
+    const before = await activeLabels();
+    const secondPairId = await makePair("fp-new");
+
+    await finalizePair(db, secondPairId, 1, "arbitration");
+
+    const active = await activeLabels();
+    expect(active).toHaveLength(1);
+    expect(active[0].version).toBe(before[0].version + 1);
+    expect(active[0].fingerprint).toBe("fp-fp-new");
+  });
+
+  it("reads and writes the invalidation staging columns on pairs", async () => {
+    const pairId = await makePair("staging");
+
+    const before = await db.select().from(pairs).where(eq(pairs.id, pairId));
+    expect(before[0].prevGrade).toBeNull();
+    expect(before[0].prevFingerprint).toBeNull();
+
+    await db
+      .update(pairs)
+      .set({ prevGrade: 2, prevFingerprint: "fp-previous" })
+      .where(eq(pairs.id, pairId));
+
+    const after = await db.select().from(pairs).where(eq(pairs.id, pairId));
+    expect(after[0].prevGrade).toBe(2);
+    expect(after[0].prevFingerprint).toBe("fp-previous");
+    expect(after[0].status).toBe("pending");
+  });
+
   it("rejects an unknown pair id", async () => {
     await expect(
       finalizePair(db, crypto.randomUUID(), 2, "human"),

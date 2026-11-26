@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { evalRounds, goldLabels, pairs } from "../db/schema";
+import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
 
 /**
  * Finalizes a pair: marks it `finalized` and writes the verdict to
@@ -12,6 +12,10 @@ import { evalRounds, goldLabels, pairs } from "../db/schema";
  *   `active = 0` with `superseded_by` pointing at the new row, and the new
  *   row gets `version = old.version + 1`. The partial unique index
  *   `gold_labels_active_key_unique` guarantees at most one active label.
+ *
+ * The label also records the fingerprint of the pair's snapshot at
+ * finalization time; reuse detection (M3) compares it against later
+ * snapshots to decide reuse vs. invalidation.
  *
  * All writes (supersede + insert + pair status) run in a single D1 batch so
  * the pair never reads as finalized without its gold label (or vice versa).
@@ -29,6 +33,7 @@ export async function finalizePair(
       pairId: pairs.id,
       queryId: pairs.queryId,
       productId: pairs.productId,
+      snapshotId: pairs.snapshotId,
       projectId: evalRounds.projectId,
     })
     .from(pairs)
@@ -36,6 +41,17 @@ export async function finalizePair(
     .where(eq(pairs.id, pairId));
   const pair = rows[0];
   if (!pair) throw new Error("pair not found");
+
+  // The snapshot is guaranteed to exist (pairs.snapshot_id is NOT NULL with
+  // a FK enforced by import); a miss means data corruption, not a bad id.
+  const snapshots = await db
+    .select({ fingerprint: productSnapshots.fingerprint })
+    .from(productSnapshots)
+    .where(eq(productSnapshots.id, pair.snapshotId));
+  const snapshot = snapshots[0];
+  if (!snapshot) {
+    throw new Error(`snapshot not found for pair ${pairId}`);
+  }
 
   const existing = await db
     .select()
@@ -60,6 +76,7 @@ export async function finalizePair(
     queryId: pair.queryId,
     productId: pair.productId,
     grade,
+    fingerprint: snapshot.fingerprint,
     version,
     source,
     active: 1,
