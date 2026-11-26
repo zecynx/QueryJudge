@@ -1,6 +1,6 @@
 # 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。
+面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
 
@@ -124,14 +124,24 @@ query,product_id,title,category,image_url,price,rank,attrs
 - 查询列别名：`text` / `query` / `query_text`；商品列别名：`product_id`、`image_url`（或 `imageUrl`）、`rank`（或 `position`）；JSONL 为每行一个对象，键同上
 - 结果导入按 `query` 文本（规范化哈希）匹配查询库，未匹配的查询计入 `queries_unmatched` 并返回样例
 
+## M3 功能清单
+
+- **标签复用检测**：结果导入时按 (query, product) 匹配项目的 active 黄金标签——标签指纹与本轮快照指纹一致即自动复用：pair 就地 finalized（`reuse_flag=1`）并写入 `source='reused'` 判定（理由「复用自第 N 版标签」）。复用是引用而非再裁决，不产生新黄金标签版本，原 active 标签保持不动
+- **失效检测**：指纹不一致（或 M3 之前的旧标签无指纹，保守处理）的 pair 进入失效确认队列（`invalidated`），暂存旧判分与旧指纹（`prev_grade` / `prev_fingerprint`）；`POST /api/rounds/:id/start` 在队列未清空时返回 409 `unresolved_invalidations`，队列必须清空才能启动
+- **队列审查**：`GET /api/rounds/:id/invalidations`（tenant_admin / project_manager）返回查询文本、旧判分、当前快照与上一快照、以及按项目指纹字段逐一对比得出的变更字段（`changed_fields`）；上一快照按"同商品同指纹的最近一次历史快照"启发式查找，无历史快照时 `previous_snapshot` 为 null（前端显示"无历史快照"而非逐字段对比）
+- **队列处置**：`POST /api/rounds/:id/invalidations/resolve` 批量处理（仅 draft 轮次，否则 409 `round_not_draft`）——`rejudge` 把 pair 放回 pending 走正常双评并清空暂存；`reuse`（豁免）以暂存旧判分就地 finalized（`reuse_flag=1`），写入 `source='reused'` 判定、理由「豁免复用：<理由>」（理由必填，缺理由 400 `reason_required`），同样不产生新标签版本
+- **复用率统计**：`GET /api/rounds/:id/progress` 新增 `reuse` 块——`reused`（自动复用 + 豁免）、`fresh_judged`（本轮实际双评完结）、`invalidated_pending`（队列中待确认）
+- **前端**：轮次详情页复用统计条（复用 / 新评 / 待确认）与失效确认队列卡片（多选批量处置、展开行逐字段新旧快照对比、变更字段高亮）；创建轮次向导的导入结果展示复用三分类计数，存在失效时引导先处理队列再启动
+- **下架语义**：本轮结果中缺席的商品不产生 pair，其历史黄金标签保持不动（下架不触发失效，也不参与本轮统计）
+
 ## 已知限制
 
 - 标注任务无过期重派机制，领取后长期未交会一直占用名额。
 - 单项目假设：标注台 / 仲裁台默认使用租户的第一个项目，暂无项目切换入口（API 已按项目隔离）。
-- 提交崩溃楔住：判分提交先原子置 assignment 为 submitted 再写 judgment，两步之间崩溃会使该 pair 永久差一份判定且无法重交，需人工恢复；自动恢复路径列为 M3 计划。
+- 提交崩溃楔住：判分提交先原子置 assignment 为 submitted 再写 judgment，两步之间崩溃会使该 pair 永久差一份判定且无法重交，需人工恢复；自动恢复路径列为后续里程碑计划。
 - M2 任何登录成员均可领取标注任务（前端按角色隐藏菜单，API 不做 rater 角色门禁）。
 - 仲裁 A/B 排序不持久化，同一案件刷新后 A/B 可能换位（盲仲裁的有意设计）。
-- 判定工作流复用（指纹查重、reuse_flag）为 M3 范围，schema 已预留字段。
+- 失效队列的上一快照查找是"最近同指纹快照"启发式，跨轮次复用同一商品时以最晚捕获者为准。
 - `@cloudflare/vitest-pool-workers` 包已更名（`@cloudflare/vitest-plugin`），测试运行时有弃用警告，待后续升级。
 - Element Plus 目前全量引入，未做按需加载优化。
 
