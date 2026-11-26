@@ -6,6 +6,7 @@ import authRoutes from "./routes/auth";
 import membersRoutes from "./routes/members";
 import projectsRoutes from "./routes/projects";
 import queriesRoutes from "./routes/queries";
+import roundsRoutes from "./routes/rounds";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -27,5 +28,6 @@ app.route("/api/auth", authRoutes);
 app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
 app.route("/api/projects/:id/queries", queriesRoutes);
+app.route("/api", roundsRoutes);
 
 export default app;

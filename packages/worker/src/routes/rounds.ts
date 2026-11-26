@@ -1,0 +1,392 @@
+import { zValidator } from "@hono/zod-validator";
+import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { createDb } from "../db/client";
+import {
+  evalRounds,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+} from "../db/schema";
+import { productFingerprint, queryHash } from "../judging/fingerprint";
+import { parseDelimited } from "../judging/parse";
+import { requireAuth, requireRole } from "../middleware/auth";
+import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+
+type Round = typeof evalRounds.$inferSelect;
+type Db = ReturnType<typeof createDb>;
+
+const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
+const MAX_SAMPLES = 20;
+
+const createSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+  })
+  .strict();
+
+const importSchema = z
+  .object({
+    format: z.enum(["csv", "jsonl"]),
+    content: z.string(),
+  })
+  .strict();
+
+const PAIR_STATUSES = ["pending", "rating", "arbitration", "finalized"] as const;
+
+function serializeRound(
+  row: Round,
+  pairCounts: Record<string, number> = Object.fromEntries(
+    PAIR_STATUSES.map((s) => [s, 0]),
+  ),
+) {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    status: row.status,
+    createdAt: row.createdAt,
+    pairCounts,
+  };
+}
+
+const app = new Hono<TenantAppEnv>();
+
+app.use("*", requireAuth, tenantScope);
+
+/** Confirms the project belongs to the caller's tenant; cross-tenant ids
+ * are indistinguishable from missing rows (404), matching queries.ts. */
+async function findOwningProject(
+  db: Db,
+  id: string,
+  tenantId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Loads a round together with its project, scoped to the caller's tenant. */
+async function findOwningRound(
+  db: Db,
+  roundId: string,
+  tenantId: string,
+): Promise<{ round: Round; fingerprintFields: string[] } | null> {
+  const rows = await db
+    .select({ round: evalRounds, project: projects })
+    .from(evalRounds)
+    .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+    .where(and(eq(evalRounds.id, roundId), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  if (rows.length === 0) {
+    return null;
+  }
+  let fingerprintFields: string[] = ["title", "category", "image_url", "price"];
+  try {
+    const parsed: unknown = JSON.parse(rows[0].project.fingerprintFields);
+    if (Array.isArray(parsed) && parsed.every((f) => typeof f === "string")) {
+      fingerprintFields = parsed;
+    }
+  } catch {
+    // Keep the default on malformed config.
+  }
+  return { round: rows[0].round, fingerprintFields };
+}
+
+app.post(
+  "/projects/:id/rounds",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("json", createSchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    if (!(await findOwningProject(db, projectId, tenantId))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const { name } = c.req.valid("json");
+    const round: Round = {
+      id: crypto.randomUUID(),
+      projectId,
+      name,
+      status: "draft",
+      config: "{}",
+      createdAt: new Date(),
+    };
+    await db.insert(evalRounds).values(round);
+    return c.json({ round: serializeRound(round) }, 201);
+  },
+);
+
+app.get("/projects/:id/rounds", async (c) => {
+  const db = createDb(c.env);
+  const projectId = c.req.param("id") ?? "";
+  const tenantId = c.get("tenantId");
+
+  if (!(await findOwningProject(db, projectId, tenantId))) {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  const rows = await db
+    .select()
+    .from(evalRounds)
+    .where(eq(evalRounds.projectId, projectId))
+    .orderBy(asc(evalRounds.createdAt), asc(evalRounds.id));
+
+  // One grouped COUNT per round; rounds without pairs stay at zero counts.
+  const countsByRound = new Map<string, Record<string, number>>();
+  if (rows.length > 0) {
+    const grouped = await db
+      .select({ roundId: pairs.roundId, status: pairs.status, n: count() })
+      .from(pairs)
+      .where(
+        inArray(
+          pairs.roundId,
+          rows.map((r) => r.id),
+        ),
+      )
+      .groupBy(pairs.roundId, pairs.status);
+    for (const g of grouped) {
+      let bucket = countsByRound.get(g.roundId);
+      if (!bucket) {
+        bucket = Object.fromEntries(PAIR_STATUSES.map((s) => [s, 0]));
+        countsByRound.set(g.roundId, bucket);
+      }
+      bucket[g.status] = g.n;
+    }
+  }
+
+  return c.json({
+    rounds: rows.map((r) => serializeRound(r, countsByRound.get(r.id))),
+    total: rows.length,
+  });
+});
+
+type RawRow = Record<string, string>;
+
+function firstNonEmpty(raw: RawRow, keys: string[]): string {
+  for (const key of keys) {
+    const value = raw[key];
+    if (value !== undefined && value.trim() !== "") {
+      return value;
+    }
+  }
+  return "";
+}
+
+app.post(
+  "/rounds/:id/import-results",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("json", importSchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (found.round.status !== "draft") {
+      return c.json({ error: "round_not_draft" }, 409);
+    }
+    const { fingerprintFields } = found;
+
+    const { format, content } = c.req.valid("json");
+    if (new TextEncoder().encode(content).length > MAX_CONTENT_BYTES) {
+      return c.json({ error: "file_too_large" }, 413);
+    }
+
+    let rawRows: RawRow[];
+    try {
+      rawRows = parseDelimited(content, format);
+    } catch {
+      return c.json({ error: "invalid_content" }, 400);
+    }
+
+    // Match import rows against the project query library by the same
+    // normalized-text hash query import stores (queryHash), so a row matches
+    // regardless of stray whitespace/case.
+    const library = await db
+      .select({ id: queries.id, hash: queries.hash })
+      .from(queries)
+      .where(eq(queries.projectId, found.round.projectId));
+    const queryByHash = new Map(library.map((q) => [q.hash, q.id]));
+
+    // Snapshot and pair unique indexes are per round; preload what is
+    // already there so a second import into the same draft round dedupes
+    // instead of violating constraints.
+    const existingSnapshots = await db
+      .select({ id: productSnapshots.id, productId: productSnapshots.productId })
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, roundId));
+    const snapshotByProduct = new Map(
+      existingSnapshots.map((s) => [s.productId, s.id]),
+    );
+    const existingPairs = await db
+      .select({ queryId: pairs.queryId, productId: pairs.productId })
+      .from(pairs)
+      .where(eq(pairs.roundId, roundId));
+    const seenPairs = new Set(existingPairs.map((p) => `${p.queryId}|${p.productId}`));
+
+    const unmatchedQueries = new Set<string>();
+    const unmatchedSamples: string[] = [];
+    const invalidSamples: RawRow[] = [];
+    let invalidRows = 0;
+
+    interface AcceptedRow {
+      queryId: string;
+      productId: string;
+      rank: number;
+      snapshot: typeof productSnapshots.$inferInsert;
+    }
+    const accepted: AcceptedRow[] = [];
+
+    for (const raw of rawRows) {
+      const queryText = firstNonEmpty(raw, ["query", "text", "query_text"]).trim();
+      const productId = firstNonEmpty(raw, ["product_id", "productId"]).trim();
+      const title = firstNonEmpty(raw, ["title"]).trim();
+
+      // Rows without a product_id or title can never satisfy the
+      // product_snapshots constraints — count and sample, never insert.
+      const rankRaw = firstNonEmpty(raw, ["rank", "position"]).trim();
+      const rank = Number(rankRaw);
+      const rankOk = rankRaw !== "" && Number.isInteger(rank);
+      if (productId === "" || title === "" || queryText === "" || !rankOk) {
+        invalidRows++;
+        if (invalidSamples.length < MAX_SAMPLES) {
+          invalidSamples.push(raw);
+        }
+        continue;
+      }
+
+      const hash = queryHash(queryText);
+      const queryId = queryByHash.get(hash);
+      if (!queryId) {
+        if (!unmatchedQueries.has(queryText)) {
+          unmatchedQueries.add(queryText);
+          if (unmatchedSamples.length < MAX_SAMPLES) {
+            unmatchedSamples.push(queryText);
+          }
+        }
+        continue;
+      }
+
+      const pairKey = `${queryId}|${productId}`;
+      if (seenPairs.has(pairKey)) {
+        // Duplicate (query, product_id) row: first occurrence wins, which
+        // also preserves the smallest (first-seen) rank semantics.
+        continue;
+      }
+      seenPairs.add(pairKey);
+
+      const category = firstNonEmpty(raw, ["category"]).trim();
+      const imageUrl = firstNonEmpty(raw, ["image_url", "imageUrl"]).trim();
+      const price = firstNonEmpty(raw, ["price"]); // kept verbatim as text
+      const attrsRaw = raw["attrs"] ?? raw["attributes"];
+      // Stored verbatim as JSON text (parseDelimited already stringified
+      // JSONL object cells); empty cells become NULL.
+      const attrs =
+        attrsRaw === undefined || attrsRaw === "" ? null : attrsRaw;
+
+      const fingerprint = await productFingerprint(fingerprintFields, {
+        title,
+        category,
+        image_url: imageUrl,
+        price,
+      });
+
+      let snapshotId = snapshotByProduct.get(productId);
+      if (!snapshotId) {
+        snapshotId = crypto.randomUUID();
+        snapshotByProduct.set(productId, snapshotId);
+      }
+
+      accepted.push({
+        queryId,
+        productId,
+        rank,
+        snapshot: {
+          id: snapshotId,
+          projectId: found.round.projectId,
+          productId,
+          title,
+          category: category === "" ? null : category,
+          imageUrl: imageUrl === "" ? null : imageUrl,
+          price: price === "" ? null : price,
+          attrs,
+          fingerprint,
+          roundId,
+        },
+      });
+    }
+
+    if (accepted.length > 0) {
+      await db.insert(productSnapshots).values(accepted.map((a) => a.snapshot));
+      await db.insert(pairs).values(
+        accepted.map((a) => ({
+          id: crypto.randomUUID(),
+          roundId,
+          queryId: a.queryId,
+          productId: a.productId,
+          snapshotId: a.snapshot.id!,
+          rank: a.rank,
+          status: "pending" as const,
+        })),
+      );
+    }
+
+    return c.json(
+      {
+        pairs_created: accepted.length,
+        queries_unmatched: unmatchedQueries.size,
+        unmatched_samples: unmatchedSamples,
+        invalid_rows: invalidRows,
+        invalid_samples: invalidSamples,
+      },
+      201,
+    );
+  },
+);
+
+app.post(
+  "/rounds/:id/start",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (found.round.status !== "draft") {
+      return c.json({ error: "round_not_draft" }, 409);
+    }
+
+    const pairCount = await db
+      .select({ n: count() })
+      .from(pairs)
+      .where(eq(pairs.roundId, roundId));
+    if (pairCount[0].n === 0) {
+      return c.json({ error: "no_pairs" }, 409);
+    }
+
+    const updated: Round = { ...found.round, status: "rating" };
+    await db
+      .update(evalRounds)
+      .set({ status: "rating" })
+      .where(eq(evalRounds.id, roundId));
+    return c.json({ round: serializeRound(updated) });
+  },
+);
+
+export default app;

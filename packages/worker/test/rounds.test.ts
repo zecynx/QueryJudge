@@ -1,0 +1,463 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { and, eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
+import { createDb } from "../src/db/client";
+import {
+  evalRounds,
+  memberships,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  tenants,
+  users,
+  type MembershipRole,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+import { productFingerprint } from "../src/judging/fingerprint";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+const FIVE_MB = 5 * 1024 * 1024;
+
+let projectId = "";
+let tenantId = "";
+let adminCookie: string;
+let raterCookie: string;
+let otherTenantCookie: string;
+
+/** CSV: 3 valid rows, 1 in-file duplicate, 1 unknown query,
+ * 1 row missing product_id, 1 row missing title. */
+const RESULTS_CSV = `query,product_id,title,category,image_url,price,rank,attrs
+coffee maker,p1,Coffee Maker 2000,kitchen,http://img/p1.jpg,¥299,1,"{""brand"":""acme""}"
+coffee maker,p1,Coffee Maker 2000,kitchen,http://img/p1.jpg,¥299,3,{"brand":"acme"}
+coffee maker,p2,Tea Pot,kitchen,http://img/p2.jpg,128.50,2,
+unknown query xyz,p9,Mystery Thing,misc,http://img/p9.jpg,10,1,
+coffee maker,,No Product,kitchen,http://img/x.jpg,10,1,
+coffee maker,p3,,kitchen,http://img/p3.jpg,10,1,
+running shoes,p4,Trail Runner,sports,http://img/p4.jpg,¥599,1,{"size":"42"}
+`;
+
+async function fetchProjectRounds(
+  path: string,
+  init: RequestInit & { cookie?: string } = {},
+): Promise<Response> {
+  const { cookie, ...rest } = init;
+  return SELF.fetch(`${BASE}/api/projects/${projectId}/rounds${path}`, {
+    ...rest,
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { cookie } : {}),
+    },
+  });
+}
+
+function createRound(cookie: string, body: unknown): Promise<Response> {
+  return fetchProjectRounds("", {
+    method: "POST",
+    cookie,
+    body: JSON.stringify(body),
+  });
+}
+
+function fetchRound(path: string, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
+  const { cookie, ...rest } = init;
+  return SELF.fetch(`${BASE}/api/rounds${path}`, {
+    ...rest,
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { cookie } : {}),
+    },
+  });
+}
+
+function importResults(roundId: string, cookie: string, body: unknown): Promise<Response> {
+  return fetchRound(`/${roundId}/import-results`, {
+    method: "POST",
+    cookie,
+    body: JSON.stringify(body),
+  });
+}
+
+function startRound(roundId: string, cookie: string): Promise<Response> {
+  return fetchRound(`/${roundId}/start`, { method: "POST", cookie });
+}
+
+async function makeUser(
+  email: string,
+  role: MembershipRole,
+  forTenant: string,
+): Promise<string> {
+  const db = createDb(env as Env);
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    tenantId: forTenant,
+    email,
+    name: email,
+    passwordHash: "unused",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId: forTenant,
+    role,
+  });
+  const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
+  return `re_session=${token}`;
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+  const res = await SELF.fetch(`${BASE}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "admin@example.com",
+      name: "Admin",
+      password: "password123",
+    }),
+  });
+  expect(res.status).toBe(200);
+  adminCookie = res.headers.get("set-cookie")!.split(";")[0];
+
+  const db = createDb(env as Env);
+  const adminRows = await db
+    .select({ tenantId: users.tenantId })
+    .from(users)
+    .where(eq(users.email, "admin@example.com"));
+  tenantId = adminRows[0].tenantId;
+
+  const created = await SELF.fetch(`${BASE}/api/projects`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie: adminCookie },
+    body: JSON.stringify({ name: "round-target" }),
+  });
+  expect(created.status).toBe(201);
+  projectId = ((await created.json()) as { id: string }).id;
+
+  // Query library the results will be matched against.
+  const q = await SELF.fetch(`${BASE}/api/projects/${projectId}/queries/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie: adminCookie },
+    body: JSON.stringify({
+      format: "csv",
+      content: "text\ncoffee maker\nrunning shoes\nyoga mat\n",
+    }),
+  });
+  expect(q.status).toBe(201);
+
+  raterCookie = await makeUser("rater@example.com", "rater", tenantId);
+
+  const otherTenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
+  otherTenantCookie = await makeUser("other@example.com", "tenant_admin", otherTenantId);
+});
+
+describe("round creation", () => {
+  it("returns 401 without a session", async () => {
+    const res = await createRound("", { name: "Round 1" });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("returns 403 when a rater tries to create a round", async () => {
+    const res = await createRound(raterCookie, { name: "Round 1" });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("creates a draft round and returns 201 { round }", async () => {
+    const res = await createRound(adminCookie, { name: "Round 1" });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { round: Record<string, unknown> };
+    expect(body.round).toMatchObject({
+      name: "Round 1",
+      status: "draft",
+      projectId,
+    });
+    expect(typeof body.round.id).toBe("string");
+  });
+
+  it("returns 400 for a missing or empty name", async () => {
+    const missing = await createRound(adminCookie, {});
+    expect(missing.status).toBe(400);
+    const empty = await createRound(adminCookie, { name: "" });
+    expect(empty.status).toBe(400);
+  });
+
+  it("returns 404 for a project owned by another tenant", async () => {
+    const res = await fetchProjectRounds("", {
+      method: "POST",
+      cookie: otherTenantCookie,
+      body: JSON.stringify({ name: "Nope" }),
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+});
+
+describe("round list", () => {
+  it("lists rounds with per-status pair counts", async () => {
+    await createRound(adminCookie, { name: "Round 2" });
+    const res = await fetchProjectRounds("", { cookie: adminCookie });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      total: number;
+      rounds: Array<{
+        id: string;
+        name: string;
+        status: string;
+        pairCounts: Record<string, number>;
+      }>;
+    };
+    expect(body.total).toBe(2);
+    expect(body.rounds).toHaveLength(2);
+    const names = body.rounds.map((r) => r.name).sort();
+    expect(names).toEqual(["Round 1", "Round 2"]);
+    for (const round of body.rounds) {
+      expect(round.pairCounts).toEqual({
+        pending: 0,
+        rating: 0,
+        arbitration: 0,
+        finalized: 0,
+      });
+    }
+  });
+
+  it("lets any tenant member read the list, but not other tenants", async () => {
+    const rater = await fetchProjectRounds("", { cookie: raterCookie });
+    expect(rater.status).toBe(200);
+
+    const other = await fetchProjectRounds("", { cookie: otherTenantCookie });
+    expect(other.status).toBe(404);
+  });
+});
+
+describe("results import", () => {
+  let roundId = "";
+
+  it("imports CSV results with pairs, snapshots, and unmatched/invalid accounting", async () => {
+    const created = await createRound(adminCookie, { name: "Import Round" });
+    roundId = ((await created.json()) as { round: { id: string } }).round.id;
+
+    const res = await importResults(roundId, adminCookie, {
+      format: "csv",
+      content: RESULTS_CSV,
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      pairs_created: number;
+      queries_unmatched: number;
+      unmatched_samples: string[];
+      invalid_rows: number;
+      invalid_samples: Array<Record<string, string>>;
+    };
+    // 3 valid rows (duplicate p1 row dropped), 1 unknown query, 2 invalid.
+    expect(body.pairs_created).toBe(3);
+    expect(body.queries_unmatched).toBe(1);
+    expect(body.unmatched_samples).toEqual(["unknown query xyz"]);
+    expect(body.invalid_rows).toBe(2);
+    expect(body.invalid_samples).toHaveLength(2);
+    expect(body.invalid_samples.map((s) => s.product_id)).toEqual(["", "p3"]);
+  });
+
+  it("persists pairs with rank/status and snapshots with fingerprints", async () => {
+    const db = createDb(env as Env);
+
+    const roundPairs = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.roundId, roundId));
+    expect(roundPairs).toHaveLength(3);
+    expect(roundPairs.map((p) => p.status)).toEqual(["pending", "pending", "pending"]);
+
+    const byProduct = new Map(roundPairs.map((p) => [p.productId, p]));
+    expect(byProduct.get("p1")!.rank).toBe(1); // first occurrence wins
+    expect(byProduct.get("p2")!.rank).toBe(2);
+    expect(byProduct.get("p4")!.rank).toBe(1);
+
+    // Every pair links to a snapshot belonging to this round.
+    const snapshotIds = new Set(roundPairs.map((p) => p.snapshotId));
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, roundId));
+    expect(snapshots).toHaveLength(3);
+    expect(new Set(snapshots.map((s) => s.id))).toEqual(snapshotIds);
+
+    const p1 = snapshots.find((s) => s.productId === "p1")!;
+    expect(p1).toMatchObject({
+      title: "Coffee Maker 2000",
+      category: "kitchen",
+      imageUrl: "http://img/p1.jpg",
+      price: "¥299", // stored verbatim as text
+    });
+    expect(JSON.parse(p1.attrs!)).toEqual({ brand: "acme" });
+
+    const expectedFingerprint = await productFingerprint(
+      ["title", "category", "image_url", "price"],
+      {
+        title: "Coffee Maker 2000",
+        category: "kitchen",
+        image_url: "http://img/p1.jpg",
+        price: "¥299",
+      },
+    );
+    expect(p1.fingerprint).toBe(expectedFingerprint);
+  });
+
+  it("matches queries by normalized text hash like query import does", async () => {
+    const created = await createRound(adminCookie, { name: "Hash Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const res = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"  Coffee   MAKER ","product_id":"p5","title":"Frother","rank":2}',
+      ].join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      pairs_created: 1,
+      queries_unmatched: 0,
+      invalid_rows: 0,
+    });
+  });
+
+  it("imports JSONL results", async () => {
+    const created = await createRound(adminCookie, { name: "Jsonl Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const res = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"yoga mat","product_id":"p6","title":"Pro Mat","price":199,"rank":1}',
+        '{"query":"yoga mat","product_id":"p7","title":"Lite Mat","rank":2}',
+      ].join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      pairs_created: 2,
+      queries_unmatched: 0,
+      invalid_rows: 0,
+    });
+  });
+
+  it("returns 413 when content exceeds 5MB by byte length", async () => {
+    const created = await createRound(adminCookie, { name: "Big Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const big = "汉".repeat(Math.ceil((FIVE_MB + 1) / 3));
+    const res = await importResults(id, adminCookie, { format: "csv", content: big });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "file_too_large" });
+  });
+
+  it("returns 400 for malformed file content", async () => {
+    const res = await importResults(roundId, adminCookie, {
+      format: "jsonl",
+      content: "not json\n",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_content" });
+  });
+
+  it("returns 404 for a round owned by another tenant", async () => {
+    const res = await importResults(roundId, otherTenantCookie, {
+      format: "csv",
+      content: RESULTS_CSV,
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+});
+
+describe("round start", () => {
+  it("refuses to start a round with no pairs (409 no_pairs)", async () => {
+    const created = await createRound(adminCookie, { name: "Empty Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const res = await startRound(id, adminCookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "no_pairs" });
+  });
+
+  it("transitions a draft round with pairs to rating", async () => {
+    const db = createDb(env as Env);
+    const roundRows = await db
+      .select({ id: evalRounds.id })
+      .from(evalRounds)
+      .where(and(eq(evalRounds.projectId, projectId), eq(evalRounds.name, "Import Round")));
+    const id = roundRows[0].id;
+
+    const res = await startRound(id, adminCookie);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { round: { status: string } };
+    expect(body.round.status).toBe("rating");
+  });
+
+  it("returns 409 when importing into a non-draft round", async () => {
+    const db = createDb(env as Env);
+    const roundRows = await db
+      .select({ id: evalRounds.id })
+      .from(evalRounds)
+      .where(and(eq(evalRounds.projectId, projectId), eq(evalRounds.name, "Import Round")));
+    const id = roundRows[0].id;
+
+    const res = await importResults(id, adminCookie, {
+      format: "csv",
+      content: RESULTS_CSV,
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it("returns 409 when starting a round that is already rating", async () => {
+    const db = createDb(env as Env);
+    const roundRows = await db
+      .select({ id: evalRounds.id })
+      .from(evalRounds)
+      .where(and(eq(evalRounds.projectId, projectId), eq(evalRounds.name, "Import Round")));
+    const res = await startRound(roundRows[0].id, adminCookie);
+    expect(res.status).toBe(409);
+  });
+
+  it("reflects pair counts in the round list after import", async () => {
+    const res = await fetchProjectRounds("", { cookie: adminCookie });
+    const body = (await res.json()) as {
+      rounds: Array<{ name: string; status: string; pairCounts: Record<string, number> }>;
+    };
+    const importRound = body.rounds.find((r) => r.name === "Import Round")!;
+    expect(importRound.status).toBe("rating");
+    expect(importRound.pairCounts).toEqual({
+      pending: 3,
+      rating: 0,
+      arbitration: 0,
+      finalized: 0,
+    });
+  });
+
+  it("leaves no orphan rows: every pair references a stored query", async () => {
+    const db = createDb(env as Env);
+    const allPairs = await db.select().from(pairs);
+    const allQueries = await db.select({ id: queries.id }).from(queries);
+    const queryIds = new Set(allQueries.map((q) => q.id));
+    for (const pair of allPairs) {
+      expect(queryIds.has(pair.queryId)).toBe(true);
+    }
+    // project row untouched / still exists
+    const rows = await db.select().from(projects).where(eq(projects.id, projectId));
+    expect(rows).toHaveLength(1);
+  });
+});
