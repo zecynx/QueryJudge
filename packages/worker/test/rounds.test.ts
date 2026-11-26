@@ -383,6 +383,70 @@ describe("results import", () => {
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "not_found" });
   });
+
+  it("shares one snapshot when the same product appears under two queries", async () => {
+    const created = await createRound(adminCookie, { name: "Shared Snapshot Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+
+    const res = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"coffee maker","product_id":"p10","title":"Shared Thing","rank":1}',
+        '{"query":"running shoes","product_id":"p10","title":"Shared Thing","rank":2}',
+      ].join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ pairs_created: 2 });
+
+    const db = createDb(env as Env);
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, id));
+    expect(snapshots).toHaveLength(1);
+
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, id));
+    expect(roundPairs).toHaveLength(2);
+    for (const pair of roundPairs) {
+      expect(pair.snapshotId).toBe(snapshots[0].id);
+    }
+  });
+
+  it("re-imports into a draft round reusing an existing snapshot without crashing", async () => {
+    const created = await createRound(adminCookie, { name: "Reimport Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const db = createDb(env as Env);
+
+    const first = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"coffee maker","product_id":"p11","title":"Reusable Thing","rank":1}',
+      ].join("\n"),
+    });
+    expect(first.status).toBe(201);
+
+    // Second import: same product under a new query → new pair, existing snapshot.
+    const second = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"running shoes","product_id":"p11","title":"Reusable Thing","rank":1}',
+      ].join("\n"),
+    });
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ pairs_created: 1 });
+
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, id));
+    expect(snapshots).toHaveLength(1);
+
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, id));
+    expect(roundPairs).toHaveLength(2);
+    for (const pair of roundPairs) {
+      expect(pair.snapshotId).toBe(snapshots[0].id);
+    }
+  });
 });
 
 describe("round start", () => {

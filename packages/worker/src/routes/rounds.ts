@@ -245,9 +245,21 @@ app.post(
       queryId: string;
       productId: string;
       rank: number;
-      snapshot: typeof productSnapshots.$inferInsert;
+      snapshotId: string;
     }
     const accepted: AcceptedRow[] = [];
+
+    // Snapshot fields for products that need a FRESH snapshot this import.
+    // Existing snapshots (preloaded or already assigned in this loop) are
+    // never re-inserted — only entries here land in product_snapshots.
+    interface NewSnapshotFields {
+      title: string;
+      category: string;
+      imageUrl: string;
+      price: string;
+      attrs: string | null;
+    }
+    const newSnapshotFields = new Map<string, NewSnapshotFields>();
 
     for (const raw of rawRows) {
       const queryText = firstNonEmpty(raw, ["query", "text", "query_text"]).trim();
@@ -296,51 +308,75 @@ app.post(
       const attrs =
         attrsRaw === undefined || attrsRaw === "" ? null : attrsRaw;
 
-      const fingerprint = await productFingerprint(fingerprintFields, {
-        title,
-        category,
-        image_url: imageUrl,
-        price,
-      });
-
       let snapshotId = snapshotByProduct.get(productId);
       if (!snapshotId) {
         snapshotId = crypto.randomUUID();
         snapshotByProduct.set(productId, snapshotId);
+        newSnapshotFields.set(productId, {
+          title,
+          category,
+          imageUrl,
+          price,
+          attrs,
+        });
       }
 
-      accepted.push({
-        queryId,
-        productId,
-        rank,
-        snapshot: {
-          id: snapshotId,
-          projectId: found.round.projectId,
-          productId,
-          title,
-          category: category === "" ? null : category,
-          imageUrl: imageUrl === "" ? null : imageUrl,
-          price: price === "" ? null : price,
-          attrs,
-          fingerprint,
-          roundId,
-        },
-      });
+      accepted.push({ queryId, productId, rank, snapshotId });
     }
 
+    // Fingerprints for the freshly-created snapshots only, computed in
+    // parallel (one per new product, not one per accepted row).
+    const fingerprints = new Map(
+      await Promise.all(
+        [...newSnapshotFields].map(
+          async ([productId, fields]) =>
+            [
+              productId,
+              await productFingerprint(fingerprintFields, {
+                title: fields.title,
+                category: fields.category,
+                image_url: fields.imageUrl,
+                price: fields.price,
+              }),
+            ] as const,
+        ),
+      ),
+    );
+
+    // D1/SQLite caps the bound parameters of a single statement, so bulk
+    // inserts are chunked at 400 rows per statement.
+    const INSERT_CHUNK_SIZE = 400;
+    const newSnapshots = [...newSnapshotFields].map(([productId, fields]) => ({
+      id: snapshotByProduct.get(productId)!,
+      projectId: found.round.projectId,
+      productId,
+      title: fields.title,
+      category: fields.category === "" ? null : fields.category,
+      imageUrl: fields.imageUrl === "" ? null : fields.imageUrl,
+      price: fields.price === "" ? null : fields.price,
+      attrs: fields.attrs,
+      fingerprint: fingerprints.get(productId)!,
+      roundId,
+    }));
+
     if (accepted.length > 0) {
-      await db.insert(productSnapshots).values(accepted.map((a) => a.snapshot));
-      await db.insert(pairs).values(
-        accepted.map((a) => ({
-          id: crypto.randomUUID(),
-          roundId,
-          queryId: a.queryId,
-          productId: a.productId,
-          snapshotId: a.snapshot.id!,
-          rank: a.rank,
-          status: "pending" as const,
-        })),
-      );
+      for (let i = 0; i < newSnapshots.length; i += INSERT_CHUNK_SIZE) {
+        await db
+          .insert(productSnapshots)
+          .values(newSnapshots.slice(i, i + INSERT_CHUNK_SIZE));
+      }
+      const pairRows = accepted.map((a) => ({
+        id: crypto.randomUUID(),
+        roundId,
+        queryId: a.queryId,
+        productId: a.productId,
+        snapshotId: a.snapshotId,
+        rank: a.rank,
+        status: "pending" as const,
+      }));
+      for (let i = 0; i < pairRows.length; i += INSERT_CHUNK_SIZE) {
+        await db.insert(pairs).values(pairRows.slice(i, i + INSERT_CHUNK_SIZE));
+      }
     }
 
     return c.json(
