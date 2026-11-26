@@ -7,6 +7,7 @@ import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   evalRounds,
+  goldLabels,
   judgments,
   memberships,
   pairs,
@@ -852,5 +853,112 @@ coffee maker,ru-invalid,,kitchen,http://img/i.jpg,¥1,1,
     expect(started.status).toBe(200);
     const body = (await started.json()) as { round: { status: string } };
     expect(body.round.status).toBe("rating");
+  });
+});
+
+describe("round start with every pair already reused", () => {
+  async function queryForProject(): Promise<string> {
+    const db = createDb(env as Env);
+    const rows = await db
+      .select({ id: queries.id })
+      .from(queries)
+      .where(eq(queries.projectId, projectId));
+    return rows[0].id;
+  }
+
+  it("starts directly into done when import automatically reuses every pair", async () => {
+    const created = await createRound(adminCookie, { name: "Fully Auto Reused Round" });
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+    const productId = "fully-auto-reused";
+    const fingerprint = await productFingerprint(
+      ["title", "category", "image_url", "price"],
+      { title: "Unchanged Product", category: "kitchen", image_url: "", price: "" },
+    );
+    const db = createDb(env as Env);
+    await db.insert(goldLabels).values({
+      id: crypto.randomUUID(),
+      projectId,
+      queryId: await queryForProject(),
+      productId,
+      grade: 3,
+      fingerprint,
+      version: 1,
+      source: "human",
+      active: 1,
+    });
+
+    const imported = await importResults(roundId, adminCookie, {
+      format: "jsonl",
+      content: JSON.stringify({
+        query: "coffee maker",
+        product_id: productId,
+        title: "Unchanged Product",
+        category: "kitchen",
+        rank: 1,
+      }),
+    });
+    expect(imported.status).toBe(201);
+    expect(await imported.json()).toMatchObject({
+      reuse: { reused: 1, invalidated: 0, fresh: 0 },
+    });
+
+    const started = await startRound(roundId, adminCookie);
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ round: { status: "done" } });
+    const stored = await db.select().from(evalRounds).where(eq(evalRounds.id, roundId));
+    expect(stored[0].status).toBe("done");
+  });
+
+  it("starts directly into done when every invalidated pair is exempted for reuse", async () => {
+    const created = await createRound(adminCookie, { name: "Fully Exempt Reused Round" });
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+    const productId = "fully-exempt-reused";
+    const db = createDb(env as Env);
+    await db.insert(goldLabels).values({
+      id: crypto.randomUUID(),
+      projectId,
+      queryId: await queryForProject(),
+      productId,
+      grade: 2,
+      fingerprint: "fp-before-exemption",
+      version: 1,
+      source: "human",
+      active: 1,
+    });
+
+    const imported = await importResults(roundId, adminCookie, {
+      format: "jsonl",
+      content: JSON.stringify({
+        query: "coffee maker",
+        product_id: productId,
+        title: "Changed But Exempt",
+        category: "kitchen",
+        rank: 1,
+      }),
+    });
+    expect(imported.status).toBe(201);
+    expect(await imported.json()).toMatchObject({
+      reuse: { reused: 0, invalidated: 1, fresh: 0 },
+    });
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, roundId));
+    expect(roundPairs).toHaveLength(1);
+
+    const resolved = await fetchRound(`/${roundId}/invalidations/resolve`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        pair_ids: [roundPairs[0].id],
+        action: "reuse",
+        reason: "商品实质未变",
+      }),
+    });
+    expect(resolved.status).toBe(200);
+    expect(await resolved.json()).toEqual({ resolved: 1, skipped: 0 });
+
+    const started = await startRound(roundId, adminCookie);
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ round: { status: "done" } });
+    const stored = await db.select().from(evalRounds).where(eq(evalRounds.id, roundId));
+    expect(stored[0].status).toBe("done");
   });
 });

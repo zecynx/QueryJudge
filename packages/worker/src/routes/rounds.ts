@@ -13,6 +13,7 @@ import {
 import { productFingerprint, queryHash } from "../judging/fingerprint";
 import { parseDelimited } from "../judging/parse";
 import { detectReuse } from "../judging/reuse";
+import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -507,12 +508,20 @@ app.post(
       );
     }
 
-    const updated: Round = { ...found.round, status: "rating" };
     await db
       .update(evalRounds)
       .set({ status: "rating" })
       .where(eq(evalRounds.id, roundId));
-    return c.json({ round: serializeRound(updated) });
+    // A draft can already be fully finalized by automatic reuse or reuse
+    // exemptions. Synchronize immediately so the zero-new-judging case does
+    // not remain rating at 100% forever, and return the persisted state.
+    await syncRoundStatus(db, roundId);
+    const current = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId))
+      .limit(1);
+    return c.json({ round: serializeRound(current[0]) });
   },
 );
 
