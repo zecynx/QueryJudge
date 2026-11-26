@@ -2,10 +2,12 @@
 import type { FormInstance, FormRules } from "element-plus";
 import { onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 
 import { api } from "../api/client";
 
 const { t } = useI18n();
+const router = useRouter();
 
 interface Project {
   id: string;
@@ -70,6 +72,10 @@ async function onSubmit(): Promise<void> {
   }
 }
 
+function openProject(row: Project): void {
+  router.push(`/projects/${row.id}`);
+}
+
 onMounted(load);
 </script>
 
@@ -81,7 +87,7 @@ onMounted(load);
     </div>
     <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="page-error" />
     <el-card>
-      <el-table v-loading="loading" :data="projects">
+      <el-table v-loading="loading" :data="projects" highlight-current-row @row-click="openProject">
         <el-table-column prop="name" :label="t('page.projects.name')" min-width="240" />
         <el-table-column :label="t('page.projects.createdAt')" width="200">
           <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
@@ -144,5 +150,8 @@ onMounted(load);
 }
 .dialog-error {
   margin-bottom: 16px;
+}
+:deep(.el-table__row) {
+  cursor: pointer;
 }
 </style>

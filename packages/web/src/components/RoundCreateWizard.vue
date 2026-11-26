@@ -1,0 +1,458 @@
+<script setup lang="ts">
+import type { FormInstance, FormRules } from "element-plus";
+import { computed, reactive, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+
+import { api } from "../api/client";
+import {
+  computePreviewStats,
+  normalizeQueryText,
+  parsePreviewRows,
+  type PreviewFormat,
+  type PreviewStats,
+} from "../utils/importPreview";
+
+const { t } = useI18n();
+
+const props = defineProps<{
+  modelValue: boolean;
+  projectId: string;
+}>();
+
+const emit = defineEmits<{
+  "update:modelValue": [value: boolean];
+  /** Emitted after a round was created (and possibly started) so the
+   * parent refreshes the round list. */
+  created: [];
+}>();
+
+interface Round {
+  id: string;
+  name: string;
+  status: string;
+  createdAt: string;
+}
+
+interface ImportResult {
+  pairs_created: number;
+  queries_unmatched: number;
+  unmatched_samples: string[];
+  invalid_rows: number;
+  invalid_samples: Record<string, string>[];
+}
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit("update:modelValue", value),
+});
+
+// Wizard steps: 0 = name, 1 = upload, 2 = preview/confirm. Once the import
+// succeeds, `result` takes over step 2 and offers the start action.
+const step = ref(0);
+const round = ref<Round | null>(null);
+const phase = ref<"form" | "result">("form");
+const started = ref(false);
+
+const nameFormRef = ref<FormInstance>();
+const nameForm = reactive({ name: "" });
+const nameRules: FormRules = {
+  name: [{ required: true, message: t("page.projectDetail.roundWizard.nameRequired"), trigger: "blur" }],
+};
+
+const uploadForm = reactive<{ format: PreviewFormat; content: string }>({
+  format: "csv",
+  content: "",
+});
+const fileName = ref("");
+const fileInputRef = ref<HTMLInputElement>();
+
+const submitting = ref(false);
+const starting = ref(false);
+const errorMessage = ref("");
+const preview = ref<PreviewStats | null>(null);
+const result = ref<ImportResult | null>(null);
+const copiedIndex = ref<number | null>(null);
+
+const hasContent = computed(() => uploadForm.content.trim() !== "");
+
+function reset(): void {
+  step.value = 0;
+  round.value = null;
+  phase.value = "form";
+  started.value = false;
+  nameForm.name = "";
+  uploadForm.format = "csv";
+  uploadForm.content = "";
+  fileName.value = "";
+  submitting.value = false;
+  starting.value = false;
+  errorMessage.value = "";
+  preview.value = null;
+  result.value = null;
+  copiedIndex.value = null;
+  if (fileInputRef.value) {
+    fileInputRef.value.value = "";
+  }
+}
+
+watch(visible, (open) => {
+  if (open) reset();
+});
+
+async function onFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) {
+    fileName.value = "";
+    return;
+  }
+  uploadForm.content = await file.text();
+  fileName.value = file.name;
+  errorMessage.value = "";
+}
+
+async function createRound(): Promise<void> {
+  errorMessage.value = "";
+  await nameFormRef.value?.validate();
+  submitting.value = true;
+  try {
+    const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: nameForm.name.trim() }),
+    });
+    round.value = res.round;
+    step.value = 1;
+  } catch {
+    errorMessage.value = t("page.projectDetail.roundWizard.createError");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+/** Loads every query text of the project (paginated) so the preview can
+ * count how many result-file rows match the query library. */
+async function loadLibraryTexts(): Promise<Set<string>> {
+  const texts = new Set<string>();
+  const limit = 500;
+  let offset = 0;
+  for (;;) {
+    const res = await api<{ queries: { text: string }[]; total: number }>(
+      `/api/projects/${props.projectId}/queries?limit=${limit}&offset=${offset}`,
+    );
+    for (const query of res.queries) {
+      texts.add(normalizeQueryText(query.text));
+    }
+    offset += res.queries.length;
+    if (offset >= res.total || res.queries.length === 0) {
+      break;
+    }
+  }
+  return texts;
+}
+
+async function buildPreview(): Promise<void> {
+  errorMessage.value = "";
+  if (!hasContent.value) {
+    errorMessage.value = t("page.projectDetail.roundWizard.parseError");
+    return;
+  }
+  submitting.value = true;
+  let rows;
+  try {
+    rows = parsePreviewRows(uploadForm.content, uploadForm.format);
+  } catch {
+    submitting.value = false;
+    errorMessage.value = t("page.projectDetail.roundWizard.parseError");
+    return;
+  }
+  try {
+    const libraryTexts = await loadLibraryTexts();
+    preview.value = computePreviewStats(rows, libraryTexts);
+    step.value = 2;
+  } catch {
+    errorMessage.value = t("page.projectDetail.roundWizard.loadQueriesError");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function confirmImport(): Promise<void> {
+  if (!round.value) return;
+  errorMessage.value = "";
+  submitting.value = true;
+  try {
+    result.value = await api<ImportResult>(`/api/rounds/${round.value.id}/import-results`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: uploadForm.format, content: uploadForm.content }),
+    });
+    phase.value = "result";
+  } catch {
+    errorMessage.value = t("page.projectDetail.roundWizard.importError");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function startRound(): Promise<void> {
+  if (!round.value) return;
+  errorMessage.value = "";
+  starting.value = true;
+  try {
+    await api(`/api/rounds/${round.value.id}/start`, { method: "POST" });
+    started.value = true;
+    emit("created");
+  } catch {
+    errorMessage.value = t("page.projectDetail.roundWizard.startError");
+  } finally {
+    starting.value = false;
+  }
+}
+
+function onClose(): void {
+  // `created` is emitted from the dialog's `closed` hook, covering the X
+  // button and any other close path; just close here.
+  visible.value = false;
+}
+
+async function copySample(text: string, index: number): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedIndex.value = index;
+  } catch {
+    errorMessage.value = t("page.projectDetail.roundWizard.copyFailed");
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    v-model="visible"
+    :title="t('page.projectDetail.roundWizard.title')"
+    width="640px"
+    :close-on-click-modal="false"
+    @closed="emit('created')"
+  >
+    <el-steps :active="step" align-center class="wizard-steps">
+      <el-step :title="t('page.projectDetail.roundWizard.stepName')" />
+      <el-step :title="t('page.projectDetail.roundWizard.stepUpload')" />
+      <el-step :title="t('page.projectDetail.roundWizard.stepPreview')" />
+    </el-steps>
+
+    <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="wizard-error" />
+
+    <!-- Step 0: name the round -->
+    <el-form
+      v-if="step === 0"
+      ref="nameFormRef"
+      :model="nameForm"
+      :rules="nameRules"
+      label-position="top"
+      @submit.prevent="createRound"
+    >
+      <el-form-item :label="t('page.projectDetail.roundWizard.nameLabel')" prop="name">
+        <el-input
+          v-model="nameForm.name"
+          :placeholder="t('page.projectDetail.roundWizard.namePlaceholder')"
+          maxlength="200"
+        />
+      </el-form-item>
+    </el-form>
+
+    <!-- Step 1: upload / paste the results file -->
+    <template v-else-if="step === 1">
+      <el-form label-position="top">
+        <el-form-item :label="t('page.projectDetail.roundWizard.formatLabel')">
+          <el-radio-group v-model="uploadForm.format">
+            <el-radio-button value="csv">CSV</el-radio-button>
+            <el-radio-button value="jsonl">JSONL</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="t('page.projectDetail.roundWizard.fileLabel')">
+          <div class="file-row">
+            <el-button @click="fileInputRef?.click()">
+              {{ t("page.projectDetail.roundWizard.fileButton") }}
+            </el-button>
+            <span class="file-name">
+              {{ fileName || t("page.projectDetail.roundWizard.noFile") }}
+            </span>
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept=".csv,.jsonl,.txt"
+              class="file-input"
+              @change="onFileChange"
+            />
+          </div>
+        </el-form-item>
+        <el-form-item :label="t('page.projectDetail.roundWizard.contentLabel')">
+          <el-input
+            v-model="uploadForm.content"
+            type="textarea"
+            :rows="8"
+            :placeholder="t('page.projectDetail.roundWizard.contentPlaceholder')"
+          />
+        </el-form-item>
+      </el-form>
+    </template>
+
+    <!-- Step 2: preview, then the authoritative import result -->
+    <template v-else>
+      <template v-if="phase === 'form' && preview">
+        <el-alert type="info" :title="t('page.projectDetail.roundWizard.previewNote')" class="wizard-note" />
+        <el-descriptions :column="2" border>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.parsedRows')">
+            {{ preview.parsedRows }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.invalidRows')">
+            {{ preview.invalidRows }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.matchedQueries')">
+            {{ preview.matchedQueries }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.unmatchedQueries')">
+            {{ preview.unmatchedQueries }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <template v-if="preview.unmatchedSamples.length > 0">
+          <div class="samples-title">{{ t("page.projectDetail.roundWizard.unmatchedSamples") }}</div>
+          <div v-for="(sample, index) in preview.unmatchedSamples" :key="index" class="sample-row">
+            <code class="sample-text">{{ sample }}</code>
+            <el-button size="small" text type="primary" @click="copySample(sample, index)">
+              {{ copiedIndex === index ? t("page.projectDetail.roundWizard.copied") : t("page.projectDetail.roundWizard.copy") }}
+            </el-button>
+          </div>
+        </template>
+      </template>
+
+      <template v-else-if="phase === 'result' && result">
+        <el-alert
+          :type="started ? 'success' : 'success'"
+          :title="started ? t('page.projectDetail.roundWizard.started') : t('page.projectDetail.roundWizard.resultTitle')"
+        />
+        <el-descriptions :column="2" border class="result-desc">
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.pairsCreated')">
+            {{ result.pairs_created }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.queriesUnmatched')">
+            {{ result.queries_unmatched }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.invalidRowsLabel')">
+            {{ result.invalid_rows }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <template v-if="result.unmatched_samples.length > 0">
+          <div class="samples-title">{{ t("page.projectDetail.roundWizard.unmatchedSamples") }}</div>
+          <div v-for="(sample, index) in result.unmatched_samples" :key="index" class="sample-row">
+            <code class="sample-text">{{ sample }}</code>
+            <el-button size="small" text type="primary" @click="copySample(sample, index)">
+              {{ copiedIndex === index ? t("page.projectDetail.roundWizard.copied") : t("page.projectDetail.roundWizard.copy") }}
+            </el-button>
+          </div>
+        </template>
+        <template v-if="result.invalid_samples.length > 0">
+          <div class="samples-title">{{ t("page.projectDetail.roundWizard.invalidSamples") }}</div>
+          <div v-for="(sample, index) in result.invalid_samples" :key="index" class="sample-row">
+            <code class="sample-text">{{ JSON.stringify(sample) }}</code>
+            <el-button size="small" text type="primary" @click="copySample(JSON.stringify(sample), 1000 + index)">
+              {{ copiedIndex === 1000 + index ? t("page.projectDetail.roundWizard.copied") : t("page.projectDetail.roundWizard.copy") }}
+            </el-button>
+          </div>
+        </template>
+      </template>
+    </template>
+
+    <template #footer>
+      <!-- Step 0 -->
+      <template v-if="step === 0">
+        <el-button @click="visible = false">{{ t("page.projectDetail.roundWizard.cancel") }}</el-button>
+        <el-button
+          type="primary"
+          native-type="submit"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="createRound"
+        >
+          {{ t("page.projectDetail.roundWizard.next") }}
+        </el-button>
+      </template>
+      <!-- Step 1 -->
+      <template v-else-if="step === 1">
+        <el-button :disabled="submitting" @click="step = 0">
+          {{ t("page.projectDetail.roundWizard.back") }}
+        </el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="buildPreview">
+          {{ t("page.projectDetail.roundWizard.next") }}
+        </el-button>
+      </template>
+      <!-- Step 2: preview -->
+      <template v-else-if="phase === 'form'">
+        <el-button :disabled="submitting" @click="step = 1">
+          {{ t("page.projectDetail.roundWizard.back") }}
+        </el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="confirmImport">
+          {{ submitting ? t("page.projectDetail.roundWizard.submitting") : t("page.projectDetail.roundWizard.submit") }}
+        </el-button>
+      </template>
+      <!-- Step 2: result -->
+      <template v-else>
+        <el-button v-if="!started" type="primary" :loading="starting" :disabled="starting" @click="startRound">
+          {{ starting ? t("page.projectDetail.roundWizard.starting") : t("page.projectDetail.roundWizard.start") }}
+        </el-button>
+        <el-button v-else type="primary" @click="onClose">{{ t("page.projectDetail.queryImport.done") }}</el-button>
+      </template>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.wizard-steps {
+  margin-bottom: 24px;
+}
+.wizard-error {
+  margin-bottom: 16px;
+}
+.wizard-note {
+  margin-bottom: 16px;
+}
+.result-desc {
+  margin-top: 16px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.file-name {
+  font-size: 12px;
+  color: #909399;
+  word-break: break-all;
+}
+.file-input {
+  display: none;
+}
+.samples-title {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.sample-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.sample-text {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: 12px;
+  background: #f5f7fa;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
