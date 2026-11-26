@@ -8,12 +8,16 @@ import {
   arbitrations,
   assignments,
   evalRounds,
+  goldenResults,
+  goldenTasks,
   goldLabels,
   judgments,
   pairs,
   productSnapshots,
   projects,
   queries,
+  raterQualifications,
+  resampleRecords,
   tenants,
   users,
 } from "../src/db/schema";
@@ -347,5 +351,289 @@ describe("judging schema", () => {
         fingerprint: "fp",
       }),
     ).rejects.toThrow();
+  });
+
+  it("inserts and reads back M4 QC rows", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+
+    const goldenTaskId = crypto.randomUUID();
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "p1",
+      grade: 4,
+      rationale: "exact match",
+    });
+    const goldenTaskRow = await db
+      .select()
+      .from(goldenTasks)
+      .where(eq(goldenTasks.id, goldenTaskId));
+    expect(goldenTaskRow[0]).toMatchObject({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "p1",
+      grade: 4,
+      rationale: "exact match",
+      useCount: 0,
+      active: 1,
+    });
+    expect(goldenTaskRow[0].createdAt).toBeInstanceOf(Date);
+
+    // Golden assignment: pair_id is null, golden_task_id is set.
+    const assignmentId = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: assignmentId,
+      pairId: null,
+      userId,
+      goldenTaskId,
+      kind: "golden",
+      seq: 1,
+    });
+    const goldenAssignmentRow = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, assignmentId));
+    expect(goldenAssignmentRow[0]).toMatchObject({
+      id: assignmentId,
+      pairId: null,
+      goldenTaskId,
+      kind: "golden",
+      status: "assigned",
+      submittedAt: null,
+    });
+
+    const goldenResultId = crypto.randomUUID();
+    await db.insert(goldenResults).values({
+      id: goldenResultId,
+      goldenTaskId,
+      userId,
+      assignmentId,
+      grade: 3,
+      correct: 0,
+      context: "exam",
+    });
+    const goldenResultRow = await db
+      .select()
+      .from(goldenResults)
+      .where(eq(goldenResults.id, goldenResultId));
+    expect(goldenResultRow[0]).toMatchObject({
+      id: goldenResultId,
+      goldenTaskId,
+      userId,
+      assignmentId,
+      grade: 3,
+      correct: 0,
+      context: "exam",
+    });
+    expect(goldenResultRow[0].createdAt).toBeInstanceOf(Date);
+
+    const qualificationId = crypto.randomUUID();
+    await db.insert(raterQualifications).values({
+      id: qualificationId,
+      projectId,
+      userId,
+      examScore: 0.8,
+    });
+    const qualificationRow = await db
+      .select()
+      .from(raterQualifications)
+      .where(eq(raterQualifications.id, qualificationId));
+    expect(qualificationRow[0]).toMatchObject({
+      id: qualificationId,
+      projectId,
+      userId,
+      status: "qualified",
+      examScore: 0.8,
+      suspendedAt: null,
+      suspendReason: null,
+    });
+    expect(qualificationRow[0].qualifiedAt).toBeInstanceOf(Date);
+
+    const resampleRecordId = crypto.randomUUID();
+    await db.insert(resampleRecords).values({
+      id: resampleRecordId,
+      roundId,
+      pairId,
+      originalGrade: 2,
+      regrade: 3,
+      overturned: 1,
+    });
+    const resampleRecordRow = await db
+      .select()
+      .from(resampleRecords)
+      .where(eq(resampleRecords.id, resampleRecordId));
+    expect(resampleRecordRow[0]).toMatchObject({
+      id: resampleRecordId,
+      roundId,
+      pairId,
+      originalGrade: 2,
+      regrade: 3,
+      overturned: 1,
+    });
+    expect(resampleRecordRow[0].createdAt).toBeInstanceOf(Date);
+  });
+
+  it("allows repeated golden/exam assignments for the same user and golden task", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const goldenTaskId = crypto.randomUUID();
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "p1",
+      grade: 4,
+      rationale: "exact match",
+    });
+    // pair_id IS NULL rows are outside the partial unique index, so the
+    // same user may retake an exam / be re-issued golden tasks freely.
+    const insert = (kind: "exam" | "golden") =>
+      db.insert(assignments).values({
+        id: crypto.randomUUID(),
+        pairId: null,
+        userId,
+        goldenTaskId,
+        kind,
+        seq: 1,
+      });
+    await insert("exam");
+    await expect(insert("exam")).resolves.toBeDefined();
+    await expect(insert("golden")).resolves.toBeDefined();
+  });
+
+  it("enforces unique (project_id, user_id) on rater_qualifications", async () => {
+    const { userId, projectId } = await seedScope();
+    const insert = () =>
+      db.insert(raterQualifications).values({
+        id: crypto.randomUUID(),
+        projectId,
+        userId,
+      });
+    await insert();
+    await expect(insert()).rejects.toThrow();
+  });
+
+  it("accepts 'resample' as a judgments source", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const judgmentId = crypto.randomUUID();
+    await db.insert(judgments).values({
+      id: judgmentId,
+      pairId,
+      source: "resample",
+      grade: 2,
+      judgeId: userId,
+    });
+    const row = await db
+      .select()
+      .from(judgments)
+      .where(eq(judgments.id, judgmentId));
+    expect(row[0]).toMatchObject({ source: "resample", grade: 2 });
+  });
+
+  it("round-trips a pair-bound assignment with every column after the rebuild", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const assignmentId = crypto.randomUUID();
+    const submittedAt = new Date(1_700_000_000_000);
+    await db.insert(assignments).values({
+      id: assignmentId,
+      pairId,
+      userId,
+      kind: "initial",
+      seq: 2,
+      status: "submitted",
+      submittedAt,
+    });
+    const row = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, assignmentId));
+    expect(row[0]).toMatchObject({
+      id: assignmentId,
+      pairId,
+      userId,
+      goldenTaskId: null,
+      kind: "initial",
+      seq: 2,
+      status: "submitted",
+      submittedAt,
+    });
+    expect(row[0].assignedAt).toBeInstanceOf(Date);
   });
 });

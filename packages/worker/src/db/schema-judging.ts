@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -129,13 +130,17 @@ export const assignments = sqliteTable(
   "assignments",
   {
     id: text("id").primaryKey(),
-    pairId: text("pair_id")
-      .notNull()
-      .references(() => pairs.id),
+    // Nullable (M4): golden/exam assignments are bound to a golden task
+    // instead of a pair.
+    pairId: text("pair_id").references(() => pairs.id),
     userId: text("user_id")
       .notNull()
       .references(() => users.id),
-    kind: text("kind").notNull().default("initial"),
+    kind: text("kind", {
+      enum: ["initial", "resample", "exam", "golden"],
+    })
+      .notNull()
+      .default("initial"),
     seq: integer("seq").notNull(),
     status: text("status", {
       enum: ["assigned", "submitted", "expired"],
@@ -144,8 +149,16 @@ export const assignments = sqliteTable(
       .default("assigned"),
     assignedAt: assignedAt(),
     submittedAt: integer("submitted_at", { mode: "timestamp" }),
+    goldenTaskId: text("golden_task_id").references(() => goldenTasks.id),
   },
-  (t) => [uniqueIndex("assignments_pair_id_user_id_unique").on(t.pairId, t.userId)],
+  (t) => [
+    // Partial unique index (M4): only pair-bound assignments
+    // (pair_id IS NOT NULL) are unique per (pair, user); golden/exam
+    // assignments repeat freely per user (retakes, multiple rounds).
+    uniqueIndex("assignments_pair_id_user_id_unique")
+      .on(t.pairId, t.userId)
+      .where(sql`pair_id IS NOT NULL`),
+  ],
 );
 
 export const judgments = sqliteTable(
@@ -156,9 +169,12 @@ export const judgments = sqliteTable(
       .notNull()
       .references(() => pairs.id),
     assignmentId: text("assignment_id").references(() => assignments.id),
-    // 'reused' (M3) marks judgments written by automatic label reuse.
+    // 'reused' (M3) marks judgments written by automatic label reuse;
+    // 'resample' (M4) marks re-grades from QC resampling.
     // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
-    source: text("source", { enum: ["human", "arbitration", "reused"] }).notNull(),
+    source: text("source", {
+      enum: ["human", "arbitration", "reused", "resample"],
+    }).notNull(),
     grade: integer("grade").notNull(),
     reason: text("reason"),
     judgeId: text("judge_id").references(() => users.id),
@@ -212,6 +228,79 @@ export const goldLabels = sqliteTable(
       .where(sql`active = 1`),
   ],
 );
+
+export const goldenTasks = sqliteTable("golden_tasks", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id),
+  queryId: text("query_id")
+    .notNull()
+    .references(() => queries.id),
+  productId: text("product_id").notNull(),
+  grade: integer("grade").notNull(),
+  rationale: text("rationale").notNull(),
+  useCount: integer("use_count").notNull().default(0),
+  active: integer("active").notNull().default(1),
+  createdAt: createdAt(),
+});
+
+export const goldenResults = sqliteTable("golden_results", {
+  id: text("id").primaryKey(),
+  goldenTaskId: text("golden_task_id")
+    .notNull()
+    .references(() => goldenTasks.id),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id),
+  assignmentId: text("assignment_id").references(() => assignments.id),
+  grade: integer("grade").notNull(),
+  correct: integer("correct").notNull(),
+  context: text("context", { enum: ["exam", "in_task"] }).notNull(),
+  createdAt: createdAt(),
+});
+
+export const raterQualifications = sqliteTable(
+  "rater_qualifications",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    status: text("status", { enum: ["qualified", "suspended"] })
+      .notNull()
+      .default("qualified"),
+    examScore: real("exam_score"),
+    qualifiedAt: integer("qualified_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    suspendedAt: integer("suspended_at", { mode: "timestamp" }),
+    suspendReason: text("suspend_reason"),
+  },
+  (t) => [
+    uniqueIndex("rater_qualifications_project_id_user_id_unique").on(
+      t.projectId,
+      t.userId,
+    ),
+  ],
+);
+
+export const resampleRecords = sqliteTable("resample_records", {
+  id: text("id").primaryKey(),
+  roundId: text("round_id")
+    .notNull()
+    .references(() => evalRounds.id),
+  pairId: text("pair_id")
+    .notNull()
+    .references(() => pairs.id),
+  originalGrade: integer("original_grade").notNull(),
+  regrade: integer("regrade").notNull(),
+  overturned: integer("overturned").notNull(),
+  createdAt: createdAt(),
+});
 
 // Referenced in lazy `.references(() => …)` callbacks above; importing from
 // ./schema (which re-exports this file) is safe because access is deferred.
