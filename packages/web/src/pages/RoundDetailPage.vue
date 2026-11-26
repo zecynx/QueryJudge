@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
 import InvalidationQueue from "../components/InvalidationQueue.vue";
+import QcPanel from "../components/QcPanel.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -178,6 +179,10 @@ onMounted(loadProgress);
         </div>
       </template>
     </el-card>
+
+    <!-- QC has no data for draft rounds; mount the panel once the round
+         leaves draft (it self-gates to PM/admin like the queue below). -->
+    <QcPanel v-if="progress && !isDraft" :round-id="roundId" :status="progress.status" />
 
     <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
   </div>
