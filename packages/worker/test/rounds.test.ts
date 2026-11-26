@@ -252,6 +252,28 @@ describe("round list", () => {
 describe("results import", () => {
   let roundId = "";
 
+  it("imports a file larger than one SQL statement (D1's 100-variable cap)", async () => {
+    // 20 products x (10 snapshot + 7 pair columns) spread over two tables:
+    // without chunking, either insert exceeds D1's per-statement variable
+    // limit and the import 500s.
+    const created = await createRound(adminCookie, { name: "Bulk Import Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+    const lines = ["query,product_id,title,rank"];
+    for (let i = 0; i < 20; i++) {
+      lines.push(`yoga mat,P-BULK-${i},Bulk Mat ${i},${i + 1}`);
+    }
+    const res = await importResults(id, adminCookie, {
+      format: "csv",
+      content: lines.join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      pairs_created: 20,
+      queries_unmatched: 0,
+      invalid_rows: 0,
+    });
+  });
+
   it("imports CSV results with pairs, snapshots, and unmatched/invalid accounting", async () => {
     const created = await createRound(adminCookie, { name: "Import Round" });
     roundId = ((await created.json()) as { round: { id: string } }).round.id;

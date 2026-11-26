@@ -223,6 +223,27 @@ describe("query import API", () => {
     expect(await res.json()).toEqual({ imported: 2, duplicates: 1, skipped: 1 });
   });
 
+  it("imports more rows than fit in one SQL statement (D1's 100-variable cap)", async () => {
+    // 25 rows x 8 columns = 200 bound variables: without chunking the bulk
+    // insert exceeds D1's per-statement variable limit and 500s. Runs in
+    // its own project so the shared list assertions below stay unaffected.
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "bulk-query-import-target" }),
+    });
+    const id = ((await created.json()) as { id: string }).id;
+    const lines = ["text"];
+    for (let i = 0; i < 25; i++) lines.push(`批量查询${i}`);
+    const res = await SELF.fetch(`${BASE}/api/projects/${id}/queries/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ format: "csv", content: lines.join("\n") }),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ imported: 25, duplicates: 0, skipped: 0 });
+  });
+
   it("dedupes by normalized text hash, not raw text", async () => {
     const res = await importQueries(adminCookie, {
       format: "jsonl",

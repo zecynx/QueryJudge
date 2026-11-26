@@ -343,9 +343,10 @@ app.post(
       ),
     );
 
-    // D1/SQLite caps the bound parameters of a single statement, so bulk
-    // inserts are chunked at 400 rows per statement.
-    const INSERT_CHUNK_SIZE = 400;
+    // D1/SQLite caps the bound variables of a single statement at 100.
+    // Snapshots carry 10 columns and pairs 7, so 10 rows per chunk keeps
+    // both inserts under the cap regardless of which table is written.
+    const INSERT_CHUNK_SIZE = 10;
     const newSnapshots = [...newSnapshotFields].map(([productId, fields]) => ({
       id: snapshotByProduct.get(productId)!,
       projectId: found.round.projectId,

@@ -121,8 +121,11 @@ app.post(
       });
     }
 
-    if (toInsert.length > 0) {
-      await db.insert(queries).values(toInsert);
+    // D1/SQLite caps the bound variables of a single statement at 100, so
+    // bulk inserts are chunked (8 columns per row -> 12 rows per statement).
+    const INSERT_CHUNK_SIZE = 12;
+    for (let i = 0; i < toInsert.length; i += INSERT_CHUNK_SIZE) {
+      await db.insert(queries).values(toInsert.slice(i, i + INSERT_CHUNK_SIZE));
     }
     return c.json({ imported: toInsert.length, duplicates, skipped }, 201);
   },
