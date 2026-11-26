@@ -221,8 +221,9 @@ app.get(
  * `round_not_draft` — the queue must be emptied before start, and a started
  * round's pairs are no longer the PM's to re-route here):
  *
- * - rejudge → the pair returns to `pending` for normal dispatch and the
- *   staged prev_grade/prev_fingerprint are cleared;
+ * - rejudge → the pair returns to `pending` for normal dispatch, the staged
+ *   prev_grade/prev_fingerprint are cleared, and skip_reuse_detection is
+ *   persistently set so later imports cannot undo the PM's decision;
  * - reuse (exemption) → the pair is finalized in place with the staged
  *   grade: `reuse_flag=1`, a `source='reused'` judgment with reason
  *   `豁免复用：<理由>` (reason is required, else 400 `reason_required`), and
@@ -309,7 +310,12 @@ app.post(
         .map((p) =>
           db
             .update(pairs)
-            .set({ status: "pending", prevGrade: null, prevFingerprint: null })
+            .set({
+              status: "pending",
+              prevGrade: null,
+              prevFingerprint: null,
+              skipReuseDetection: 1,
+            })
             .where(eq(pairs.id, p.id)),
         );
       await db.batch([first, ...rest]);

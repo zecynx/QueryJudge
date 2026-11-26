@@ -1,0 +1,1 @@
+ALTER TABLE `pairs` ADD `skip_reuse_detection` integer DEFAULT 0 NOT NULL;

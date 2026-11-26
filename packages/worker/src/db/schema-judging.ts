@@ -111,6 +111,9 @@ export const pairs = sqliteTable(
     // recorded when the pair is flagged 'invalidated'; cleared on rejudge.
     prevGrade: integer("prev_grade"),
     prevFingerprint: text("prev_fingerprint"),
+    // A PM's rejudge decision is durable: later imports into the same draft
+    // must not send this pair back through automatic invalidation detection.
+    skipReuseDetection: integer("skip_reuse_detection").notNull().default(0),
   },
   (t) => [
     uniqueIndex("pairs_round_id_query_id_product_id_unique").on(

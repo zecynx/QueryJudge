@@ -20,7 +20,7 @@ import {
 } from "../src/db/schema";
 import type { Env } from "../src/env";
 import { finalizePair } from "../src/judging/finalize";
-import { productFingerprint } from "../src/judging/fingerprint";
+import { productFingerprint, queryHash } from "../src/judging/fingerprint";
 import { detectReuse, type ReuseReport } from "../src/judging/reuse";
 
 declare global {
@@ -291,7 +291,7 @@ beforeAll(async () => {
     id: queryId,
     projectId,
     text: "shared query",
-    hash: "hash-shared-query",
+    hash: queryHash("shared query"),
   });
 
   pmCookie = await makeUser("pm@example.com", "project_manager", tenantId);
@@ -688,6 +688,94 @@ describe("POST resolve: reuse exemption", () => {
     // Skipped ids were not touched.
     expect((await pairOf(fresh4PairId)).status).toBe("pending");
     expect((await pairOf(queuePairIds["p-title"])).status).toBe("invalidated");
+  });
+});
+
+describe("rejudge persistence across later imports", () => {
+  it("does not invalidate a rejudged pair again when an unrelated row is imported", async () => {
+    const roundId = crypto.randomUUID();
+    const productId = "p-rejudge-then-reimport";
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "rejudge-then-reimport",
+      status: "draft",
+    });
+    await db.insert(goldLabels).values({
+      id: crypto.randomUUID(),
+      projectId,
+      queryId,
+      productId,
+      grade: 2,
+      fingerprint: "fp-rejudge-before-import",
+      version: 1,
+      source: "human",
+      active: 1,
+    });
+
+    const firstImport = await fetchRound(`/${roundId}/import-results`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        format: "jsonl",
+        content: JSON.stringify({
+          query: "shared query",
+          product_id: productId,
+          title: "Changed Product",
+          rank: 1,
+        }),
+      }),
+    });
+    expect(firstImport.status).toBe(201);
+    const importedPairs = await db.select().from(pairs).where(eq(pairs.roundId, roundId));
+    const rejudgedPairId = importedPairs[0].id;
+    expect(importedPairs[0].status).toBe("invalidated");
+
+    const resolved = await resolve(roundId, adminCookie, {
+      pair_ids: [rejudgedPairId],
+      action: "rejudge",
+    });
+    expect(resolved.status).toBe(200);
+    expect(await resolved.json()).toEqual({ resolved: 1, skipped: 0 });
+
+    const secondImport = await fetchRound(`/${roundId}/import-results`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        format: "jsonl",
+        content: JSON.stringify({
+          query: "shared query",
+          product_id: "p-unrelated-later-import",
+          title: "Unrelated New Product",
+          rank: 2,
+        }),
+      }),
+    });
+    expect(secondImport.status).toBe(201);
+    expect(await secondImport.json()).toMatchObject({
+      pairs_created: 1,
+      reuse: { reused: 0, invalidated: 0, fresh: 1 },
+    });
+
+    const rejudged = await pairOf(rejudgedPairId);
+    expect(rejudged).toMatchObject({
+      status: "pending",
+      skipReuseDetection: 1,
+      prevGrade: null,
+      prevFingerprint: null,
+    });
+    const unrelated = await db
+      .select()
+      .from(pairs)
+      .where(and(eq(pairs.roundId, roundId), eq(pairs.productId, "p-unrelated-later-import")));
+    expect(unrelated[0]).toMatchObject({ status: "pending", skipReuseDetection: 0 });
+
+    const started = await fetchRound(`/${roundId}/start`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ round: { status: "rating" } });
   });
 });
 

@@ -21,8 +21,10 @@ const INSERT_CHUNK_SIZE = 9;
 /**
  * Label reuse detection for a freshly-imported round (M3).
  *
- * For every `status='pending'` pair in the round, looks up the active gold
- * label for (project_id, query_id, product_id) and classifies:
+ * For every eligible `status='pending'` pair in the round, looks up the
+ * active gold label for (project_id, query_id, product_id) and classifies.
+ * Pairs with `skip_reuse_detection=1` were explicitly rejudged by a PM and
+ * stay pending across later imports into the same draft round:
  *
  * - no active label → `fresh`: the pair is left pending for normal judging;
  * - label with a non-null fingerprint equal to this round's snapshot
@@ -64,7 +66,13 @@ export async function detectReuse(
     })
     .from(pairs)
     .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
-    .where(and(eq(pairs.roundId, roundId), eq(pairs.status, "pending")));
+    .where(
+      and(
+        eq(pairs.roundId, roundId),
+        eq(pairs.status, "pending"),
+        eq(pairs.skipReuseDetection, 0),
+      ),
+    );
 
   const report: ReuseReport = { reused: 0, invalidated: 0, fresh: 0 };
   if (pendingPairs.length === 0) return report;
