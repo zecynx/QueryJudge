@@ -11,6 +11,7 @@ import {
 } from "../db/schema";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { parseLevels } from "../judging/grading";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -43,21 +44,6 @@ function isPairUserUniqueConflict(err: unknown): boolean {
     text.includes("assignments.pair_id") &&
     text.includes("assignments.user_id")
   );
-}
-
-function parseLevels(raw: string): number {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed !== null && typeof parsed === "object" && "levels" in parsed) {
-      const levels = (parsed as { levels: unknown }).levels;
-      if (typeof levels === "number" && Number.isInteger(levels) && levels > 0) {
-        return levels;
-      }
-    }
-  } catch {
-    // Malformed config: keep the schema default.
-  }
-  return 4;
 }
 
 interface Candidate {

@@ -1,0 +1,160 @@
+import { and, eq, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { createDb } from "../db/client";
+import { assignments, evalRounds, judgments, pairs, projects } from "../db/schema";
+import { finalizePair } from "../judging/finalize";
+import { parseLevels, reasonRequired, validateGrade } from "../judging/grading";
+import { syncRoundStatus } from "../judging/round-status";
+import { requireAuth } from "../middleware/auth";
+import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+
+type Db = ReturnType<typeof createDb>;
+
+const app = new Hono<TenantAppEnv>();
+
+app.use("*", requireAuth, tenantScope);
+
+/** Loads the assignment together with its pair, round, and owning project,
+ * scoped to the caller's tenant. Returns null for unknown or cross-tenant
+ * ids so both are indistinguishable (404). */
+async function loadAssignmentContext(db: Db, assignmentId: string, tenantId: string) {
+  const rows = await db
+    .select({
+      assignment: assignments,
+      pairId: pairs.id,
+      roundId: pairs.roundId,
+      gradingConfig: projects.gradingConfig,
+    })
+    .from(assignments)
+    .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+    .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+    .where(and(eq(assignments.id, assignmentId), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Atomically marks the assignment submitted. The UPDATE only takes effect
+ * while the row is still `assigned` for this user, so a duplicate (or
+ * racing) submission changes 0 rows and never reaches the judgment INSERT.
+ * Returns true when this call claimed the submission. */
+async function claimSubmission(
+  db: Db,
+  assignmentId: string,
+  userId: string,
+): Promise<boolean> {
+  const result = await db.run(sql`
+    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
+    WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
+  `);
+  return result.meta.changes > 0;
+}
+
+/**
+ * Dual-rating judgment submission (M2).
+ *
+ * POST /api/tasks/:assignmentId/submit  body { grade, reason? }
+ *
+ * Ownership and status are checked before anything is written: an unknown,
+ * cross-tenant, or another user's assignment is a 404 (existence never
+ * leaks); an already-submitted one is a 409. Grades are validated against
+ * the project's grading levels (`invalid_grade`); low grades (< 2) need a
+ * non-empty reason (`reason_required`).
+ *
+ * The write path is gated by a conditional UPDATE on
+ * (id, user_id, status='assigned'): it makes duplicate submission atomic
+ * (0 rows changed → 409, no judgment row, no pair movement), then the
+ * human judgment is inserted.
+ *
+ * Resolution counts the pair's human judgments afterwards: the first one
+ * moves the pair to `rating` (`recorded`); the second agrees via
+ * finalizePair (`agreed`) or moves the pair to `arbitration` and lets
+ * syncRoundStatus advance the round (`to_arbitration`). The response never
+ * carries the peer judge's grade.
+ */
+app.post("/tasks/:assignmentId/submit", async (c) => {
+  const db = createDb(c.env);
+  const assignmentId = c.req.param("assignmentId") ?? "";
+  const tenantId = c.get("tenantId");
+  const userId = c.get("session").userId;
+
+  const ctx = await loadAssignmentContext(db, assignmentId, tenantId);
+  // Another user's assignment is the same 404 as a missing one.
+  if (!ctx || ctx.assignment.userId !== userId) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  if (ctx.assignment.status === "submitted") {
+    return c.json({ error: "already_submitted" }, 409);
+  }
+  if (ctx.assignment.status !== "assigned") {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  let body: unknown = null;
+  try {
+    body = await c.req.json();
+  } catch {
+    body = null;
+  }
+  const payload = (body ?? {}) as { grade?: unknown; reason?: unknown };
+
+  const grade = validateGrade(payload.grade, parseLevels(ctx.gradingConfig));
+  if (grade === null) {
+    return c.json({ error: "invalid_grade" }, 400);
+  }
+  const reason =
+    typeof payload.reason === "string" && payload.reason.trim() !== ""
+      ? payload.reason
+      : null;
+  if (reasonRequired(grade) && reason === null) {
+    return c.json({ error: "reason_required" }, 400);
+  }
+
+  if (!(await claimSubmission(db, assignmentId, userId))) {
+    // The row changed between our read and the write: re-read to answer
+    // with the precise status without creating a second judgment.
+    const [current] = await db
+      .select({ status: assignments.status })
+      .from(assignments)
+      .where(eq(assignments.id, assignmentId))
+      .limit(1);
+    if (current?.status === "submitted") {
+      return c.json({ error: "already_submitted" }, 409);
+    }
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  await db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId: ctx.pairId,
+    assignmentId,
+    source: "human",
+    grade,
+    reason,
+    judgeId: userId,
+  });
+
+  const human = await db
+    .select({ grade: judgments.grade })
+    .from(judgments)
+    .where(and(eq(judgments.pairId, ctx.pairId), eq(judgments.source, "human")));
+
+  if (human.length === 1) {
+    await db
+      .update(pairs)
+      .set({ status: "rating" })
+      .where(and(eq(pairs.id, ctx.pairId), eq(pairs.status, "pending")));
+    return c.json({ result: "recorded" });
+  }
+
+  if (human.every((j) => j.grade === grade)) {
+    await finalizePair(db, ctx.pairId, grade, "human");
+    return c.json({ result: "agreed" });
+  }
+
+  await db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId));
+  await syncRoundStatus(db, ctx.roundId);
+  return c.json({ result: "to_arbitration" });
+});
+
+export default app;

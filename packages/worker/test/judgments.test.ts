@@ -1,0 +1,340 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { and, eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
+import { createDb, type DrizzleDb } from "../src/db/client";
+import {
+  assignments,
+  evalRounds,
+  goldLabels,
+  judgments,
+  memberships,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  tenants,
+  users,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+
+let db: DrizzleDb;
+let projectId = "";
+let queryId = "";
+let tenantId = "";
+let userIdA = "";
+let cookieA = "";
+let userIdB = "";
+let cookieB = "";
+let outsiderCookie = "";
+
+async function makeUser(email: string, forTenant: string) {
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    tenantId: forTenant,
+    email,
+    name: email,
+    passwordHash: "unused",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId: forTenant,
+    role: "rater",
+  });
+  const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
+  return { userId, cookie: `re_session=${token}` };
+}
+
+/**
+ * Creates a rating round (or reuses `existingRoundId`) with one snapshot +
+ * pair for the given product, plus an 'assigned' assignment for A (and B).
+ * Returns the ids the submission flow under test operates on. Pairs are
+ * created directly so each scenario is independent of global dispatch order.
+ */
+async function makePair(
+  productId: string,
+  withSecondJudge: boolean,
+  existingRoundId?: string,
+): Promise<{ roundId: string; pairId: string; assignmentA: string; assignmentB: string }> {
+  const roundId = existingRoundId ?? crypto.randomUUID();
+  if (!existingRoundId) {
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: `round-${productId}`,
+      status: "rating",
+    });
+  }
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId,
+    productId,
+    title: `Product ${productId}`,
+    fingerprint: `fp-${productId}`,
+    roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId,
+    queryId,
+    productId,
+    snapshotId,
+    rank: 1,
+  });
+  const assignmentA = crypto.randomUUID();
+  await db.insert(assignments).values({
+    id: assignmentA,
+    pairId,
+    userId: userIdA,
+    seq: 1,
+  });
+  const assignmentB = crypto.randomUUID();
+  if (withSecondJudge) {
+    await db.insert(assignments).values({
+      id: assignmentB,
+      pairId,
+      userId: userIdB,
+      seq: 2,
+    });
+  }
+  return { roundId, pairId, assignmentA, assignmentB };
+}
+
+function submit(cookie: string, assignmentId: string, body: unknown): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/tasks/${assignmentId}/submit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie },
+    body: JSON.stringify(body),
+  });
+}
+
+async function pairRow(pairId: string) {
+  const rows = await db.select().from(pairs).where(eq(pairs.id, pairId));
+  return rows[0];
+}
+
+async function judgmentsFor(pairId: string) {
+  return db.select().from(judgments).where(eq(judgments.pairId, pairId));
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  db = createDb(env as Env);
+
+  tenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: tenantId, name: "Judgments Tenant" });
+  projectId = crypto.randomUUID();
+  await db
+    .insert(projects)
+    .values({ id: projectId, tenantId, name: "Judgments Project" });
+  queryId = crypto.randomUUID();
+  await db
+    .insert(queries)
+    .values({ id: queryId, projectId, text: "coffee maker", hash: "hash-coffee-maker" });
+
+  const a = await makeUser("a@example.com", tenantId);
+  userIdA = a.userId;
+  cookieA = a.cookie;
+  const b = await makeUser("b@example.com", tenantId);
+  userIdB = b.userId;
+  cookieB = b.cookie;
+
+  const otherTenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
+  outsiderCookie = (await makeUser("outsider@example.com", otherTenantId)).cookie;
+});
+
+describe("POST /api/tasks/:assignmentId/submit", () => {
+  it("returns 401 unauthenticated and 404 for unknown, cross-tenant, or another user's assignment", async () => {
+    const { pairId, assignmentA } = await makePair("p-auth", true);
+
+    const anon = await submit("", assignmentA, { grade: 3 });
+    expect(anon.status).toBe(401);
+    expect(await anon.json()).toEqual({ error: "unauthorized" });
+
+    const unknown = await submit(cookieA, crypto.randomUUID(), { grade: 3 });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: "not_found" });
+
+    const crossTenant = await submit(outsiderCookie, assignmentA, { grade: 3 });
+    expect(crossTenant.status).toBe(404);
+    expect(await crossTenant.json()).toEqual({ error: "not_found" });
+
+    // B must not learn that A's assignment exists.
+    const notMine = await submit(cookieB, assignmentA, { grade: 3 });
+    expect(notMine.status).toBe(404);
+    expect(await notMine.json()).toEqual({ error: "not_found" });
+
+    expect(await judgmentsFor(pairId)).toHaveLength(0);
+    expect((await pairRow(pairId)).status).toBe("pending");
+  });
+
+  it("returns 400 invalid_grade for out-of-range, non-integer, or non-numeric grades", async () => {
+    const { pairId, assignmentA } = await makePair("p-grade", false);
+
+    for (const grade of [4, -1, 2.5, "3", null, undefined]) {
+      const res = await submit(cookieA, assignmentA, { grade });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid_grade" });
+    }
+
+    // Nothing was recorded; the assignment stays claimable.
+    expect(await judgmentsFor(pairId)).toHaveLength(0);
+    const rows = await db
+      .select({ status: assignments.status })
+      .from(assignments)
+      .where(eq(assignments.id, assignmentA));
+    expect(rows[0].status).toBe("assigned");
+  });
+
+  it("returns 400 reason_required when a low grade has no reason, then accepts it with one", async () => {
+    const { pairId, assignmentA } = await makePair("p-reason", false);
+
+    for (const body of [{ grade: 1 }, { grade: 0, reason: "   " }]) {
+      const res = await submit(cookieA, assignmentA, body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "reason_required" });
+    }
+    expect(await judgmentsFor(pairId)).toHaveLength(0);
+
+    const ok = await submit(cookieA, assignmentA, { grade: 1, reason: "irrelevant product" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ result: "recorded" });
+  });
+
+  it("records the first judgment: assignment submitted, pair moves to rating", async () => {
+    const { pairId, assignmentA } = await makePair("p-first", false);
+
+    const res = await submit(cookieA, assignmentA, { grade: 3 });
+    expect(res.status).toBe(200);
+    // The exact-shape assertion also guards against leaking the (not yet
+    // existing) peer judgment in any field.
+    expect(await res.json()).toEqual({ result: "recorded" });
+
+    const [assignment] = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, assignmentA));
+    expect(assignment.status).toBe("submitted");
+    expect(assignment.submittedAt).not.toBeNull();
+
+    const rows = await judgmentsFor(pairId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      pairId,
+      assignmentId: assignmentA,
+      source: "human",
+      judgeId: userIdA,
+      grade: 3,
+    });
+    expect(rows[0].reason).toBeNull();
+
+    expect((await pairRow(pairId)).status).toBe("rating");
+  });
+
+  it("rejects a duplicate submission with 409 and writes nothing (Review Focus 4)", async () => {
+    const { pairId, assignmentA } = await makePair("p-dup", false);
+
+    const first = await submit(cookieA, assignmentA, { grade: 3 });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ result: "recorded" });
+
+    const dup = await submit(cookieA, assignmentA, { grade: 2 });
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "already_submitted" });
+
+    // No second judgment, no further pair movement.
+    expect(await judgmentsFor(pairId)).toHaveLength(1);
+    expect((await pairRow(pairId)).status).toBe("rating");
+  });
+
+  it("finalizes the pair with a version-1 human gold label when both raters agree", async () => {
+    const { pairId, assignmentA, assignmentB } = await makePair("p-agree", true);
+
+    const first = await submit(cookieA, assignmentA, { grade: 3 });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ result: "recorded" });
+
+    const second = await submit(cookieB, assignmentB, { grade: 3 });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ result: "agreed" });
+
+    expect((await pairRow(pairId)).status).toBe("finalized");
+
+    const rows = await judgmentsFor(pairId);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.judgeId).sort()).toEqual([userIdA, userIdB].sort());
+
+    const labels = await db
+      .select()
+      .from(goldLabels)
+      .where(
+        and(
+          eq(goldLabels.projectId, projectId),
+          eq(goldLabels.queryId, queryId),
+          eq(goldLabels.productId, "p-agree"),
+        ),
+      );
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, version: 1, source: "human", active: 1 });
+  });
+
+  it("sends a disagreeing pair to arbitration and moves a fully-disputed round to arbitrating", async () => {
+    // The round's only pair: once it hits arbitration, nothing remains open.
+    const { roundId, pairId, assignmentA, assignmentB } = await makePair("p-split", true);
+
+    const first = await submit(cookieA, assignmentA, { grade: 3 });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ result: "recorded" });
+
+    const second = await submit(cookieB, assignmentB, { grade: 1, reason: "off-topic" });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ result: "to_arbitration" });
+
+    expect((await pairRow(pairId)).status).toBe("arbitration");
+
+    const rows = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(rows[0].status).toBe("arbitrating");
+  });
+
+  it("keeps the round in rating while other pairs are still open", async () => {
+    const { roundId, pairId, assignmentA, assignmentB } = await makePair("p-open-a", true);
+    // Second pair in the SAME round stays pending forever.
+    await makePair("p-open-b", false, roundId);
+
+    await submit(cookieA, assignmentA, { grade: 3 });
+    const second = await submit(cookieB, assignmentB, { grade: 0, reason: "wrong category" });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ result: "to_arbitration" });
+
+    expect((await pairRow(pairId)).status).toBe("arbitration");
+    const rows = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(rows[0].status).toBe("rating");
+  });
+});
