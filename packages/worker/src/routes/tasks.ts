@@ -1,9 +1,12 @@
-import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
   assignments,
   evalRounds,
+  goldenResults,
+  goldenTasks,
+  memberships,
   pairs,
   productSnapshots,
   projects,
@@ -11,8 +14,10 @@ import {
 } from "../db/schema";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { parseQcConfig } from "../judging/breaker";
 import { parseLevels } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
+import { getQualification } from "../judging/qualification";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -126,11 +131,158 @@ function serializeTask(details: PairDetails, assignmentId: string, levels: numbe
   };
 }
 
+/** A golden task must stay indistinguishable from a pair task (Review
+ * Focus 1), so its product always carries the same five keys — nulls when
+ * the project has no snapshot of the product. */
+function serializeGoldenProduct(snapshot: typeof productSnapshots.$inferSelect | null) {
+  return {
+    title: snapshot?.title ?? null,
+    category: snapshot?.category ?? null,
+    image_url: snapshot?.imageUrl ?? null,
+    price: snapshot?.price ?? null,
+    attrs: snapshot ? jsonColumn(snapshot.attrs) : null,
+  };
+}
+
+/** Golden in-task payload: the exact key set (and nesting) of a pair task.
+ * The pair slot carries the golden task id and a placeholder rank — both
+ * opaque to the rater — so the response gives no hint of the task's kind. */
+function serializeGoldenTask(
+  candidate: GoldenCandidate,
+  snapshot: typeof productSnapshots.$inferSelect | null,
+  assignmentId: string,
+  levels: number,
+) {
+  return {
+    assignment_id: assignmentId,
+    pair: { id: candidate.task.id, rank: 1 },
+    query: { text: candidate.queryText },
+    product: serializeGoldenProduct(snapshot),
+    grading: { levels },
+  };
+}
+
+interface GoldenCandidate {
+  task: typeof goldenTasks.$inferSelect;
+  queryText: string;
+}
+
+/** Golden tasks are re-served to the same rater only after this window. */
+const GOLDEN_REPEAT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** First eligible golden task for in-task mixing: active in this project,
+ * and no golden_results row from this user within the last 30 days. Lowest
+ * use_count first (ties: earliest created, then id). */
+async function pickGoldenCandidate(
+  db: Db,
+  projectId: string,
+  userId: string,
+): Promise<GoldenCandidate | null> {
+  const cutoff = new Date(Date.now() - GOLDEN_REPEAT_WINDOW_MS);
+  const rows = await db
+    .select({ task: goldenTasks, queryText: queries.text })
+    .from(goldenTasks)
+    .innerJoin(queries, eq(goldenTasks.queryId, queries.id))
+    .where(
+      and(
+        eq(goldenTasks.projectId, projectId),
+        eq(goldenTasks.active, 1),
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(goldenResults)
+            .where(
+              and(
+                eq(goldenResults.goldenTaskId, goldenTasks.id),
+                eq(goldenResults.userId, userId),
+                gte(goldenResults.createdAt, cutoff),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(goldenTasks.useCount), asc(goldenTasks.createdAt), asc(goldenTasks.id))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The project's most recently captured snapshot of one product
+ * (captured_at DESC, id DESC tiebreak — the same rule as the golden bank
+ * and the exam flow). */
+async function latestSnapshot(
+  db: Db,
+  projectId: string,
+  productId: string,
+): Promise<typeof productSnapshots.$inferSelect | null> {
+  const rows = await db
+    .select()
+    .from(productSnapshots)
+    .where(
+      and(
+        eq(productSnapshots.projectId, projectId),
+        eq(productSnapshots.productId, productId),
+      ),
+    )
+    .orderBy(desc(productSnapshots.capturedAt), desc(productSnapshots.id))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Creates a kind='golden' assignment (pair_id null) and returns it in the
+ * pair-task payload shape. Returns null when no golden task is eligible,
+ * so the caller falls back to normal pair dispatch. */
+async function claimGoldenTask(
+  db: Db,
+  projectId: string,
+  userId: string,
+  levels: number,
+): Promise<TaskBody | null> {
+  const candidate = await pickGoldenCandidate(db, projectId, userId);
+  if (!candidate) {
+    return null;
+  }
+  const snapshot = await latestSnapshot(db, projectId, candidate.task.productId);
+  const assignmentId = crypto.randomUUID();
+  await db.insert(assignments).values({
+    id: assignmentId,
+    pairId: null,
+    userId,
+    kind: "golden",
+    seq: 1,
+    status: "assigned",
+    goldenTaskId: candidate.task.id,
+  });
+  return { task: serializeGoldenTask(candidate, snapshot, assignmentId, levels) };
+}
+
+/** Dispatch membership (M4): a rater membership scoped to this project or
+ * to the whole tenant, or a tenant-level admin/PM membership. Arbitrators
+ * and membership-less users get a 403. */
+async function hasDispatchMembership(
+  db: Db,
+  tenantId: string,
+  userId: string,
+  projectId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ role: memberships.role, projectId: memberships.projectId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), eq(memberships.tenantId, tenantId)));
+  return rows.some(
+    (m) =>
+      m.role === "tenant_admin" ||
+      m.role === "project_manager" ||
+      (m.role === "rater" && (m.projectId === null || m.projectId === projectId)),
+  );
+}
+
 const app = new Hono<TenantAppEnv>();
 
 app.use("*", requireAuth, tenantScope);
 
-type TaskBody = { task: ReturnType<typeof serializeTask> | null };
+type TaskBody = {
+  task: ReturnType<typeof serializeTask> | ReturnType<typeof serializeGoldenTask> | null;
+};
 
 /** Atomically claim one assignment on the given pair. The INSERT is a single
  * conditional statement: it only takes effect while the pair has fewer than
@@ -205,10 +357,24 @@ async function claimTask(
 }
 
 /**
- * Atomic task dispatch (M2 simplification: any authenticated tenant member
- * may claim tasks; role gating lives in the frontend menu).
+ * Atomic task dispatch (M4: gated by membership + rater qualification).
  *
  * GET /api/projects/:id/tasks/next
+ *
+ * Gate (M4): the caller must hold a rater membership scoped to this
+ * project or to the tenant, or a tenant-level admin/PM membership —
+ * otherwise 403. On top of that, getQualification must be 'qualified';
+ * admin/PM are NOT exempt (they qualify through the same exam). A member
+ * whose qualification is 'required' or 'suspended' gets
+ * `200 { task: null, qualification }` so the frontend can route them to
+ * the exam or show the suspension notice.
+ *
+ * Golden mixing (M4): before claiming a pair, the dispatcher rolls the
+ * project's goldenMixRatio; on a hit it tries to serve an eligible golden
+ * task (active, not answered by this user within 30 days, lowest
+ * use_count first) as a kind='golden' assignment whose payload is
+ * key-for-key identical to a pair task. No eligible candidate → normal
+ * dispatch.
  *
  * Claims the first eligible pair for the caller and returns it. Eligibility:
  * the pair belongs to a round with status 'rating' of the caller's tenant's
@@ -237,14 +403,36 @@ app.get("/projects/:id/tasks/next", async (c) => {
   const userId = c.get("session").userId;
 
   const owned = await db
-    .select({ id: projects.id, gradingConfig: projects.gradingConfig })
+    .select({
+      id: projects.id,
+      gradingConfig: projects.gradingConfig,
+      qcConfig: projects.qcConfig,
+    })
     .from(projects)
     .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
     .limit(1);
   if (owned.length === 0) {
     return c.json({ error: "not_found" }, 404);
   }
+
+  if (!(await hasDispatchMembership(db, tenantId, userId, projectId))) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+
+  const qualification = await getQualification(db, projectId, userId);
+  if (qualification !== "qualified") {
+    return c.json({ task: null, qualification });
+  }
+
   const levels = parseLevels(owned[0].gradingConfig);
+  const qc = parseQcConfig(owned[0].qcConfig);
+
+  if (Math.random() < qc.goldenMixRatio) {
+    const golden = await claimGoldenTask(db, projectId, userId, levels);
+    if (golden) {
+      return c.json(golden);
+    }
+  }
 
   return c.json(await claimTask(db, projectId, userId, levels));
 });

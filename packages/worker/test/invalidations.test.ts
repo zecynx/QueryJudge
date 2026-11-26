@@ -22,6 +22,7 @@ import type { Env } from "../src/env";
 import { finalizePair } from "../src/judging/finalize";
 import { productFingerprint, queryHash } from "../src/judging/fingerprint";
 import { detectReuse, type ReuseReport } from "../src/judging/reuse";
+import { qualifyRater } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -182,7 +183,11 @@ async function makeRound(name: string, status: "draft" | "rating" | "done"): Pro
   return roundId;
 }
 
-async function makeUser(email: string, role: MembershipRole, forTenant: string): Promise<string> {
+async function makeUser(
+  email: string,
+  role: MembershipRole,
+  forTenant: string,
+): Promise<{ cookie: string; userId: string }> {
   const userId = crypto.randomUUID();
   await db.insert(users).values({
     id: userId,
@@ -198,7 +203,7 @@ async function makeUser(email: string, role: MembershipRole, forTenant: string):
     role,
   });
   const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
-  return `re_session=${token}`;
+  return { cookie: `re_session=${token}`, userId };
 }
 
 function fetchRound(path: string, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
@@ -306,12 +311,17 @@ beforeAll(async () => {
     hash: queryHash("shared query"),
   });
 
-  pmCookie = await makeUser("pm@example.com", "project_manager", tenantId);
-  rater1Cookie = await makeUser("rater1@example.com", "rater", tenantId);
-  rater2Cookie = await makeUser("rater2@example.com", "rater", tenantId);
+  pmCookie = (await makeUser("pm@example.com", "project_manager", tenantId)).cookie;
+  // M4: claiming tasks requires a qualified rater qualification.
+  const r1 = await makeUser("rater1@example.com", "rater", tenantId);
+  rater1Cookie = r1.cookie;
+  await qualifyRater(db, projectId, r1.userId);
+  const r2 = await makeUser("rater2@example.com", "rater", tenantId);
+  rater2Cookie = r2.cookie;
+  await qualifyRater(db, projectId, r2.userId);
   const otherTenantId = crypto.randomUUID();
   await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
-  otherTenantCookie = await makeUser("other@example.com", "tenant_admin", otherTenantId);
+  otherTenantCookie = (await makeUser("other@example.com", "tenant_admin", otherTenantId)).cookie;
 
   // --- Historical rounds: p-title has TWO same-fingerprint snapshots in
   // different rounds (round-0 older, round-1 newer; attrs differ but is not
