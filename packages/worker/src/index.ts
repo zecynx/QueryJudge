@@ -4,6 +4,7 @@ import { createDb } from "./db/client";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
+import examRoutes from "./routes/exam";
 import goldenRoutes from "./routes/golden";
 import invalidationsRoutes from "./routes/invalidations";
 import judgmentsRoutes from "./routes/judgments";
@@ -38,6 +39,7 @@ app.route("/api", roundsRoutes);
 app.route("/api", invalidationsRoutes);
 app.route("/api", tasksRoutes);
 app.route("/api", judgmentsRoutes);
+app.route("/api", examRoutes);
 app.route("/api", arbitrationRoutes);
 
 export default app;
