@@ -791,6 +791,98 @@ describe("rejudge persistence across later imports", () => {
   });
 });
 
+describe("concurrent invalidation resolution", () => {
+  async function makeQueuedPair(roundId: string, productId: string): Promise<string> {
+    const snapshotId = await makeSnapshot(roundId, productId, {
+      title: `Current ${productId}`,
+      category: "cat-race",
+      imageUrl: "http://img/race",
+      price: "1.00",
+      attrs: null,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId,
+      snapshotId,
+      rank: 1,
+      status: "invalidated",
+      prevGrade: 3,
+      prevFingerprint: "fp-before-race",
+    });
+    return pairId;
+  }
+
+  async function makeRaceRound(name: string): Promise<string> {
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name, status: "draft" });
+    return roundId;
+  }
+
+  it("lets only one of two concurrent reuse resolutions write a judgment", async () => {
+    const roundId = await makeRaceRound("race-reuse-reuse");
+    const pairId = await makeQueuedPair(roundId, "p-race-same-action");
+
+    // Workerd/D1 serializes writes locally; Promise.all reproduces the two
+    // stale reads and the final-state invariants are the portable assertion.
+    const responses = await Promise.all([
+      resolve(roundId, adminCookie, { pair_ids: [pairId], action: "reuse", reason: "same" }),
+      resolve(roundId, pmCookie, { pair_ids: [pairId], action: "reuse", reason: "same" }),
+    ]);
+    expect(responses.map((res) => res.status)).toEqual([200, 200]);
+    const bodies = (await Promise.all(responses.map((res) => res.json()))) as Array<{
+      resolved: number;
+      skipped: number;
+    }>;
+    expect(bodies.reduce((sum, body) => sum + body.resolved, 0)).toBe(1);
+    expect(bodies.reduce((sum, body) => sum + body.skipped, 0)).toBe(1);
+
+    expect(await pairOf(pairId)).toMatchObject({ status: "finalized", reuseFlag: 1 });
+    expect(await judgmentsOf(pairId)).toHaveLength(1);
+  });
+
+  it("leaves exactly one legal terminal state when reuse and rejudge race", async () => {
+    const roundId = await makeRaceRound("race-reuse-rejudge");
+    const pairId = await makeQueuedPair(roundId, "p-race-opposite-actions");
+
+    const responses = await Promise.all([
+      resolve(roundId, adminCookie, { pair_ids: [pairId], action: "reuse", reason: "race" }),
+      resolve(roundId, pmCookie, { pair_ids: [pairId], action: "rejudge" }),
+    ]);
+    expect(responses.map((res) => res.status)).toEqual([200, 200]);
+    const bodies = (await Promise.all(responses.map((res) => res.json()))) as Array<{
+      resolved: number;
+      skipped: number;
+    }>;
+    expect(bodies.reduce((sum, body) => sum + body.resolved, 0)).toBe(1);
+    expect(bodies.reduce((sum, body) => sum + body.skipped, 0)).toBe(1);
+
+    const pair = await pairOf(pairId);
+    const writtenJudgments = await judgmentsOf(pairId);
+    if (pair.status === "finalized") {
+      expect(pair).toMatchObject({
+        status: "finalized",
+        reuseFlag: 1,
+        prevGrade: 3,
+        prevFingerprint: "fp-before-race",
+      });
+      expect(writtenJudgments).toHaveLength(1);
+      expect(writtenJudgments[0].source).toBe("reused");
+    } else {
+      expect(pair).toMatchObject({
+        status: "pending",
+        reuseFlag: 0,
+        prevGrade: null,
+        prevFingerprint: null,
+        skipReuseDetection: 1,
+      });
+      expect(writtenJudgments).toHaveLength(0);
+    }
+  });
+});
+
 describe("large invalidation queues", () => {
   it("returns all 60 product/fingerprint history matches without exceeding D1 bind limits", async () => {
     const historyRoundId = crypto.randomUUID();

@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
@@ -290,51 +290,62 @@ app.post(
         (p): p is typeof p & { prevGrade: number } => p.prevGrade !== null,
       );
       const judgmentReason = `豁免复用：${reasonText}`;
+      let resolved = 0;
       for (let i = 0; i < exempt.length; i += INSERT_CHUNK_SIZE) {
-        const [first, ...rest] = exempt
-          .slice(i, i + INSERT_CHUNK_SIZE)
-          .flatMap((p) => [
-            db
-              .update(pairs)
-              .set({ status: "finalized", reuseFlag: 1 })
-              .where(eq(pairs.id, p.id)),
-            db.insert(judgments).values({
-              id: crypto.randomUUID(),
-              pairId: p.id,
-              assignmentId: null,
-              source: "reused",
-              grade: p.prevGrade,
-              reason: judgmentReason,
-              judgeId: null,
-            }),
-          ]);
-        await db.batch([first, ...rest]);
+        const chunk = exempt.slice(i, i + INSERT_CHUNK_SIZE);
+        const statements = chunk.flatMap((p) => [
+          // The INSERT runs first and only while the pair is still queued;
+          // the guarded UPDATE then claims the transition. Both are in one
+          // D1 batch, so a losing request writes neither judgment nor state.
+          db.insert(judgments).select(sql`
+            SELECT ${crypto.randomUUID()}, id, NULL, 'reused', prev_grade,
+              ${judgmentReason}, NULL, unixepoch()
+            FROM "pairs"
+            WHERE id = ${p.id} AND status = 'invalidated' AND prev_grade IS NOT NULL
+          `),
+          db
+            .update(pairs)
+            .set({ status: "finalized", reuseFlag: 1 })
+            .where(
+              and(
+                eq(pairs.id, p.id),
+                eq(pairs.status, "invalidated"),
+                isNotNull(pairs.prevGrade),
+              ),
+            ),
+        ]);
+        const [first, ...rest] = statements;
+        const results = await db.batch([first, ...rest]);
+        for (let j = 0; j < chunk.length; j++) {
+          resolved += results[j * 2 + 1].meta.changes;
+        }
       }
       return c.json({
-        resolved: exempt.length,
-        skipped: requested.length - exempt.length,
+        resolved,
+        skipped: requested.length - resolved,
       });
     }
 
+    let resolved = 0;
     for (let i = 0; i < queued.length; i += INSERT_CHUNK_SIZE) {
-      const [first, ...rest] = queued
-        .slice(i, i + INSERT_CHUNK_SIZE)
-        .map((p) =>
-          db
-            .update(pairs)
-            .set({
-              status: "pending",
-              prevGrade: null,
-              prevFingerprint: null,
-              skipReuseDetection: 1,
-            })
-            .where(eq(pairs.id, p.id)),
-        );
-      await db.batch([first, ...rest]);
+      const statements = queued.slice(i, i + INSERT_CHUNK_SIZE).map((p) =>
+        db
+          .update(pairs)
+          .set({
+            status: "pending",
+            prevGrade: null,
+            prevFingerprint: null,
+            skipReuseDetection: 1,
+          })
+          .where(and(eq(pairs.id, p.id), eq(pairs.status, "invalidated"))),
+      );
+      const [first, ...rest] = statements;
+      const results = await db.batch([first, ...rest]);
+      resolved += results.reduce((sum, result) => sum + result.meta.changes, 0);
     }
     return c.json({
-      resolved: queued.length,
-      skipped: requested.length - queued.length,
+      resolved,
+      skipped: requested.length - resolved,
     });
   },
 );

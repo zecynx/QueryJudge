@@ -338,6 +338,24 @@ describe("detectReuse", () => {
     expect(invalidated.status).toBe("invalidated");
   });
 
+  it("allows only one reused judgment when two detections race on the same pair", async () => {
+    // The local D1 harness serializes writes, but Promise.all still exercises
+    // the stale-read interleaving that previously inserted duplicate rows.
+    const racingRoundId = await makeRound("round-concurrent-detection");
+    const racingPairId = await makePair(racingRoundId, "p-same", specFor(2, "p-same"));
+
+    const reports = await Promise.all([
+      detectReuse(db, racingRoundId),
+      detectReuse(db, racingRoundId),
+    ]);
+
+    expect(reports.reduce((sum, current) => sum + current.reused, 0)).toBe(1);
+    const pair = await pairOf(racingRoundId, "p-same");
+    expect(pair).toMatchObject({ status: "finalized", reuseFlag: 1 });
+    expect(pair.id).toBe(racingPairId);
+    expect(await judgmentsOf(racingPairId)).toHaveLength(1);
+  });
+
   it("rejects an unknown round id", async () => {
     await expect(detectReuse(db, crypto.randomUUID())).rejects.toThrow("round not found");
   });

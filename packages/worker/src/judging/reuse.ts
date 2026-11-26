@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import {
   evalRounds,
@@ -116,52 +116,68 @@ export async function detectReuse(
     }
     if (gold.fingerprint !== null && gold.fingerprint === pair.snapshotFingerprint) {
       toReuse.push({ pairId: pair.pairId, grade: gold.grade, version: gold.version });
-      report.reused++;
     } else {
       toInvalidate.push({
         pairId: pair.pairId,
         prevGrade: gold.grade,
         prevFingerprint: gold.fingerprint,
       });
-      report.invalidated++;
     }
   }
 
   for (let i = 0; i < toReuse.length; i += INSERT_CHUNK_SIZE) {
-    const [first, ...rest] = toReuse
-      .slice(i, i + INSERT_CHUNK_SIZE)
-      .flatMap((r) => [
-        db
-          .update(pairs)
-          .set({ status: "finalized", reuseFlag: 1 })
-          .where(eq(pairs.id, r.pairId)),
-        db.insert(judgments).values({
-          id: crypto.randomUUID(),
-          pairId: r.pairId,
-          assignmentId: null,
-          source: "reused",
-          grade: r.grade,
-          reason: `复用自第 ${r.version} 版标签`,
-          judgeId: null,
-        }),
-      ]);
-    await db.batch([first, ...rest]);
+    const chunk = toReuse.slice(i, i + INSERT_CHUNK_SIZE);
+    const statements = chunk.flatMap((r) => [
+      // Both statements run in one D1 batch. The conditional INSERT and the
+      // guarded UPDATE observe the same pre-transition state, so only the
+      // detection that wins status='pending' writes a reused judgment.
+      db.insert(judgments).select(sql`
+        SELECT ${crypto.randomUUID()}, id, NULL, 'reused', ${r.grade},
+          ${`复用自第 ${r.version} 版标签`}, NULL, unixepoch()
+        FROM "pairs"
+        WHERE id = ${r.pairId} AND status = 'pending' AND skip_reuse_detection = 0
+      `),
+      db
+        .update(pairs)
+        .set({ status: "finalized", reuseFlag: 1 })
+        .where(
+          and(
+            eq(pairs.id, r.pairId),
+            eq(pairs.status, "pending"),
+            eq(pairs.skipReuseDetection, 0),
+          ),
+        ),
+    ]);
+    const [first, ...rest] = statements;
+    const results = await db.batch([first, ...rest]);
+    for (let j = 0; j < chunk.length; j++) {
+      report.reused += results[j * 2 + 1].meta.changes;
+    }
   }
 
   for (let i = 0; i < toInvalidate.length; i += INSERT_CHUNK_SIZE) {
-    const [first, ...rest] = toInvalidate
-      .slice(i, i + INSERT_CHUNK_SIZE)
-      .map((r) =>
-        db
-          .update(pairs)
-          .set({
-            status: "invalidated",
-            prevGrade: r.prevGrade,
-            prevFingerprint: r.prevFingerprint,
-          })
-          .where(eq(pairs.id, r.pairId)),
-      );
-    await db.batch([first, ...rest]);
+    const statements = toInvalidate.slice(i, i + INSERT_CHUNK_SIZE).map((r) =>
+      db
+        .update(pairs)
+        .set({
+          status: "invalidated",
+          prevGrade: r.prevGrade,
+          prevFingerprint: r.prevFingerprint,
+        })
+        .where(
+          and(
+            eq(pairs.id, r.pairId),
+            eq(pairs.status, "pending"),
+            eq(pairs.skipReuseDetection, 0),
+          ),
+        ),
+    );
+    const [first, ...rest] = statements;
+    const results = await db.batch([first, ...rest]);
+    report.invalidated += results.reduce(
+      (sum, result) => sum + result.meta.changes,
+      0,
+    );
   }
 
   return report;
