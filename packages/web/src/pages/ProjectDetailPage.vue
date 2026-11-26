@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import { api } from "../api/client";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
 import RoundCreateWizard from "../components/RoundCreateWizard.vue";
+import { roundProgress } from "../utils/roundProgress";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -82,14 +83,6 @@ async function loadQueries(): Promise<void> {
   } finally {
     queriesLoading.value = false;
   }
-}
-
-function roundProgress(round: Round): { percent: number; total: number } {
-  const counts = round.pairCounts ?? {};
-  const total =
-    (counts.pending ?? 0) + (counts.rating ?? 0) + (counts.arbitration ?? 0) + (counts.finalized ?? 0);
-  const percent = total === 0 ? 0 : Math.round(((counts.finalized ?? 0) / total) * 100);
-  return { percent, total };
 }
 
 async function loadRounds(): Promise<void> {
