@@ -5,6 +5,7 @@ import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import membersRoutes from "./routes/members";
 import projectsRoutes from "./routes/projects";
+import queriesRoutes from "./routes/queries";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -25,5 +26,6 @@ app.get("/api/setup/status", async (c) => {
 app.route("/api/auth", authRoutes);
 app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
+app.route("/api/projects/:id/queries", queriesRoutes);
 
 export default app;
