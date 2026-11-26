@@ -6,6 +6,7 @@ import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
 import ProjectsPage from "./pages/ProjectsPage.vue";
 import ProjectDetailPage from "./pages/ProjectDetailPage.vue";
+import RatingPage from "./pages/RatingPage.vue";
 import RoundDetailPage from "./pages/RoundDetailPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
@@ -38,6 +39,7 @@ export const router = createRouter({
       children: [
         { path: "projects", component: ProjectsPage },
         { path: "projects/:id", component: ProjectDetailPage },
+        { path: "tasks", component: RatingPage },
         { path: "rounds/:id", component: RoundDetailPage },
         { path: "members", component: MembersPage },
       ],
