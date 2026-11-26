@@ -339,6 +339,7 @@ describe("judging schema", () => {
     const { projectId } = await seedScope();
     const snapshotId = crypto.randomUUID();
     await expect(
+      // @ts-expect-error 故意缺 title 以触发 D1 NOT NULL 约束
       db.insert(productSnapshots).values({
         id: snapshotId,
         projectId,
