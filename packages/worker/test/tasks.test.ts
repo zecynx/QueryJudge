@@ -50,7 +50,7 @@ interface TaskBody {
       category: string | null;
       image_url: string | null;
       price: string | null;
-      attrs: string | null;
+      attrs: Record<string, unknown> | null;
     };
     grading: { levels: number };
   };
@@ -287,7 +287,8 @@ describe("GET /api/projects/:id/tasks/next", () => {
       category: snapshot.category,
       image_url: snapshot.imageUrl,
       price: snapshot.price,
-      attrs: snapshot.attrs,
+      // The API serves the stored JSON-text attrs column as a parsed object.
+      attrs: snapshot.attrs ? (JSON.parse(snapshot.attrs) as Record<string, unknown>) : null,
     });
     expect(task!.grading).toEqual({ levels: 4 });
     expect(typeof task!.assignment_id).toBe("string");
@@ -415,6 +416,67 @@ describe("GET /api/projects/:id/tasks/next", () => {
     const res = await fetchNext(cookieA, emptyProjectId);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ task: null });
+  });
+
+  it("round-trips JSONL object attrs: stored as JSON text, served as a parsed object", async () => {
+    // Fresh project so this round is the only dispatch source.
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "Attrs Project" }),
+    });
+    expect(created.status).toBe(201);
+    const attrsProjectId = ((await created.json()) as { id: string }).id;
+
+    const q = await SELF.fetch(`${BASE}/api/projects/${attrsProjectId}/queries/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
+    });
+    expect(q.status).toBe(201);
+
+    const round = await SELF.fetch(`${BASE}/api/projects/${attrsProjectId}/rounds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "Attrs Round" }),
+    });
+    expect(round.status).toBe(201);
+    const attrsRoundId = ((await round.json()) as { round: { id: string } }).round.id;
+
+    const imported = await SELF.fetch(`${BASE}/api/rounds/${attrsRoundId}/import-results`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({
+        format: "jsonl",
+        content: [
+          '{"query":"coffee maker","product_id":"pa1","title":"Attrs Product","rank":1,"attrs":{"color":"黑色","brand":"XX"}}',
+        ].join("\n"),
+      }),
+    });
+    expect(imported.status).toBe(201);
+
+    // The inventory column holds valid JSON text (not "[object Object]").
+    const db = createDb(env as Env);
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, attrsRoundId));
+    expect(snapshots).toHaveLength(1);
+    expect(typeof snapshots[0].attrs).toBe("string");
+    expect(JSON.parse(snapshots[0].attrs!)).toEqual({ color: "黑色", brand: "XX" });
+
+    const started = await SELF.fetch(`${BASE}/api/rounds/${attrsRoundId}/start`, {
+      method: "POST",
+      headers: { cookie: adminCookie },
+    });
+    expect(started.status).toBe(200);
+
+    const res = await fetchNext(cookieA, attrsProjectId);
+    expect(res.status).toBe(200);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+    expect(task!.product.title).toBe("Attrs Product");
+    expect(task!.product.attrs).toEqual({ color: "黑色", brand: "XX" });
   });
 
 });

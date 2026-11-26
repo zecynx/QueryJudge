@@ -45,7 +45,14 @@ function parseJsonl(content: string): RawRow[] {
     }
     const row: RawRow = {};
     for (const [key, cell] of Object.entries(value as Record<string, unknown>)) {
-      row[key] = cell == null ? "" : String(cell);
+      // Object cells (e.g. a JSONL `attrs` object) must round-trip as JSON
+      // text — a bare String() would corrupt them into "[object Object]".
+      row[key] =
+        cell == null
+          ? ""
+          : typeof cell === "object"
+            ? JSON.stringify(cell)
+            : String(cell);
     }
     rows.push(row);
   }

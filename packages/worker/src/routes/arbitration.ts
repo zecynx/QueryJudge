@@ -12,6 +12,7 @@ import {
 } from "../db/schema";
 import { finalizePair } from "../judging/finalize";
 import { parseLevels, validateGrade } from "../judging/grading";
+import { jsonColumn } from "../judging/json";
 import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -166,7 +167,7 @@ app.get(
           category: details[0].snapshot.category,
           image_url: details[0].snapshot.imageUrl,
           price: details[0].snapshot.price,
-          attrs: details[0].snapshot.attrs,
+          attrs: jsonColumn(details[0].snapshot.attrs),
         },
         judgments: blind,
         grading: { levels },

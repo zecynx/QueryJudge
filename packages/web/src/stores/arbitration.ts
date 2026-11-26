@@ -10,8 +10,9 @@ export interface ArbitrationCase {
     category: string | null;
     image_url: string | null;
     price: number | null;
-    /** Free-form key/value snapshot attributes. */
-    attrs: Record<string, unknown>;
+    /** Free-form key/value snapshot attributes; null when the snapshot
+     * carries none or the stored JSON is malformed. */
+    attrs: Record<string, unknown> | null;
   };
   /** The pair's two initial judgments as anonymous, shuffled A/B slots. */
   judgments: { label: "A" | "B"; grade: number; reason: string | null }[];

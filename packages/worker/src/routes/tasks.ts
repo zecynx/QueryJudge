@@ -12,6 +12,7 @@ import {
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { parseLevels } from "../judging/grading";
+import { jsonColumn } from "../judging/json";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -119,7 +120,7 @@ function serializeTask(details: PairDetails, assignmentId: string, levels: numbe
       category: details.snapshot.category,
       image_url: details.snapshot.imageUrl,
       price: details.snapshot.price,
-      attrs: details.snapshot.attrs,
+      attrs: jsonColumn(details.snapshot.attrs),
     },
     grading: { levels },
   };

@@ -11,8 +11,9 @@ export interface RatingTask {
     category: string | null;
     image_url: string | null;
     price: number | null;
-    /** Free-form key/value snapshot attributes. */
-    attrs: Record<string, unknown>;
+    /** Free-form key/value snapshot attributes; null when the snapshot
+     * carries none or the stored JSON is malformed. */
+    attrs: Record<string, unknown> | null;
   };
   grading: { levels: number };
 }
