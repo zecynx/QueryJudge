@@ -7,6 +7,7 @@ import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   evalRounds,
+  judgments,
   memberships,
   pairs,
   productSnapshots,
@@ -17,6 +18,7 @@ import {
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { finalizePair } from "../src/judging/finalize";
 import { productFingerprint } from "../src/judging/fingerprint";
 
 declare global {
@@ -618,5 +620,142 @@ describe("round start", () => {
     // project row untouched / still exists
     const rows = await db.select().from(projects).where(eq(projects.id, projectId));
     expect(rows).toHaveLength(1);
+  });
+});
+
+describe("reuse detection on results import", () => {
+  // Full two-round lifecycle (M3): R1 is finalized → gold labels with
+  // fingerprints; R2's import classifies each pair (reuse / invalidate /
+  // fresh) via detectReuse; start is gated on the invalidation queue.
+  let reuseRound2Id = "";
+
+  it("classifies imported pairs against active gold labels and reports counts", async () => {
+    // --- Round 1: import two products, finalize both → active gold labels. ---
+    const r1 = await createRound(adminCookie, { name: "Reuse Round 1" });
+    const r1Id = ((await r1.json()) as { round: { id: string } }).round.id;
+
+    const r1Import = await importResults(r1Id, adminCookie, {
+      format: "csv",
+      content: `query,product_id,title,category,image_url,price,rank,attrs
+coffee maker,ru-same,Stable Product,kitchen,http://img/stable.jpg,¥100,1,
+coffee maker,ru-changed,Old Title,kitchen,http://img/changed.jpg,¥200,2,
+`,
+    });
+    expect(r1Import.status).toBe(201);
+    // No gold labels exist yet: both pairs are fresh, and the reuse object
+    // is always present in the response even when nothing was classified.
+    expect(await r1Import.json()).toMatchObject({
+      pairs_created: 2,
+      reuse: { reused: 0, invalidated: 0, fresh: 2 },
+    });
+
+    const db = createDb(env as Env);
+    const r1Pairs = await db.select().from(pairs).where(eq(pairs.roundId, r1Id));
+    expect(r1Pairs).toHaveLength(2);
+    for (const pair of r1Pairs) {
+      await finalizePair(db, pair.id, pair.productId === "ru-same" ? 3 : 2, "human");
+    }
+
+    // --- Round 2: one unchanged product, one with a new title, one new. ---
+    const r2 = await createRound(adminCookie, { name: "Reuse Round 2" });
+    reuseRound2Id = ((await r2.json()) as { round: { id: string } }).round.id;
+
+    const r2Import = await importResults(reuseRound2Id, adminCookie, {
+      format: "csv",
+      content: `query,product_id,title,category,image_url,price,rank,attrs
+coffee maker,ru-same,Stable Product,kitchen,http://img/stable.jpg,¥100,1,
+coffee maker,ru-changed,New Title,kitchen,http://img/changed.jpg,¥200,2,
+coffee maker,ru-new,Brand New,kitchen,http://img/new.jpg,¥300,3,
+no such query,p-x,Ghost,misc,http://img/x.jpg,¥1,1,
+coffee maker,ru-invalid,,kitchen,http://img/i.jpg,¥1,1,
+`,
+    });
+    expect(r2Import.status).toBe(201);
+    const body = (await r2Import.json()) as {
+      pairs_created: number;
+      queries_unmatched: number;
+      unmatched_samples: string[];
+      invalid_rows: number;
+      invalid_samples: Array<Record<string, string>>;
+      reuse: { reused: number; invalidated: number; fresh: number };
+    };
+    expect(body.pairs_created).toBe(3);
+    expect(body.queries_unmatched).toBe(1);
+    expect(body.unmatched_samples).toEqual(["no such query"]);
+    expect(body.invalid_rows).toBe(1);
+    expect(body.invalid_samples).toHaveLength(1);
+    expect(body.reuse).toEqual({ reused: 1, invalidated: 1, fresh: 1 });
+
+    const r2Pairs = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.roundId, reuseRound2Id));
+    const byProduct = new Map(r2Pairs.map((p) => [p.productId, p]));
+
+    // Unchanged fingerprint → reused: finalized in place with a 'reused'
+    // judgment citing the active label's version.
+    const same = byProduct.get("ru-same")!;
+    expect(same).toMatchObject({ status: "finalized", reuseFlag: 1 });
+    const sameJudgments = await db
+      .select()
+      .from(judgments)
+      .where(eq(judgments.pairId, same.id));
+    expect(sameJudgments).toHaveLength(1);
+    expect(sameJudgments[0]).toMatchObject({
+      source: "reused",
+      grade: 3,
+      reason: "复用自第 1 版标签",
+    });
+
+    // Changed fingerprint → invalidated: parked with the label's grade and
+    // fingerprint staged for the review queue.
+    const r1ChangedSnapshot = await db
+      .select()
+      .from(productSnapshots)
+      .where(
+        and(
+          eq(productSnapshots.roundId, r1Id),
+          eq(productSnapshots.productId, "ru-changed"),
+        ),
+      );
+    const changed = byProduct.get("ru-changed")!;
+    expect(changed).toMatchObject({
+      status: "invalidated",
+      reuseFlag: 0,
+      prevGrade: 2,
+      prevFingerprint: r1ChangedSnapshot[0].fingerprint,
+    });
+
+    // No active label → fresh: left pending for normal judging.
+    expect(byProduct.get("ru-new")!).toMatchObject({
+      status: "pending",
+      reuseFlag: 0,
+      prevGrade: null,
+      prevFingerprint: null,
+    });
+  });
+
+  it("blocks start with unresolved invalidations until the queue is cleared", async () => {
+    const blocked = await startRound(reuseRound2Id, adminCookie);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({
+      error: "unresolved_invalidations",
+      count: 1,
+    });
+
+    // Simulate the review queue's rejudge action (Task 4's API): the
+    // invalidated pair returns to pending with its staging cleared.
+    const db = createDb(env as Env);
+    await db
+      .update(pairs)
+      .set({ status: "pending", prevGrade: null, prevFingerprint: null })
+      .where(
+        and(eq(pairs.roundId, reuseRound2Id), eq(pairs.status, "invalidated")),
+      );
+
+    const started = await startRound(reuseRound2Id, adminCookie);
+    expect(started.status).toBe(200);
+    const body = (await started.json()) as { round: { status: string } };
+    expect(body.round.status).toBe("rating");
   });
 });

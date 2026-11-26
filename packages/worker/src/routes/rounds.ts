@@ -12,6 +12,7 @@ import {
 } from "../db/schema";
 import { productFingerprint, queryHash } from "../judging/fingerprint";
 import { parseDelimited } from "../judging/parse";
+import { detectReuse } from "../judging/reuse";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -386,6 +387,11 @@ app.post(
       }
     }
 
+    // M3: classify the round's pending pairs against active gold labels
+    // (reuse / invalidate / leave fresh) synchronously before responding;
+    // the report is always included, even when everything is zero.
+    const reuse = await detectReuse(db, roundId);
+
     return c.json(
       {
         pairs_created: accepted.length,
@@ -393,6 +399,7 @@ app.post(
         unmatched_samples: unmatchedSamples,
         invalid_rows: invalidRows,
         invalid_samples: invalidSamples,
+        reuse,
       },
       201,
     );
@@ -465,6 +472,19 @@ app.post(
       .where(eq(pairs.roundId, roundId));
     if (pairCount[0].n === 0) {
       return c.json({ error: "no_pairs" }, 409);
+    }
+
+    // Pairs parked in the invalidation review queue (M3) must be resolved
+    // — rejudged or exempted — before the round can start.
+    const invalidatedCount = await db
+      .select({ n: count() })
+      .from(pairs)
+      .where(and(eq(pairs.roundId, roundId), eq(pairs.status, "invalidated")));
+    if (invalidatedCount[0].n > 0) {
+      return c.json(
+        { error: "unresolved_invalidations", count: invalidatedCount[0].n },
+        409,
+      );
     }
 
     const updated: Round = { ...found.round, status: "rating" };
