@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -14,23 +14,34 @@ import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
 type Db = ReturnType<typeof createDb>;
 
-/** Bounded retry: D1 has no row locks, so a racing writer can invalidate a
- * candidate between our COUNT and INSERT. Five attempts bound the cost. */
+/** Bounded retry: a racing writer can fill a candidate pair between our
+ * selection and the conditional INSERT below, in which case the INSERT
+ * affects 0 rows and we move on to the next candidate. Five attempts bound
+ * the cost. */
 const MAX_CLAIM_ATTEMPTS = 5;
 
 /** Pair eligibility for double-blind dispatch: each pair is judged by at
- * most two distinct users. The (pair_id, user_id) unique index plus the
- * bounded retry below approximate atomic claiming; see the route docs for
- * the residual race window. */
+ * most two distinct users. Enforced atomically by the conditional INSERT in
+ * claimTask (single statement: insert only when COUNT < 2), so concurrent
+ * claims cannot push a pair past the cap. */
 const MAX_ASSIGNMENTS_PER_PAIR = 2;
 
 const PAIR_STATUSES = ["pending", "rating"] as const;
 
 function isPairUserUniqueConflict(err: unknown): boolean {
+  // drizzle wraps D1 errors as "Failed query: ..." with the real message in
+  // the cause chain, so walk it instead of reading only the outer message.
+  const messages: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error) {
+    messages.push(current.message);
+    current = current.cause;
+  }
+  const text = messages.join("\n");
   return (
-    err instanceof Error &&
-    err.message.includes("UNIQUE constraint failed") &&
-    err.message.includes("assignments.pair_id")
+    text.includes("UNIQUE constraint failed") &&
+    text.includes("assignments.pair_id") &&
+    text.includes("assignments.user_id")
   );
 }
 
@@ -51,7 +62,6 @@ function parseLevels(raw: string): number {
 
 interface Candidate {
   pairId: string;
-  assignmentCount: number;
 }
 
 /** First eligible pair of a project's rating rounds, in ascending pair id
@@ -63,7 +73,7 @@ async function pickCandidate(
   userId: string,
 ): Promise<Candidate | null> {
   const rows = await db
-    .select({ pairId: pairs.id, assignmentCount: count(assignments.id) })
+    .select({ pairId: pairs.id })
     .from(pairs)
     .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
     .leftJoin(assignments, eq(assignments.pairId, pairs.id))
@@ -89,9 +99,7 @@ async function pickCandidate(
     .having(sql`count(${assignments.id}) < ${MAX_ASSIGNMENTS_PER_PAIR}`)
     .orderBy(asc(pairs.id))
     .limit(1);
-  return rows.length > 0
-    ? { pairId: rows[0].pairId, assignmentCount: rows[0].assignmentCount }
-    : null;
+  return rows.length > 0 ? { pairId: rows[0].pairId } : null;
 }
 
 interface PairDetails {
@@ -137,18 +145,26 @@ app.use("*", requireAuth, tenantScope);
 
 type TaskBody = { task: ReturnType<typeof serializeTask> | null };
 
-/** In-flight claim dedup. Without an Idempotency-Key this is keyed by user:
- * genuinely overlapping GETs (double-click, client retry) join the original
- * claim and receive the same task. Sequential GETs never overlap, so "next
- * task" semantics are unaffected. */
-const inFlightClaims = new Map<string, Promise<TaskBody>>();
-
-/** Completed idempotency-keyed claims, replayed for the key's TTL so that
- * retried requests — which may arrive after the original claim finished —
- * still receive the original task instead of claiming a new one. Bounded
- * per-isolate; entries expire lazily. */
-const IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
-const idempotentReplays = new Map<string, { body: TaskBody; expiresAt: number }>();
+/** Atomically claim one assignment on the given pair. The INSERT is a single
+ * conditional statement: it only takes effect while the pair has fewer than
+ * two assignments, and derives seq from COUNT(*) + 1 in the same statement,
+ * so concurrent claims can neither overflow the cap nor duplicate seq.
+ * Returns the affected-row count (0 = pair already full). */
+async function insertClaim(
+  db: Db,
+  assignmentId: string,
+  pairId: string,
+  userId: string,
+): Promise<number> {
+  const result = await db.run(sql`
+    INSERT INTO "assignments" (id, pair_id, user_id, kind, seq, status, assigned_at)
+    SELECT ${assignmentId}, ${pairId}, ${userId}, 'initial',
+      (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) + 1,
+      'assigned', unixepoch()
+    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) < ${MAX_ASSIGNMENTS_PER_PAIR}
+  `);
+  return result.meta.changes;
+}
 
 async function claimTask(
   db: Db,
@@ -167,18 +183,15 @@ async function claimTask(
       continue; // pair vanished mid-flight (e.g. round deleted); try again
     }
 
-    const assignment = {
-      id: crypto.randomUUID(),
-      pairId: candidate.pairId,
-      userId,
-      kind: "initial",
-      seq: candidate.assignmentCount + 1,
-      status: "assigned" as const,
-      assignedAt: new Date(),
-    };
+    const assignmentId = crypto.randomUUID();
     try {
-      await db.insert(assignments).values(assignment);
-      return { task: serializeTask(details, assignment.id, levels) };
+      const inserted = await insertClaim(db, assignmentId, candidate.pairId, userId);
+      if (inserted === 0) {
+        // A racing writer filled the pair after our selection: try the next
+        // candidate. The bounded retry loop above bounds the cost.
+        continue;
+      }
+      return { task: serializeTask(details, assignmentId, levels) };
     } catch (err) {
       if (!isPairUserUniqueConflict(err)) {
         throw err;
@@ -210,30 +223,25 @@ async function claimTask(
  *
  * GET /api/projects/:id/tasks/next
  *
- * Claims the first eligible pair for the caller and returns it. Claiming
- * is "atomic-ish": D1 offers no row locks, so the check-then-insert gap is
- * covered by the (pair_id, user_id) unique index plus a bounded retry over
- * the next candidate. Residual race window (reported honestly): two users
- * whose COUNT both run before either INSERT can push a pair to 3
- * assignments, since the <2 cap is only enforced at selection time.
+ * Claims the first eligible pair for the caller and returns it. Eligibility:
+ * the pair belongs to a round with status 'rating' of the caller's tenant's
+ * project; pair status is pending or rating; fewer than two assignments
+ * exist on the pair; and the caller has none.
  *
- * Idempotency under concurrency is layered: (1) an optional Idempotency-Key
- * replays the original claim for retried GETs; (2) a per-isolate
- * single-flight map joins a duplicate in-flight GET to the original claim;
- * (3) a (pair_id, user_id) unique conflict means this user already holds
- * the claim (their racing request won), so the existing assignment is
- * returned instead of creating a second one. Note the single-flight layer
- * only observes genuinely overlapping requests — a test harness that
- * delivers fetches serially cannot be distinguished from sequential GETs,
- * which by design claim new pairs.
+ * The claim itself is a single conditional INSERT: the statement only takes
+ * effect while the pair's assignment count is below two and derives seq as
+ * COUNT(*) + 1 in the same statement, so the cap and the sequence are
+ * atomic — concurrent claims can neither push a pair past two assignments
+ * nor produce duplicate seq values. If the INSERT affects 0 rows (a racing
+ * writer filled the pair after selection), the dispatcher moves on to the
+ * next candidate, bounded by MAX_CLAIM_ATTEMPTS.
+ *
+ * Same-user concurrency: a racing duplicate claim hits the
+ * (pair_id, user_id) unique index; the conflict means this user already
+ * holds the claim, so the existing assignment is returned instead of
+ * creating a second one.
  *
  * No eligible pair → 200 { task: null }.
- *
- * Idempotent dispatch: an optional `Idempotency-Key` header lets clients
- * (auto-retries, double-clicks) share one claim — requests with the same
- * key receive the same task, with the response replayed for 5 minutes.
- * Headerless GETs are deduped only while overlapping in-flight, and rely
- * on the unique index across isolates.
  */
 app.get("/projects/:id/tasks/next", async (c) => {
   const db = createDb(c.env);
@@ -251,47 +259,7 @@ app.get("/projects/:id/tasks/next", async (c) => {
   }
   const levels = parseLevels(owned[0].gradingConfig);
 
-  // Idempotent dispatch: clients may send an Idempotency-Key so that
-  // concurrent or retried GETs share one claim instead of claiming one
-  // task per request (Review Focus 2). Requests sharing an in-flight key
-  // join the original claim; requests reusing a completed key replay its
-  // response for the TTL. Without a key, only genuinely overlapping GETs
-  // (same user, same isolate) are deduped; the (pair_id, user_id) unique
-  // index remains the cross-isolate backstop.
-  const idem = c.req.header("idempotency-key")?.trim();
-  const scope = idem ? `idem:${projectId}:${idem}` : `user:${userId}`;
-
-  if (idem) {
-    const cached = idempotentReplays.get(scope);
-    if (cached) {
-      if (cached.expiresAt > Date.now()) {
-        return c.json(cached.body);
-      }
-      idempotentReplays.delete(scope);
-    }
-  }
-
-  const inFlight = inFlightClaims.get(scope);
-  if (inFlight) {
-    const body = await inFlight;
-    return c.json(idem ? remember(scope, body) : body);
-  }
-
-  const claim = claimTask(db, projectId, userId, levels);
-  inFlightClaims.set(scope, claim);
-  try {
-    const body = await claim;
-    return c.json(idem ? remember(scope, body) : body);
-  } finally {
-    if (inFlightClaims.get(scope) === claim) {
-      inFlightClaims.delete(scope);
-    }
-  }
+  return c.json(await claimTask(db, projectId, userId, levels));
 });
-
-function remember(scope: string, body: TaskBody): TaskBody {
-  idempotentReplays.set(scope, { body, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
-  return body;
-}
 
 export default app;

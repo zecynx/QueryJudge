@@ -7,6 +7,7 @@ import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   assignments,
+  evalRounds,
   memberships,
   pairs,
   productSnapshots,
@@ -241,41 +242,6 @@ describe("GET /api/projects/:id/tasks/next", () => {
     expect(rows.every((r) => r.status === "assigned")).toBe(true);
   });
 
-  it("same idempotency key: concurrent same-user GETs claim exactly one task", async () => {
-    const roundId = await createStartedRound("Concurrent Round", ["pc1", "pc2"]);
-    const { userId, cookie } = await makeUser("d@example.com", "rater", tenantId);
-
-    // Two GETs sharing one Idempotency-Key (client retry / double-fire):
-    // both receive the same claim, exactly one assignment is created.
-    const [r1, r2] = await Promise.all([
-      fetchNext(cookie, projectId, { "idempotency-key": "batch-1" }),
-      fetchNext(cookie, projectId, { "idempotency-key": "batch-1" }),
-    ]);
-    expect(r1.status).toBe(200);
-    expect(r2.status).toBe(200);
-    const body1 = (await r1.json()) as TaskBody;
-    const body2 = (await r2.json()) as TaskBody;
-    expect(body1.task).not.toBeNull();
-    expect(body2).toEqual(body1);
-
-    const db = createDb(env as Env);
-    const rows = await db
-      .select()
-      .from(assignments)
-      .where(eq(assignments.userId, userId));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].pairId).toBe((await pairIdsInDispatchOrder(roundId))[0]);
-
-    // A later retry with the same key replays the same task, no new claim.
-    const retry = await fetchNext(cookie, projectId, { "idempotency-key": "batch-1" });
-    expect(await retry.json()).toEqual(body1);
-    const after = await db
-      .select({ id: assignments.id })
-      .from(assignments)
-      .where(eq(assignments.userId, userId));
-    expect(after).toHaveLength(1);
-  });
-
   it("headerless concurrent GETs never double-claim the same pair", async () => {
     await createStartedRound("Race Round", ["pr1", "pr2"]);
     const { userId, cookie } = await makeUser("e@example.com", "rater", tenantId);
@@ -349,6 +315,91 @@ describe("GET /api/projects/:id/tasks/next", () => {
     for (const forbidden of ["judge_id", "user_id", "judgeId", "userId"]) {
       expect(keys.has(forbidden)).toBe(false);
     }
+  });
+
+  it("does not dispatch from a non-rating round or a non-pending/rating pair", async () => {
+    // Fresh project so no other round's pairs can be claimed.
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "Ineligible Project" }),
+    });
+    expect(created.status).toBe(201);
+    const ineligibleProjectId = ((await created.json()) as { id: string }).id;
+
+    const q = await SELF.fetch(`${BASE}/api/projects/${ineligibleProjectId}/queries/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
+    });
+    expect(q.status).toBe(201);
+
+    const db = createDb(env as Env);
+    const queryId = (
+      await db
+        .select({ id: queries.id })
+        .from(queries)
+        .where(eq(queries.projectId, ineligibleProjectId))
+        .limit(1)
+    )[0].id;
+
+    // One snapshot row satisfies both pairs' FK constraints.
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId: ineligibleProjectId,
+      productId: "px1",
+      title: "Product px1",
+      fingerprint: "fp-px1",
+    });
+
+    // Pair in a DRAFT round (status != rating) must not dispatch.
+    const draftRoundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: draftRoundId,
+      projectId: ineligibleProjectId,
+      name: "Draft Round",
+      status: "draft",
+    });
+    await db.insert(pairs).values({
+      id: crypto.randomUUID(),
+      roundId: draftRoundId,
+      queryId,
+      productId: "px1",
+      snapshotId,
+      rank: 1,
+      status: "pending",
+    });
+
+    // Pair with status 'arbitration' in a RATING round must not dispatch.
+    const ratingRoundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: ratingRoundId,
+      projectId: ineligibleProjectId,
+      name: "Rating Round",
+      status: "rating",
+    });
+    await db.insert(pairs).values({
+      id: crypto.randomUUID(),
+      roundId: ratingRoundId,
+      queryId,
+      productId: "px1",
+      snapshotId,
+      rank: 2,
+      status: "arbitration",
+    });
+
+    const res = await fetchNext(cookieA, ineligibleProjectId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ task: null });
+
+    const claimed = await db
+      .select({ id: assignments.id })
+      .from(assignments)
+      .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .where(eq(evalRounds.projectId, ineligibleProjectId));
+    expect(claimed).toHaveLength(0);
   });
 
   it("returns task:null when a project has no rating pairs", async () => {
