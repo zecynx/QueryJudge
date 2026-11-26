@@ -256,6 +256,18 @@ async function labelsFor(productIds: string[]) {
     );
 }
 
+async function insertSnapshotRows(rows: Array<typeof productSnapshots.$inferInsert>) {
+  for (let i = 0; i < rows.length; i += 9) {
+    await db.insert(productSnapshots).values(rows.slice(i, i + 9));
+  }
+}
+
+async function insertPairRows(rows: Array<typeof pairs.$inferInsert>) {
+  for (let i = 0; i < rows.length; i += 9) {
+    await db.insert(pairs).values(rows.slice(i, i + 9));
+  }
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   db = createDb(env as Env);
@@ -776,6 +788,120 @@ describe("rejudge persistence across later imports", () => {
     });
     expect(started.status).toBe(200);
     expect(await started.json()).toMatchObject({ round: { status: "rating" } });
+  });
+});
+
+describe("large invalidation queues", () => {
+  it("returns all 60 product/fingerprint history matches without exceeding D1 bind limits", async () => {
+    const historyRoundId = crypto.randomUUID();
+    const queueRoundId = crypto.randomUUID();
+    await db.insert(evalRounds).values([
+      { id: historyRoundId, projectId, name: "large-queue-history", status: "done" },
+      { id: queueRoundId, projectId, name: "large-queue-get", status: "draft" },
+    ]);
+
+    const historySnapshots: Array<typeof productSnapshots.$inferInsert> = [];
+    const currentSnapshots: Array<typeof productSnapshots.$inferInsert> = [];
+    const queuedPairs: Array<typeof pairs.$inferInsert> = [];
+    for (let i = 0; i < 60; i++) {
+      const productId = `bulk-get-${i}`;
+      const previousFingerprint = `bulk-get-previous-fp-${i}`;
+      const currentSnapshotId = crypto.randomUUID();
+      historySnapshots.push({
+        id: crypto.randomUUID(),
+        projectId,
+        productId,
+        title: `Before ${i}`,
+        category: "bulk",
+        fingerprint: previousFingerprint,
+        roundId: historyRoundId,
+      });
+      currentSnapshots.push({
+        id: currentSnapshotId,
+        projectId,
+        productId,
+        title: `After ${i}`,
+        category: "bulk",
+        fingerprint: `bulk-get-current-fp-${i}`,
+        roundId: queueRoundId,
+      });
+      queuedPairs.push({
+        id: crypto.randomUUID(),
+        roundId: queueRoundId,
+        queryId,
+        productId,
+        snapshotId: currentSnapshotId,
+        rank: i + 1,
+        status: "invalidated",
+        prevGrade: 2,
+        prevFingerprint: previousFingerprint,
+      });
+    }
+    await insertSnapshotRows(historySnapshots);
+    await insertSnapshotRows(currentSnapshots);
+    await insertPairRows(queuedPairs);
+
+    const res = await getQueue(queueRoundId, adminCookie);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { items: QueueItem[] };
+    expect(body.items).toHaveLength(60);
+    const byProduct = new Map(body.items.map((item) => [item.product_id, item]));
+    for (let i = 0; i < 60; i++) {
+      const item = byProduct.get(`bulk-get-${i}`);
+      expect(item).toMatchObject({
+        previous_snapshot: { title: `Before ${i}` },
+        current_snapshot: { title: `After ${i}` },
+        changed_fields: ["title"],
+      });
+    }
+  });
+
+  it("resolves 100 requested pair ids without exceeding D1 bind limits", async () => {
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "large-queue-resolve",
+      status: "draft",
+    });
+    const snapshots: Array<typeof productSnapshots.$inferInsert> = [];
+    const queuedPairs: Array<typeof pairs.$inferInsert> = [];
+    const pairIds: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      const snapshotId = crypto.randomUUID();
+      const pairId = crypto.randomUUID();
+      const productId = `bulk-resolve-${i}`;
+      pairIds.push(pairId);
+      snapshots.push({
+        id: snapshotId,
+        projectId,
+        productId,
+        title: `Resolve ${i}`,
+        fingerprint: `bulk-resolve-current-fp-${i}`,
+        roundId,
+      });
+      queuedPairs.push({
+        id: pairId,
+        roundId,
+        queryId,
+        productId,
+        snapshotId,
+        rank: i + 1,
+        status: "invalidated",
+        prevGrade: 2,
+        prevFingerprint: `bulk-resolve-previous-fp-${i}`,
+      });
+    }
+    await insertSnapshotRows(snapshots);
+    await insertPairRows(queuedPairs);
+
+    const res = await resolve(roundId, adminCookie, { pair_ids: pairIds, action: "rejudge" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ resolved: 100, skipped: 0 });
+    const stored = await db.select().from(pairs).where(eq(pairs.roundId, roundId));
+    expect(stored).toHaveLength(100);
+    expect(stored.every((pair) => pair.status === "pending")).toBe(true);
+    expect(stored.every((pair) => pair.skipReuseDetection === 1)).toBe(true);
   });
 });
 

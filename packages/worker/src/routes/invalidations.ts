@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
@@ -22,6 +22,10 @@ type Db = ReturnType<typeof createDb>;
 // Mirrors rounds.ts/reuse.ts: chunked writes keep every D1 batch well under
 // the statement/variable caps regardless of queue size.
 const INSERT_CHUNK_SIZE = 9;
+// Each history pair contributes two binds (product_id + fingerprint), plus
+// one project bind. Requested-id reads also include round/status binds.
+const HISTORY_PAIR_CHUNK_SIZE = 40;
+const REQUESTED_ID_CHUNK_SIZE = 90;
 
 const resolveSchema = z
   .object({
@@ -150,44 +154,47 @@ app.get(
       .where(and(eq(pairs.roundId, roundId), eq(pairs.status, "invalidated")))
       .orderBy(asc(pairs.id));
 
-    // One batched history query for all queued pairs, then the latest
-    // captured_at per (product, fingerprint) wins.
-    const productIds = [...new Set(rows.map((r) => r.pair.productId))];
-    const prevFingerprints = [
-      ...new Set(
-        rows
-          .map((r) => r.pair.prevFingerprint)
-          .filter((f): f is string => f !== null),
-      ),
-    ];
-    const history =
-      productIds.length === 0 || prevFingerprints.length === 0
-        ? []
-        : await db
-            .select()
-            .from(productSnapshots)
-            .where(
-              and(
-                eq(productSnapshots.projectId, found.round.projectId),
-                inArray(productSnapshots.productId, productIds),
-                inArray(productSnapshots.fingerprint, prevFingerprints),
-              ),
-            );
+    // Query exact (product_id, fingerprint) pairs in bounded chunks. Chunking
+    // independent IN lists would both exceed D1's bind cap at scale and lose
+    // the pairing semantics when their unique-value counts differ.
+    const historyPairs = rows.filter(
+      (r): r is typeof r & { pair: typeof r.pair & { prevFingerprint: string } } =>
+        r.pair.prevFingerprint !== null,
+    );
     const previousByKey = new Map<string, Snapshot>();
-    for (const snap of history) {
-      // The current round's own snapshots are never "previous".
-      if (snap.roundId === roundId) {
-        continue;
-      }
-      const key = `${snap.productId}|${snap.fingerprint}`;
-      const kept = previousByKey.get(key);
-      if (
-        !kept ||
-        snap.capturedAt.getTime() > kept.capturedAt.getTime() ||
-        (snap.capturedAt.getTime() === kept.capturedAt.getTime() &&
-          snap.id > kept.id)
-      ) {
-        previousByKey.set(key, snap);
+    for (let i = 0; i < historyPairs.length; i += HISTORY_PAIR_CHUNK_SIZE) {
+      const pairConditions = historyPairs
+        .slice(i, i + HISTORY_PAIR_CHUNK_SIZE)
+        .map(({ pair }) =>
+          and(
+            eq(productSnapshots.productId, pair.productId),
+            eq(productSnapshots.fingerprint, pair.prevFingerprint),
+          ),
+        );
+      const history = await db
+        .select()
+        .from(productSnapshots)
+        .where(
+          and(
+            eq(productSnapshots.projectId, found.round.projectId),
+            or(...pairConditions),
+          ),
+        );
+      for (const snap of history) {
+        // The current round's own snapshots are never "previous".
+        if (snap.roundId === roundId) {
+          continue;
+        }
+        const key = `${snap.productId}|${snap.fingerprint}`;
+        const kept = previousByKey.get(key);
+        if (
+          !kept ||
+          snap.capturedAt.getTime() > kept.capturedAt.getTime() ||
+          (snap.capturedAt.getTime() === kept.capturedAt.getTime() &&
+            snap.id > kept.id)
+        ) {
+          previousByKey.set(key, snap);
+        }
       }
     }
 
@@ -259,16 +266,21 @@ app.post(
 
     // Only pairs of THIS round still sitting in the queue are resolvable.
     const requested = [...new Set(pair_ids)];
-    const queued = await db
-      .select()
-      .from(pairs)
-      .where(
-        and(
-          eq(pairs.roundId, roundId),
-          eq(pairs.status, "invalidated"),
-          inArray(pairs.id, requested),
-        ),
-      );
+    const queued: Array<typeof pairs.$inferSelect> = [];
+    for (let i = 0; i < requested.length; i += REQUESTED_ID_CHUNK_SIZE) {
+      const chunk = requested.slice(i, i + REQUESTED_ID_CHUNK_SIZE);
+      const rows = await db
+        .select()
+        .from(pairs)
+        .where(
+          and(
+            eq(pairs.roundId, roundId),
+            eq(pairs.status, "invalidated"),
+            inArray(pairs.id, chunk),
+          ),
+        );
+      queued.push(...rows);
+    }
 
     if (action === "reuse") {
       // Exemption finalizes with the staged grade; an invalidated pair
