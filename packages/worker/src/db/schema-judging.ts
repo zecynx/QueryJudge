@@ -67,7 +67,7 @@ export const productSnapshots = sqliteTable(
       .notNull()
       .references(() => projects.id),
     productId: text("product_id").notNull(),
-    title: text("title"),
+    title: text("title").notNull(),
     category: text("category"),
     imageUrl: text("image_url"),
     price: text("price"),

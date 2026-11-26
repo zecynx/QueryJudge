@@ -252,6 +252,7 @@ describe("judging schema", () => {
       id: snapshotId,
       projectId,
       productId: "p",
+      title: "T",
       fingerprint: "fp",
       roundId,
     });
@@ -281,6 +282,7 @@ describe("judging schema", () => {
       id: snapshotId,
       projectId,
       productId: "p",
+      title: "T",
       fingerprint: "fp",
       roundId,
     });
@@ -331,5 +333,18 @@ describe("judging schema", () => {
 
     // multiple inactive rows with the same key are allowed
     await expect(insertGold(0)).resolves.toBeDefined();
+  });
+
+  it("rejects product_snapshot without a title", async () => {
+    const { projectId } = await seedScope();
+    const snapshotId = crypto.randomUUID();
+    await expect(
+      db.insert(productSnapshots).values({
+        id: snapshotId,
+        projectId,
+        productId: "p-no-title",
+        fingerprint: "fp",
+      }),
+    ).rejects.toThrow();
   });
 });

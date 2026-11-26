@@ -86,7 +86,7 @@ CREATE TABLE `product_snapshots` (
 	`id` text PRIMARY KEY NOT NULL,
 	`project_id` text NOT NULL,
 	`product_id` text NOT NULL,
-	`title` text,
+	`title` text NOT NULL,
 	`category` text,
 	`image_url` text,
 	`price` text,
