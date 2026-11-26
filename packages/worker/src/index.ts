@@ -3,6 +3,7 @@ import type { Env } from "./env";
 import { createDb } from "./db/client";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
+import arbitrationRoutes from "./routes/arbitration";
 import judgmentsRoutes from "./routes/judgments";
 import membersRoutes from "./routes/members";
 import projectsRoutes from "./routes/projects";
@@ -33,5 +34,6 @@ app.route("/api/projects/:id/queries", queriesRoutes);
 app.route("/api", roundsRoutes);
 app.route("/api", tasksRoutes);
 app.route("/api", judgmentsRoutes);
+app.route("/api", arbitrationRoutes);
 
 export default app;

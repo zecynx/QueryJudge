@@ -1,0 +1,250 @@
+import { and, asc, eq, notExists, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { createDb } from "../db/client";
+import {
+  arbitrations,
+  evalRounds,
+  judgments,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+} from "../db/schema";
+import { finalizePair } from "../judging/finalize";
+import { parseLevels, validateGrade } from "../judging/grading";
+import { syncRoundStatus } from "../judging/round-status";
+import { requireAuth, requireRole } from "../middleware/auth";
+import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+
+type Db = ReturnType<typeof createDb>;
+
+const ARBITRATOR_ROLES = ["arbitrator", "tenant_admin", "project_manager"] as const;
+
+const app = new Hono<TenantAppEnv>();
+
+app.use("*", requireAuth, tenantScope);
+
+/** Loads the pair together with its round and owning project, scoped to the
+ * caller's tenant. Returns null for unknown or cross-tenant ids so both are
+ * indistinguishable (404). */
+async function loadPairContext(db: Db, pairId: string, tenantId: string) {
+  const rows = await db
+    .select({
+      pair: pairs,
+      roundId: evalRounds.id,
+      gradingConfig: projects.gradingConfig,
+    })
+    .from(pairs)
+    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+    .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+    .where(and(eq(pairs.id, pairId), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The pair's initial (human) judgments, oldest first. A pair only reaches
+ * `arbitration` after both exist and disagree. */
+async function loadHumanJudgments(db: Db, pairId: string) {
+  return db
+    .select({
+      assignmentId: judgments.assignmentId,
+      judgeId: judgments.judgeId,
+      grade: judgments.grade,
+      reason: judgments.reason,
+    })
+    .from(judgments)
+    .where(and(eq(judgments.pairId, pairId), eq(judgments.source, "human")))
+    .orderBy(asc(judgments.createdAt));
+}
+
+/** Fisher–Yates shuffle; the A/B order is deliberately NOT persisted, so
+ * every response assigns the labels independently. */
+function shuffled<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Blind arbitration (Task 7).
+ *
+ * GET /api/projects/:id/arbitration/next
+ *
+ * Serves the first arbitration pair of the project whose initial human
+ * judges exclude the caller (Review Focus 3: nobody arbitrates their own
+ * judgment). The two initial judgments are serialized as anonymous A/B
+ * slots — freshly shuffled per request, with no judge or assignment
+ * identifier anywhere in the payload (Review Focus 1). No eligible pair →
+ * 200 { case: null }.
+ *
+ * POST /api/arbitration/:pairId/submit  body { grade, reason }
+ *
+ * The reason is always required — an override must be auditable. The grade
+ * is validated against the project's grading levels. The pair must be in
+ * `arbitration`; the caller must not be one of its initial judges. The
+ * writes run as one D1 batch (arbitration record overruled by the two
+ * initial assignments + the arbitration judgment), then finalizePair
+ * applies the verdict to the gold labels and syncRoundStatus may complete
+ * the round when its last pair is resolved.
+ */
+app.get(
+  "/projects/:id/arbitration/next",
+  requireRole(...ARBITRATOR_ROLES),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+    const userId = c.get("session").userId;
+
+    const owned = await db
+      .select({ id: projects.id, gradingConfig: projects.gradingConfig })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+      .limit(1);
+    if (owned.length === 0) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const levels = parseLevels(owned[0].gradingConfig);
+
+    const candidates = await db
+      .select({ pairId: pairs.id })
+      .from(pairs)
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .where(
+        and(
+          eq(evalRounds.projectId, projectId),
+          eq(pairs.status, "arbitration"),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(judgments)
+              .where(
+                and(
+                  eq(judgments.pairId, pairs.id),
+                  eq(judgments.source, "human"),
+                  eq(judgments.judgeId, userId),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(asc(pairs.id))
+      .limit(1);
+    if (candidates.length === 0) {
+      return c.json({ case: null });
+    }
+    const pairId = candidates[0].pairId;
+
+    const details = await db
+      .select({ queryText: queries.text, snapshot: productSnapshots })
+      .from(pairs)
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+      .where(eq(pairs.id, pairId))
+      .limit(1);
+    if (details.length === 0) {
+      return c.json({ case: null });
+    }
+
+    const human = await loadHumanJudgments(db, pairId);
+    const labels = ["A", "B"] as const;
+    const blind = shuffled(human).map((j, i) => ({
+      label: labels[i] ?? labels[labels.length - 1],
+      grade: j.grade,
+      reason: j.reason,
+    }));
+
+    return c.json({
+      case: {
+        pair_id: pairId,
+        query: { text: details[0].queryText },
+        product: {
+          title: details[0].snapshot.title,
+          category: details[0].snapshot.category,
+          image_url: details[0].snapshot.imageUrl,
+          price: details[0].snapshot.price,
+          attrs: details[0].snapshot.attrs,
+        },
+        judgments: blind,
+        grading: { levels },
+      },
+    });
+  },
+);
+
+app.post(
+  "/arbitration/:pairId/submit",
+  requireRole(...ARBITRATOR_ROLES),
+  async (c) => {
+    const db = createDb(c.env);
+    const pairId = c.req.param("pairId") ?? "";
+    const tenantId = c.get("tenantId");
+    const userId = c.get("session").userId;
+
+    const ctx = await loadPairContext(db, pairId, tenantId);
+    if (!ctx) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (ctx.pair.status !== "arbitration") {
+      return c.json({ error: "not_arbitration" }, 409);
+    }
+
+    const human = await loadHumanJudgments(db, pairId);
+    if (human.some((j) => j.judgeId === userId)) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+
+    let body: unknown = null;
+    try {
+      body = await c.req.json();
+    } catch {
+      body = null;
+    }
+    const payload = (body ?? {}) as { grade?: unknown; reason?: unknown };
+
+    const grade = validateGrade(payload.grade, parseLevels(ctx.gradingConfig));
+    if (grade === null) {
+      return c.json({ error: "invalid_grade" }, 400);
+    }
+    const reason =
+      typeof payload.reason === "string" && payload.reason.trim() !== ""
+        ? payload.reason
+        : null;
+    if (reason === null) {
+      return c.json({ error: "reason_required" }, 400);
+    }
+
+    const overruled = human
+      .map((j) => j.assignmentId)
+      .filter((id): id is string => id !== null);
+
+    await db.batch([
+      db.insert(arbitrations).values({
+        id: crypto.randomUUID(),
+        pairId,
+        arbitratorId: userId,
+        grade,
+        reason,
+        overruledAssignmentIds: JSON.stringify(overruled),
+      }),
+      db.insert(judgments).values({
+        id: crypto.randomUUID(),
+        pairId,
+        assignmentId: null,
+        source: "arbitration",
+        grade,
+        reason,
+        judgeId: userId,
+      }),
+    ]);
+
+    await finalizePair(db, pairId, grade, "arbitration");
+    await syncRoundStatus(db, ctx.roundId);
+    return c.json({ result: "arbitrated" });
+  },
+);
+
+export default app;

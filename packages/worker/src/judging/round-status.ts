@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import { evalRounds, pairs } from "../db/schema";
 
@@ -8,18 +8,27 @@ import { evalRounds, pairs } from "../db/schema";
  * transitions live in exactly one place.
  *
  * Current transitions:
+ * - `rating`/`arbitrating` → `done`: every pair of the round is `finalized`
+ *   (a round with no pairs never completes this way).
  * - `rating` → `arbitrating`: no pair is left `pending`/`rating` and at
- *   least one pair needs arbitration. A round with no pairs (or only
- *   finalized ones) never transitions.
- *
- * Later milestones extend this function with the `done` transition once
- * arbitration outcomes are applied.
+ *   least one pair needs arbitration.
  */
 export async function syncRoundStatus(db: DrizzleDb, roundId: string): Promise<void> {
   const rows = await db
     .select({ status: pairs.status })
     .from(pairs)
     .where(eq(pairs.roundId, roundId));
+
+  const allFinalized = rows.length > 0 && rows.every((r) => r.status === "finalized");
+  if (allFinalized) {
+    await db
+      .update(evalRounds)
+      .set({ status: "done" })
+      .where(
+        and(eq(evalRounds.id, roundId), inArray(evalRounds.status, ["rating", "arbitrating"])),
+      );
+    return;
+  }
 
   const hasOpen = rows.some((r) => r.status === "pending" || r.status === "rating");
   const hasArbitration = rows.some((r) => r.status === "arbitration");

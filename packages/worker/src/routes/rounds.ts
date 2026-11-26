@@ -392,6 +392,46 @@ app.post(
   },
 );
 
+/** Round progress for the judging dashboard: pair counts by status plus an
+ * integer completion percent (finalized / total, 0 for an empty round). */
+app.get("/rounds/:id/progress", async (c) => {
+  const db = createDb(c.env);
+  const roundId = c.req.param("id") ?? "";
+  const tenantId = c.get("tenantId");
+
+  const found = await findOwningRound(db, roundId, tenantId);
+  if (!found) {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  const rows = await db
+    .select({ status: pairs.status })
+    .from(pairs)
+    .where(eq(pairs.roundId, roundId));
+
+  const counts: Record<(typeof PAIR_STATUSES)[number], number> = {
+    pending: 0,
+    rating: 0,
+    arbitration: 0,
+    finalized: 0,
+  };
+  for (const row of rows) {
+    counts[row.status]++;
+  }
+  const total = rows.length;
+  const percent = total === 0 ? 0 : Math.round((counts.finalized / total) * 100);
+
+  return c.json({
+    status: found.round.status,
+    total,
+    pending: counts.pending,
+    rating: counts.rating,
+    arbitration: counts.arbitration,
+    finalized: counts.finalized,
+    percent,
+  });
+});
+
 app.post(
   "/rounds/:id/start",
   requireRole("tenant_admin", "project_manager"),
