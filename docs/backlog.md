@@ -1,0 +1,43 @@
+# 打磨清单（各里程碑评审 deferred Minors）
+
+供 M8（绩效 + 打磨）及后续里程碑分诊。每条标注来源里程碑与处理建议。评审已确认均不阻塞对应里程碑的合并。
+
+## 正确性/健壮性候选（建议优先）
+
+- [ ] **[M2→M4 已部分收口]** 取题权限曾"任何登录用户可取题"——M4 已收紧为"qualified rater"。残留：assignment 无过期回收（领而不答的 pair 永远卡住），需 M4+ 增加 assignment 过期重派（Cron）。
+- [ ] **[M2]** 判分提交 insert 与决议之间崩溃会楔住 pair（assignment submitted 但无 judgment）——需恢复路径（启动时扫描修复或管理端重开）。
+- [ ] **[M3]** 失效队列 GET 已分块，但跨 chunk 部分失败只报 500（可安全重试，幂等）——可加部分失败报告。
+- [ ] **[M2]** 并发定稿同键撞部分唯一索引报裸 D1 500——可加守卫转幂等 200。
+- [ ] **[M3 评审建议]** `arbitrations.pair_id` 加唯一索引（并发仲裁幂等兜底）。
+- [ ] **[M1]** 注册三写可用 db.batch 进一步原子化（已有 bootstrap 哨兵兜底，仅孤儿行清理问题）。
+- [ ] **[M2]** `admin 可 disable 自己` 已由末位 admin 原子保护收口（M1 修复波）；遗留：无"项目级 rater"细粒度授权（requireRole 只认租户级）——多项目时代需要。
+- [ ] **[M1]** invite 的 projectId 当时未校验归属（M1 修复波已修）；memberships 的 project 级角色目前无实际授权语义。
+- [ ] **[M3]** 指纹配置含 attrs 时键序敏感（`{"a":1,"b":2}` ≠ `{"b":2,"a":1}`）——深度规范化是增强项。
+- [ ] **[M2]** 前端 `price` 类型标 `number|null` 而后端发 string——类型对齐。
+- [ ] **[M3]** 失效队列 UI 的 attrs 字段对比未展示（配置 attrs 为指纹字段时 PM 看不到变化内容）。
+
+## 性能/规模
+
+- [ ] **[M1]** Element Plus 全量引入 → 1.1MB chunk，改按需引入（unplugin-vue-components）。
+- [ ] **[M1]** vitest 旧包名 `@cloudflare/vitest-pool-workers` 弃用警告 → 迁移 `@cloudflare/vitest-plugin`。
+- [ ] **[M2]** 商品指纹 WebCrypto 逐行 await 已并行化（修复波）；任务取题/导入在大数据量下的进一步批量化留待真实负载验证。
+
+## 前端 UX 打磨
+
+- [ ] **[M1]** 表单 `validate()` 未捕获 rejection 控制台警告（多页面）；Setup 页一帧闪烁；redirect 校验未排除 `//host`；登录页 needsSetup 无缓存；并发 fetchMe 重复请求。
+- [ ] **[M1]** zod 校验失败响应体形同 `{success:false}` 与全局 `{error}` 风格不一致——统一 zValidator 错误 hook。
+- [ ] **[M2]** 提交成功但取下一题失败时误报"提交失败"（实际已提交，重试 409 自愈）；gradeHint 硬编码 0-3（levels 可配时应动态化）；重复进入 /tasks 重复领题（依赖 assignment 回收）；`—`/`¥` 硬编码符号；轮次向导 @closed 无条件刷新；死三元 `:type="started?'success':'success'"`；loadError 死 key。
+- [ ] **[M2]** rater 直接访问 /members 显示空页面而非无权限提示——路由级角色守卫。
+- [ ] **[M3]** 失效队列：豁免弹窗内操作失败的错误提示被遮罩遮挡；load() 不清上次错误；409 路径未显式 clearSelection。
+- [ ] **[M2]** 重置密码无二次确认；initialPassword 对话框关闭后仍驻留组件状态（应清空）。
+- [ ] **[M1/M2]** 测试基建：部分测试夹具失败时可能泄漏共享 D1 行（fixture 泄漏）；部分测试名与行为名实不符（如 headerless concurrent 命名）。
+
+## 测试精度
+
+- [ ] **[M1]** 唯一约束测试断言精确到消息（`.rejects.toThrow('UNIQUE constraint failed')`）。
+- [ ] **[M4 注意]** shuffle 测试概率性（P(flake)≈2e-6）——可改注入式 RNG。
+
+## 发布前必做（欠账）
+
+- [ ] **真实 Cloudflare 部署冒烟**：SPA deep link、生产 KV 节流续期行为、D1 迁移 --remote、wrangler secret 配置全流程。
+- [ ] CI 增加 `tsc --noEmit` 与迁移重放检查（最终评审建议 4）。
