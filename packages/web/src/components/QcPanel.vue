@@ -15,6 +15,12 @@ const props = defineProps<{
   status: string;
 }>();
 
+const emit = defineEmits<{
+  /** Emitted after a successful resample (or a 409 round_not_done race) so
+   * the parent reloads the round progress / status. */
+  resampled: [];
+}>();
+
 interface QcReport {
   totalJudged: number;
   agreed: number;
@@ -102,12 +108,15 @@ async function confirmResample(): Promise<void> {
     } else {
       resampleResult.value = { sampled: res.sampled, skipped: res.skipped };
     }
+    emit("resampled");
   } catch (err) {
     if (err instanceof ApiError && err.code === "round_not_done") {
       // Race fallback: the button only shows for done rounds, so the round
-      // must have moved on — surface this inline next to the button.
+      // must have moved on — surface this inline next to the button and
+      // ask the parent to refresh its progress / status.
       resampleDialogVisible.value = false;
       resampleError.value = t("page.roundDetail.qc.resampleNotDone");
+      emit("resampled");
     } else {
       resampleDialogError.value = t("page.roundDetail.qc.resampleError");
     }

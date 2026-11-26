@@ -182,7 +182,7 @@ onMounted(loadProgress);
 
     <!-- QC has no data for draft rounds; mount the panel once the round
          leaves draft (it self-gates to PM/admin like the queue below). -->
-    <QcPanel v-if="progress && !isDraft" :round-id="roundId" :status="progress.status" />
+    <QcPanel v-if="progress && !isDraft" :round-id="roundId" :status="progress.status" @resampled="loadProgress" />
 
     <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
   </div>
