@@ -78,3 +78,5 @@ export const memberships = sqliteTable(
 );
 
 export type MembershipRole = (typeof memberships.role.enumValues)[number];
+
+export * from "./schema-judging";
