@@ -4,19 +4,24 @@ import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
-import { createDb } from "../src/db/client";
+import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   assignments,
   evalRounds,
+  goldenResults,
+  goldenTasks,
   memberships,
   pairs,
   productSnapshots,
+  projects,
   queries,
+  raterQualifications,
   tenants,
   users,
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { makeQualifiedRater, qualifyRater } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -32,12 +37,14 @@ declare global {
 
 const BASE = "http://example.com";
 
+let db: DrizzleDb;
 let projectId = "";
 let tenantId = "";
 let adminCookie: string;
 let cookieA: string;
 let cookieB: string;
 let cookieC: string;
+let userIdA = "";
 let otherTenantCookie: string;
 
 interface TaskBody {
@@ -66,7 +73,11 @@ async function fetchNext(
   });
 }
 
-async function makeUser(email: string, role: MembershipRole, forTenant: string) {
+async function makeUser(
+  email: string,
+  role: MembershipRole | null,
+  forTenant: string,
+): Promise<{ userId: string; cookie: string }> {
   const db = createDb(env as Env);
   const userId = crypto.randomUUID();
   await db.insert(users).values({
@@ -76,19 +87,55 @@ async function makeUser(email: string, role: MembershipRole, forTenant: string) 
     name: email,
     passwordHash: "unused",
   });
-  await db.insert(memberships).values({
-    id: crypto.randomUUID(),
-    userId,
-    tenantId: forTenant,
-    role,
-  });
+  if (role !== null) {
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId: forTenant,
+      role,
+    });
+  }
   const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
   return { userId, cookie: `re_session=${token}` };
 }
 
+/** Creates a project (optionally with a qc_config override) and imports the
+ * shared "coffee maker" query. */
+async function createProject(
+  name: string,
+  qcConfig?: Record<string, unknown>,
+): Promise<string> {
+  const created = await SELF.fetch(`${BASE}/api/projects`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie: adminCookie },
+    body: JSON.stringify({ name }),
+  });
+  expect(created.status).toBe(201);
+  const id = ((await created.json()) as { id: string }).id;
+
+  if (qcConfig !== undefined) {
+    await db
+      .update(projects)
+      .set({ qcConfig: JSON.stringify(qcConfig) })
+      .where(eq(projects.id, id));
+  }
+
+  const q = await SELF.fetch(`${BASE}/api/projects/${id}/queries/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie: adminCookie },
+    body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
+  });
+  expect(q.status).toBe(201);
+  return id;
+}
+
 /** Creates a round with one pair per product id and starts it (status=rating). */
-async function createStartedRound(name: string, productIds: string[]): Promise<string> {
-  const created = await SELF.fetch(`${BASE}/api/projects/${projectId}/rounds`, {
+async function createStartedRound(
+  name: string,
+  productIds: string[],
+  forProject: string = projectId,
+): Promise<string> {
+  const created = await SELF.fetch(`${BASE}/api/projects/${forProject}/rounds`, {
     method: "POST",
     headers: { "Content-Type": "application/json", cookie: adminCookie },
     body: JSON.stringify({ name }),
@@ -113,6 +160,53 @@ async function createStartedRound(name: string, productIds: string[]): Promise<s
   });
   expect(started.status).toBe(200);
   return roundId;
+}
+
+async function queryIdOf(forProject: string): Promise<string> {
+  const rows = await db
+    .select({ id: queries.id })
+    .from(queries)
+    .where(eq(queries.projectId, forProject))
+    .limit(1);
+  return rows[0].id;
+}
+
+/** Snapshot without a round: golden tasks present their product from the
+ * project's latest snapshot, independent of any round. */
+async function insertSnapshot(
+  forProject: string,
+  productId: string,
+  title: string,
+): Promise<void> {
+  await db.insert(productSnapshots).values({
+    id: crypto.randomUUID(),
+    projectId: forProject,
+    productId,
+    title,
+    fingerprint: `fp-${productId}`,
+  });
+}
+
+async function makeGoldenTask(
+  forProject: string,
+  forQuery: string,
+  productId: string,
+  grade: number,
+  opts: { active?: number; useCount?: number; createdAt?: Date } = {},
+): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(goldenTasks).values({
+    id,
+    projectId: forProject,
+    queryId: forQuery,
+    productId,
+    grade,
+    rationale: `rationale-${id}`,
+    active: opts.active ?? 1,
+    ...(opts.useCount !== undefined ? { useCount: opts.useCount } : {}),
+    ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
+  });
+  return id;
 }
 
 /** Pair ids of a round in the same ascending order the dispatcher must use. */
@@ -140,6 +234,7 @@ function collectKeys(value: unknown, into: Set<string>): void {
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  db = createDb(env as Env);
 
   const res = await SELF.fetch(`${BASE}/api/auth/register`, {
     method: "POST",
@@ -153,7 +248,6 @@ beforeAll(async () => {
   expect(res.status).toBe(200);
   adminCookie = res.headers.get("set-cookie")!.split(";")[0];
 
-  const db = createDb(env as Env);
   const adminRows = await db
     .select({ tenantId: users.tenantId })
     .from(users)
@@ -175,9 +269,29 @@ beforeAll(async () => {
   });
   expect(q.status).toBe(201);
 
-  cookieA = (await makeUser("a@example.com", "rater", tenantId)).cookie;
-  cookieB = (await makeUser("b@example.com", "rater", tenantId)).cookie;
-  cookieC = (await makeUser("c@example.com", "rater", tenantId)).cookie;
+  // M4: dispatch requires a rater membership AND a qualified
+  // qualification row for the project.
+  const a = await makeQualifiedRater(db, env.SESSIONS, {
+    email: "a@example.com",
+    tenantId,
+    projectId,
+  });
+  userIdA = a.userId;
+  cookieA = a.cookie;
+  cookieB = (
+    await makeQualifiedRater(db, env.SESSIONS, {
+      email: "b@example.com",
+      tenantId,
+      projectId,
+    })
+  ).cookie;
+  cookieC = (
+    await makeQualifiedRater(db, env.SESSIONS, {
+      email: "c@example.com",
+      tenantId,
+      projectId,
+    })
+  ).cookie;
 
   const otherTenantId = crypto.randomUUID();
   await db.insert(tenants).values({ id: otherTenantId, name: "Other Tenant" });
@@ -244,13 +358,16 @@ describe("GET /api/projects/:id/tasks/next", () => {
 
   it("headerless concurrent GETs never double-claim the same pair", async () => {
     await createStartedRound("Race Round", ["pr1", "pr2"]);
-    const { userId, cookie } = await makeUser("e@example.com", "rater", tenantId);
+    const { userId, cookie } = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "e@example.com",
+      tenantId,
+      projectId,
+    });
 
     const [r1, r2] = await Promise.all([fetchNext(cookie), fetchNext(cookie)]);
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
 
-    const db = createDb(env as Env);
     const rows = await db
       .select({ pairId: assignments.pairId })
       .from(assignments)
@@ -320,22 +437,10 @@ describe("GET /api/projects/:id/tasks/next", () => {
 
   it("does not dispatch from a non-rating round or a non-pending/rating pair", async () => {
     // Fresh project so no other round's pairs can be claimed.
-    const created = await SELF.fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: adminCookie },
-      body: JSON.stringify({ name: "Ineligible Project" }),
-    });
-    expect(created.status).toBe(201);
-    const ineligibleProjectId = ((await created.json()) as { id: string }).id;
+    const ineligibleProjectId = await createProject("Ineligible Project");
+    // Qualification is per project: A must qualify here too.
+    await qualifyRater(db, ineligibleProjectId, userIdA);
 
-    const q = await SELF.fetch(`${BASE}/api/projects/${ineligibleProjectId}/queries/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: adminCookie },
-      body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
-    });
-    expect(q.status).toBe(201);
-
-    const db = createDb(env as Env);
     const queryId = (
       await db
         .select({ id: queries.id })
@@ -405,13 +510,8 @@ describe("GET /api/projects/:id/tasks/next", () => {
 
   it("returns task:null when a project has no rating pairs", async () => {
     // Fresh project: no rounds, no pairs at all.
-    const created = await SELF.fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: adminCookie },
-      body: JSON.stringify({ name: "Empty Project" }),
-    });
-    expect(created.status).toBe(201);
-    const emptyProjectId = ((await created.json()) as { id: string }).id;
+    const emptyProjectId = await createProject("Empty Project");
+    await qualifyRater(db, emptyProjectId, userIdA);
 
     const res = await fetchNext(cookieA, emptyProjectId);
     expect(res.status).toBe(200);
@@ -420,20 +520,8 @@ describe("GET /api/projects/:id/tasks/next", () => {
 
   it("round-trips JSONL object attrs: stored as JSON text, served as a parsed object", async () => {
     // Fresh project so this round is the only dispatch source.
-    const created = await SELF.fetch(`${BASE}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: adminCookie },
-      body: JSON.stringify({ name: "Attrs Project" }),
-    });
-    expect(created.status).toBe(201);
-    const attrsProjectId = ((await created.json()) as { id: string }).id;
-
-    const q = await SELF.fetch(`${BASE}/api/projects/${attrsProjectId}/queries/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", cookie: adminCookie },
-      body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
-    });
-    expect(q.status).toBe(201);
+    const attrsProjectId = await createProject("Attrs Project");
+    await qualifyRater(db, attrsProjectId, userIdA);
 
     const round = await SELF.fetch(`${BASE}/api/projects/${attrsProjectId}/rounds`, {
       method: "POST",
@@ -456,7 +544,6 @@ describe("GET /api/projects/:id/tasks/next", () => {
     expect(imported.status).toBe(201);
 
     // The inventory column holds valid JSON text (not "[object Object]").
-    const db = createDb(env as Env);
     const snapshots = await db
       .select()
       .from(productSnapshots)
@@ -479,4 +566,273 @@ describe("GET /api/projects/:id/tasks/next", () => {
     expect(task!.product.attrs).toEqual({ color: "黑色", brand: "XX" });
   });
 
+});
+
+describe("GET /api/projects/:id/tasks/next — M4 qualification gate", () => {
+  it("returns 403 for tenant users without a rater/admin/PM membership", async () => {
+    const arb = await makeUser("gate-arbitrator@example.com", "arbitrator", tenantId);
+    const res = await fetchNext(arb.cookie);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+
+    const loner = await makeUser("gate-loner@example.com", null, tenantId);
+    const res2 = await fetchNext(loner.cookie);
+    expect(res2.status).toBe(403);
+    expect(await res2.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("returns { task: null, qualification: 'required' } for an unqualified member with pairs available", async () => {
+    const gateProjectId = await createProject("Gate Required Project");
+    await createStartedRound("Gate Required Round", ["gr1"], gateProjectId);
+    const rater = await makeUser("gate-required@example.com", "rater", tenantId);
+
+    const res = await fetchNext(rater.cookie, gateProjectId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ task: null, qualification: "required" });
+
+    // Nothing was claimed.
+    const claimed = await db
+      .select({ id: assignments.id })
+      .from(assignments)
+      .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .where(eq(evalRounds.projectId, gateProjectId));
+    expect(claimed).toHaveLength(0);
+  });
+
+  it("returns { task: null, qualification: 'suspended' } for a suspended rater", async () => {
+    const gateProjectId = await createProject("Gate Suspended Project");
+    await createStartedRound("Gate Suspended Round", ["gs1"], gateProjectId);
+    const rater = await makeUser("gate-suspended@example.com", "rater", tenantId);
+    await db.insert(raterQualifications).values({
+      id: crypto.randomUUID(),
+      projectId: gateProjectId,
+      userId: rater.userId,
+      status: "suspended",
+      suspendedAt: new Date(),
+      suspendReason: "consecutive",
+    });
+
+    const res = await fetchNext(rater.cookie, gateProjectId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ task: null, qualification: "suspended" });
+  });
+
+  it("does not exempt tenant_admin from the exam requirement", async () => {
+    const gateProjectId = await createProject("Gate Admin Project");
+    await createStartedRound("Gate Admin Round", ["ga1"], gateProjectId);
+
+    const before = await fetchNext(adminCookie, gateProjectId);
+    expect(before.status).toBe(200);
+    expect(await before.json()).toEqual({ task: null, qualification: "required" });
+
+    const adminRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    await qualifyRater(db, gateProjectId, adminRows[0].id);
+
+    const after = await fetchNext(adminCookie, gateProjectId);
+    expect(after.status).toBe(200);
+    const body = (await after.json()) as TaskBody;
+    expect(body.task).not.toBeNull();
+  });
+});
+
+describe("GET /api/projects/:id/tasks/next — M4 golden mixing", () => {
+  it("serves a golden task under mixRatio=1 with a response shape identical to a normal task", async () => {
+    const mixProjectId = await createProject("Golden Mix Project", { goldenMixRatio: 1 });
+    const mixRoundId = await createStartedRound("Mix Round", ["gm1"], mixProjectId);
+    const mixQueryId = await queryIdOf(mixProjectId);
+    await insertSnapshot(mixProjectId, "gg1", "Golden Product");
+    const goldenId = await makeGoldenTask(mixProjectId, mixQueryId, "gg1", 3);
+
+    const rater = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "mix-rater@example.com",
+      tenantId,
+      projectId: mixProjectId,
+    });
+
+    const res = await fetchNext(rater.cookie, mixProjectId);
+    expect(res.status).toBe(200);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+
+    // The assignment is a golden one bound to the golden task, not a pair.
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, task!.assignment_id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "golden",
+      pairId: null,
+      goldenTaskId: goldenId,
+      userId: rater.userId,
+      roundId: mixRoundId,
+    });
+
+    // Content comes from the golden task's query and latest product snapshot.
+    expect(task!.query).toEqual({ text: "coffee maker" });
+    expect(task!.product.title).toBe("Golden Product");
+
+    // Review Focus 1: the recursive key set is identical to a normal task's.
+    const normalProjectId = await createProject("Normal Shape Project");
+    await createStartedRound("Normal Shape Round", ["nm1"], normalProjectId);
+    await qualifyRater(db, normalProjectId, rater.userId);
+    const normalRes = await fetchNext(rater.cookie, normalProjectId);
+    const normalTask = ((await normalRes.json()) as TaskBody).task;
+    expect(normalTask).not.toBeNull();
+
+    const goldenKeys = new Set<string>();
+    collectKeys(task, goldenKeys);
+    const normalKeys = new Set<string>();
+    collectKeys(normalTask, normalKeys);
+    expect(goldenKeys).toEqual(normalKeys);
+
+    for (const forbidden of [
+      "kind",
+      "grade",
+      "rationale",
+      "golden_task_id",
+      "goldenTaskId",
+      "use_count",
+      "useCount",
+      "correct",
+    ]) {
+      expect(goldenKeys.has(forbidden)).toBe(false);
+    }
+  });
+
+  it("never serves golden tasks under mixRatio=0", async () => {
+    const zeroProjectId = await createProject("Golden Zero Project", { goldenMixRatio: 0 });
+    await createStartedRound("Zero Round", ["gz1"], zeroProjectId);
+    const zeroQueryId = await queryIdOf(zeroProjectId);
+    await makeGoldenTask(zeroProjectId, zeroQueryId, "gzg1", 2);
+
+    const rater = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "zero-rater@example.com",
+      tenantId,
+      projectId: zeroProjectId,
+    });
+
+    const res = await fetchNext(rater.cookie, zeroProjectId);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, task!.assignment_id));
+    expect(rows[0].kind).toBe("initial");
+    expect(rows[0].pairId).not.toBeNull();
+    expect(rows[0].goldenTaskId).toBeNull();
+  });
+
+  it("falls back to normal dispatch when the only golden task was answered within 30 days", async () => {
+    const fallbackProjectId = await createProject("Golden Fallback Project", {
+      goldenMixRatio: 1,
+    });
+    await createStartedRound("Fallback Round", ["gf1"], fallbackProjectId);
+    const fallbackQueryId = await queryIdOf(fallbackProjectId);
+    const goldenId = await makeGoldenTask(fallbackProjectId, fallbackQueryId, "gfg1", 2);
+
+    const rater = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "fallback-rater@example.com",
+      tenantId,
+      projectId: fallbackProjectId,
+    });
+
+    // Recent in_task result for this user on the only golden task.
+    await db.insert(goldenResults).values({
+      id: crypto.randomUUID(),
+      goldenTaskId: goldenId,
+      userId: rater.userId,
+      grade: 2,
+      correct: 1,
+      context: "in_task",
+    });
+
+    const res = await fetchNext(rater.cookie, fallbackProjectId);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, task!.assignment_id));
+    expect(rows[0].kind).toBe("initial");
+    expect(rows[0].pairId).not.toBeNull();
+  });
+
+  it("serves a golden task again once the previous result is older than 30 days", async () => {
+    const staleProjectId = await createProject("Golden Stale Project", { goldenMixRatio: 1 });
+    await createStartedRound("Stale Round", ["gst1"], staleProjectId);
+    const staleQueryId = await queryIdOf(staleProjectId);
+    const goldenId = await makeGoldenTask(staleProjectId, staleQueryId, "gstg1", 2);
+
+    const rater = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "stale-rater@example.com",
+      tenantId,
+      projectId: staleProjectId,
+    });
+
+    const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    await db.insert(goldenResults).values({
+      id: crypto.randomUUID(),
+      goldenTaskId: goldenId,
+      userId: rater.userId,
+      grade: 2,
+      correct: 1,
+      context: "in_task",
+      createdAt: thirtyOneDaysAgo,
+    });
+
+    const res = await fetchNext(rater.cookie, staleProjectId);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, task!.assignment_id));
+    expect(rows[0].kind).toBe("golden");
+    expect(rows[0].goldenTaskId).toBe(goldenId);
+  });
+
+  it("prefers the active golden task with the lowest use_count", async () => {
+    const orderProjectId = await createProject("Golden Order Project", { goldenMixRatio: 1 });
+    await createStartedRound("Order Round", ["go1"], orderProjectId);
+    const orderQueryId = await queryIdOf(orderProjectId);
+    const older = new Date(1_700_000_000_000);
+    const newer = new Date(1_800_000_000_000);
+    // Created earlier but used more often → the low-use task wins.
+    await makeGoldenTask(orderProjectId, orderQueryId, "gog1", 2, {
+      useCount: 5,
+      createdAt: older,
+    });
+    const lowUseId = await makeGoldenTask(orderProjectId, orderQueryId, "gog2", 3, {
+      useCount: 1,
+      createdAt: newer,
+    });
+    // Inactive tasks are never served, even with use_count 0.
+    await makeGoldenTask(orderProjectId, orderQueryId, "gog3", 1, {
+      active: 0,
+      useCount: 0,
+      createdAt: older,
+    });
+
+    const rater = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "order-rater@example.com",
+      tenantId,
+      projectId: orderProjectId,
+    });
+
+    const res = await fetchNext(rater.cookie, orderProjectId);
+    const { task } = (await res.json()) as TaskBody;
+    expect(task).not.toBeNull();
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, task!.assignment_id));
+    expect(rows[0].kind).toBe("golden");
+    expect(rows[0].goldenTaskId).toBe(lowUseId);
+  });
 });

@@ -76,6 +76,33 @@ describe("rating store", () => {
 
     expect(store.task).toBeNull();
     expect(store.error).toBeNull();
+    expect(store.qualification).toBeNull();
+  });
+
+  it("start() surfaces the qualification gate when tasks/next withholds tasks", async () => {
+    apiMock
+      .mockResolvedValueOnce({ projects: [{ id: "p1" }] })
+      .mockResolvedValueOnce({ task: null, qualification: "required" });
+    const store = useRatingStore();
+    await store.start();
+
+    expect(store.task).toBeNull();
+    expect(store.qualification).toBe("required");
+    expect(store.error).toBeNull();
+  });
+
+  it("a submit that ends in a suspension gate replaces the task with the gate", async () => {
+    const store = await startWithTask();
+    apiMock.mockClear();
+    apiMock
+      .mockResolvedValueOnce({ result: "recorded" })
+      .mockResolvedValueOnce({ task: null, qualification: "suspended" });
+
+    await store.submit(3, "");
+
+    expect(store.task).toBeNull();
+    expect(store.qualification).toBe("suspended");
+    expect(store.error).toBeNull();
   });
 
   it("start() surfaces a load failure", async () => {

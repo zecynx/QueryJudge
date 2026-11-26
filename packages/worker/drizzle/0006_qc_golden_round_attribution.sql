@@ -1,0 +1,1 @@
+ALTER TABLE `assignments` ADD `round_id` text REFERENCES eval_rounds(id);

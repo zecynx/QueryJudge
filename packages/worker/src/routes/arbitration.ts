@@ -1,4 +1,4 @@
-import { and, asc, eq, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -74,9 +74,10 @@ function shuffled<T>(items: readonly T[]): T[] {
  *
  * GET /api/projects/:id/arbitration/next
  *
- * Serves the first arbitration pair of the project whose initial human
- * judges exclude the caller (Review Focus 3: nobody arbitrates their own
- * judgment). The two initial judgments are serialized as anonymous A/B
+ * Serves the first arbitration pair of the project whose human and
+ * resample judges exclude the caller (Review Focus 3: nobody arbitrates
+ * their own judgment — including a resample re-grade that reflowed the
+ * pair). The two initial judgments are serialized as anonymous A/B
  * slots — freshly shuffled per request, with no judge or assignment
  * identifier anywhere in the payload (Review Focus 1). No eligible pair →
  * 200 { case: null }.
@@ -85,7 +86,8 @@ function shuffled<T>(items: readonly T[]): T[] {
  *
  * The reason is always required — an override must be auditable. The grade
  * is validated against the project's grading levels. The pair must be in
- * `arbitration`; the caller must not be one of its initial judges. The
+ * `arbitration`; the caller must not be one of its participants (initial
+ * or resample judge). The
  * writes run as one D1 batch (arbitration record overruled by the two
  * initial assignments + the arbitration judgment), then finalizePair
  * applies the verdict to the gold labels and syncRoundStatus may complete
@@ -125,7 +127,10 @@ app.get(
               .where(
                 and(
                   eq(judgments.pairId, pairs.id),
-                  eq(judgments.source, "human"),
+                  // M4: resample judges are participants too — a pair
+                  // reflowed by a resample overturn must never be served
+                  // to the rater who overturned it.
+                  inArray(judgments.source, ["human", "resample"]),
                   eq(judgments.judgeId, userId),
                 ),
               ),
@@ -194,7 +199,19 @@ app.post(
     }
 
     const human = await loadHumanJudgments(db, pairId);
-    if (human.some((j) => j.judgeId === userId)) {
+    // Self-arbitration guard (M2, extended in M4): every participant —
+    // initial judges and resample judges alike — is barred from ruling on
+    // the pair.
+    const participants = await db
+      .select({ judgeId: judgments.judgeId })
+      .from(judgments)
+      .where(
+        and(
+          eq(judgments.pairId, pairId),
+          inArray(judgments.source, ["human", "resample"]),
+        ),
+      );
+    if (participants.some((j) => j.judgeId === userId)) {
       return c.json({ error: "forbidden" }, 403);
     }
 
