@@ -154,6 +154,16 @@ describe("parseDelimited", () => {
   it("throws on malformed JSONL", () => {
     expect(() => parseDelimited("not json\n", "jsonl")).toThrow();
   });
+
+  it("strips a leading UTF-8 BOM from CSV headers", () => {
+    const rows = parseDelimited("\uFEFFtext,category\nq1,c1", "csv");
+    expect(rows).toEqual([{ text: "q1", category: "c1" }]);
+  });
+
+  it("strips a leading UTF-8 BOM from JSONL", () => {
+    const rows = parseDelimited("\uFEFF{\"text\":\"q1\"}\n{\"text\":\"q2\"}", "jsonl");
+    expect(rows).toEqual([{ text: "q1" }, { text: "q2" }]);
+  });
 });
 
 describe("normalizeQueryRow", () => {

@@ -26,10 +26,11 @@ export interface NormalizedQueryRow {
  * not).
  */
 export function parseDelimited(content: string, format: DelimitedFormat): RawRow[] {
+  const clean = content.startsWith("\uFEFF") ? content.slice(1) : content;
   if (format === "jsonl") {
-    return parseJsonl(content);
+    return parseJsonl(clean);
   }
-  return parseCsv(content);
+  return parseCsv(clean);
 }
 
 function parseJsonl(content: string): RawRow[] {
