@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import InvalidationQueue from "../components/InvalidationQueue.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -16,8 +17,14 @@ interface RoundProgress {
   pending: number;
   rating: number;
   arbitration: number;
+  invalidated: number;
   finalized: number;
   percent: number;
+  reuse: {
+    reused: number;
+    fresh_judged: number;
+    invalidated_pending: number;
+  };
 }
 
 const progress = ref<RoundProgress | null>(null);
@@ -31,6 +38,12 @@ const statusCounts = computed(() => [
   { key: "rating", count: progress.value?.rating ?? 0 },
   { key: "arbitration", count: progress.value?.arbitration ?? 0 },
   { key: "finalized", count: progress.value?.finalized ?? 0 },
+]);
+
+const reuseCounts = computed(() => [
+  { key: "reused", count: progress.value?.reuse.reused ?? 0 },
+  { key: "fresh", count: progress.value?.reuse.fresh_judged ?? 0 },
+  { key: "pending", count: progress.value?.reuse.invalidated_pending ?? 0 },
 ]);
 
 const isDraft = computed(() => progress.value?.status === "draft");
@@ -73,6 +86,8 @@ async function onStart(): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError && err.code === "no_pairs") {
       startError.value = t("page.roundDetail.startNoPairs");
+    } else if (err instanceof ApiError && err.code === "unresolved_invalidations") {
+      startError.value = t("page.roundDetail.startUnresolvedInvalidations");
     } else if (err instanceof ApiError && err.code === "round_not_draft") {
       // Another manager started it meanwhile; refresh instead of erroring.
       await loadProgress();
@@ -131,6 +146,16 @@ onMounted(loadProgress);
           </div>
         </div>
 
+        <div class="reuse-stats">
+          <span class="reuse-stats-title">{{ t("page.roundDetail.reuse.title") }}</span>
+          <div class="status-counts reuse-stats-counts">
+            <div v-for="item in reuseCounts" :key="item.key" class="status-count">
+              <span class="status-count-label">{{ t(`page.roundDetail.reuse.${item.key}`) }}</span>
+              <span class="status-count-value">{{ item.count }}</span>
+            </div>
+          </div>
+        </div>
+
         <el-alert
           v-if="startError"
           type="error"
@@ -153,6 +178,8 @@ onMounted(loadProgress);
         </div>
       </template>
     </el-card>
+
+    <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
   </div>
 </template>
 
@@ -207,6 +234,20 @@ onMounted(loadProgress);
   gap: 24px;
   flex-wrap: wrap;
   margin-bottom: 20px;
+}
+.reuse-stats {
+  margin-bottom: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #ebeef5;
+}
+.reuse-stats-title {
+  display: block;
+  font-size: 13px;
+  color: #909399;
+  margin-bottom: 8px;
+}
+.reuse-stats-counts {
+  margin-bottom: 0;
 }
 .status-count {
   display: flex;

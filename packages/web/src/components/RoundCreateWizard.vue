@@ -2,6 +2,7 @@
 import type { FormInstance, FormRules } from "element-plus";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../utils/importPreview";
 
 const { t } = useI18n();
+const router = useRouter();
 
 const props = defineProps<{
   modelValue: boolean;
@@ -39,6 +41,11 @@ interface ImportResult {
   unmatched_samples: string[];
   invalid_rows: number;
   invalid_samples: Record<string, string>[];
+  reuse: {
+    reused: number;
+    invalidated: number;
+    fresh: number;
+  };
 }
 
 const visible = computed({
@@ -74,6 +81,10 @@ const result = ref<ImportResult | null>(null);
 const copiedIndex = ref<number | null>(null);
 
 const hasContent = computed(() => uploadForm.content.trim() !== "");
+
+/** Import hit invalidations: the round cannot start until the PM resolves
+ * them on the round detail page, so the start action is replaced there. */
+const hasInvalidated = computed(() => (result.value?.reuse.invalidated ?? 0) > 0);
 
 function reset(): void {
   step.value = 0;
@@ -216,6 +227,15 @@ function onClose(): void {
   visible.value = false;
 }
 
+/** Closes the wizard and jumps to the round detail page, where the
+ * invalidation queue can be resolved before starting the round. */
+function goResolveInvalidations(): void {
+  if (!round.value) return;
+  const roundId = round.value.id;
+  visible.value = false;
+  void router.push(`/rounds/${roundId}`);
+}
+
 async function copySample(text: string, index: number): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
@@ -341,7 +361,24 @@ async function copySample(text: string, index: number): Promise<void> {
           <el-descriptions-item :label="t('page.projectDetail.roundWizard.invalidRowsLabel')">
             {{ result.invalid_rows }}
           </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.reuseReused')">
+            {{ result.reuse.reused }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.reuseInvalidated')">
+            {{ result.reuse.invalidated }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.projectDetail.roundWizard.reuseFresh')">
+            {{ result.reuse.fresh }}
+          </el-descriptions-item>
         </el-descriptions>
+        <el-alert
+          v-if="hasInvalidated"
+          type="warning"
+          :title="t('page.projectDetail.roundWizard.invalidatedHint', { count: result.reuse.invalidated })"
+          class="wizard-note result-warning"
+          show-icon
+          :closable="false"
+        />
         <template v-if="result.unmatched_samples.length > 0">
           <div class="samples-title">{{ t("page.projectDetail.roundWizard.unmatchedSamples") }}</div>
           <div v-for="(sample, index) in result.unmatched_samples" :key="index" class="sample-row">
@@ -397,9 +434,14 @@ async function copySample(text: string, index: number): Promise<void> {
       </template>
       <!-- Step 2: result -->
       <template v-else>
-        <el-button v-if="!started" type="primary" :loading="starting" :disabled="starting" @click="startRound">
-          {{ starting ? t("page.projectDetail.roundWizard.starting") : t("page.projectDetail.roundWizard.start") }}
-        </el-button>
+        <template v-if="!started">
+          <el-button v-if="hasInvalidated" type="primary" @click="goResolveInvalidations">
+            {{ t("page.projectDetail.roundWizard.goResolve") }}
+          </el-button>
+          <el-button v-else type="primary" :loading="starting" :disabled="starting" @click="startRound">
+            {{ starting ? t("page.projectDetail.roundWizard.starting") : t("page.projectDetail.roundWizard.start") }}
+          </el-button>
+        </template>
         <el-button v-else type="primary" @click="onClose">{{ t("page.projectDetail.queryImport.done") }}</el-button>
       </template>
     </template>
@@ -418,6 +460,10 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .result-desc {
   margin-top: 16px;
+}
+.result-warning {
+  margin-top: 16px;
+  margin-bottom: 0;
 }
 .file-row {
   display: flex;
