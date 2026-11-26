@@ -38,6 +38,10 @@ const SUBMIT_ERROR_CODES: ReadonlySet<string> = new Set([
   "already_submitted",
 ]);
 
+/** Qualification gate surfaced by tasks/next (M4): 'required' routes the
+ * rater to the exam, 'suspended' shows the suspension notice. */
+export type Qualification = "required" | "suspended";
+
 /** Low grades (< 2) must carry a reason. Mirrored from the server rule so
  * the request is intercepted locally and never sent without one. */
 export function reasonRequired(grade: number): boolean {
@@ -63,6 +67,8 @@ export const useRatingStore = defineStore("rating", {
     /** Guards the submit button against double clicks. */
     submitting: false,
     error: null as RatingErrorCode | null,
+    /** Non-null when tasks/next gated the rater out (no claim was made). */
+    qualification: null as Qualification | null,
   }),
   actions: {
     /** Resolves the workbench's project (first of the tenant) and claims
@@ -70,6 +76,7 @@ export const useRatingStore = defineStore("rating", {
     async start(): Promise<void> {
       this.loading = true;
       this.error = null;
+      this.qualification = null;
       try {
         const res = await api<{ projects: { id: string }[] }>("/api/projects");
         const first = res.projects[0];
@@ -88,12 +95,15 @@ export const useRatingStore = defineStore("rating", {
     },
 
     /** Claims the next task for the current project. `task: null` is the
-     * empty state ("暂无任务"), not an error. */
+     * empty state ("暂无任务"), not an error — unless the response carries
+     * a qualification gate, which the page turns into an exam/suspension
+     * notice. */
     async loadNext(): Promise<void> {
       if (!this.projectId) return;
-      const res = await api<{ task: RatingTask | null }>(
+      const res = await api<{ task: RatingTask | null; qualification?: Qualification }>(
         `/api/projects/${this.projectId}/tasks/next`,
       );
+      this.qualification = res.qualification ?? null;
       this.task = res.task;
     },
 

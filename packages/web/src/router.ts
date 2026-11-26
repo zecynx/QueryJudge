@@ -3,6 +3,8 @@ import type { NavigationGuard } from "vue-router";
 
 import AppLayout from "./components/AppLayout.vue";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
+import ExamPage from "./pages/ExamPage.vue";
+import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
 import ProjectsPage from "./pages/ProjectsPage.vue";
@@ -40,6 +42,8 @@ export const router = createRouter({
       children: [
         { path: "projects", component: ProjectsPage },
         { path: "projects/:id", component: ProjectDetailPage },
+        { path: "projects/:id/golden", component: GoldenBankPage },
+        { path: "projects/:id/exam", component: ExamPage },
         { path: "tasks", component: RatingPage },
         { path: "arbitration", component: ArbitrationPage },
         { path: "rounds/:id", component: RoundDetailPage },

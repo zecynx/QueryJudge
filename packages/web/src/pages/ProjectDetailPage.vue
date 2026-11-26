@@ -1,17 +1,31 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
 import RoundCreateWizard from "../components/RoundCreateWizard.vue";
+import { useAuthStore } from "../stores/auth";
 import { roundProgress } from "../utils/roundProgress";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 const projectId = route.params.id as string;
+
+// Entry visibility mirrors the API's role gates; the backend still
+// enforces 403 regardless. Golden bank is PM/admin only; the exam is open
+// to anyone who may rate (admin/PM qualify through the same exam).
+const canManageGolden = computed(() =>
+  (auth.user?.roles ?? []).some((role) => ["tenant_admin", "project_manager"].includes(role)),
+);
+const canTakeExam = computed(() =>
+  (auth.user?.roles ?? []).some((role) =>
+    ["rater", "tenant_admin", "project_manager"].includes(role),
+  ),
+);
 
 interface Project {
   id: string;
@@ -137,6 +151,18 @@ onMounted(() => {
         </el-button>
         <h1 class="page-title">{{ project?.name ?? "" }}</h1>
       </div>
+      <div class="page-header-actions">
+        <el-button v-if="canTakeExam" @click="router.push(`/projects/${projectId}/exam`)">
+          {{ t("page.projectDetail.examEntry") }}
+        </el-button>
+        <el-button
+          v-if="canManageGolden"
+          type="primary"
+          @click="router.push(`/projects/${projectId}/golden`)"
+        >
+          {{ t("page.projectDetail.goldenBankEntry") }}
+        </el-button>
+      </div>
     </div>
 
     <el-alert v-if="projectError" type="error" :title="projectError" class="page-error" />
@@ -231,6 +257,11 @@ onMounted(() => {
   margin-bottom: 16px;
 }
 .page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.page-header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
