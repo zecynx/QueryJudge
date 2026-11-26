@@ -434,6 +434,79 @@ describe("results import", () => {
     }
   });
 
+  it("honors a non-default fingerprintFields config (e.g. title + attrs)", async () => {
+    // Project configured (M1 PATCH API) to fingerprint title + attrs only.
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "Custom Fingerprint Project" }),
+    });
+    expect(created.status).toBe(201);
+    const customProjectId = ((await created.json()) as { id: string }).id;
+
+    const patched = await SELF.fetch(`${BASE}/api/projects/${customProjectId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ fingerprintFields: ["title", "attrs"] }),
+    });
+    expect(patched.status).toBe(200);
+
+    const q = await SELF.fetch(`${BASE}/api/projects/${customProjectId}/queries/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ format: "csv", content: "text\ncoffee maker\n" }),
+    });
+    expect(q.status).toBe(201);
+
+    const customRound = await SELF.fetch(
+      `${BASE}/api/projects/${customProjectId}/rounds`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ name: "Fingerprint Round" }),
+      },
+    );
+    expect(customRound.status).toBe(201);
+    const customRoundId = ((await customRound.json()) as { round: { id: string } }).round.id;
+
+    // Same title, different attrs: the attrs difference must show up in the
+    // fingerprint even though category/image_url/price are ignored.
+    const res = await importResults(customRoundId, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"coffee maker","product_id":"pf1","title":"Same Title","rank":1,"attrs":{"color":"red"}}',
+        '{"query":"coffee maker","product_id":"pf2","title":"Same Title","rank":2,"attrs":{"color":"blue"}}',
+      ].join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ pairs_created: 2 });
+
+    const db = createDb(env as Env);
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, customRoundId));
+    expect(snapshots).toHaveLength(2);
+
+    const byProduct = new Map(snapshots.map((s) => [s.productId, s]));
+    const red = byProduct.get("pf1")!;
+    const blue = byProduct.get("pf2")!;
+    expect(red.attrs).toBe('{"color":"red"}');
+    expect(blue.attrs).toBe('{"color":"blue"}');
+
+    const expectedRed = await productFingerprint(["title", "attrs"], {
+      title: "Same Title",
+      attrs: '{"color":"red"}',
+    });
+    const expectedBlue = await productFingerprint(["title", "attrs"], {
+      title: "Same Title",
+      attrs: '{"color":"blue"}',
+    });
+    expect(red.fingerprint).toBe(expectedRed);
+    expect(blue.fingerprint).toBe(expectedBlue);
+    expect(red.fingerprint).not.toBe(blue.fingerprint);
+  });
+
   it("re-imports into a draft round reusing an existing snapshot without crashing", async () => {
     const created = await createRound(adminCookie, { name: "Reimport Round" });
     const id = ((await created.json()) as { round: { id: string } }).round.id;

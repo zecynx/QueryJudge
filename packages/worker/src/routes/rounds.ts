@@ -325,7 +325,10 @@ app.post(
     }
 
     // Fingerprints for the freshly-created snapshots only, computed in
-    // parallel (one per new product, not one per accepted row).
+    // parallel (one per new product, not one per accepted row). The product
+    // record carries every supported key — including attrs and product_id —
+    // so a project-configured fingerprintFields (M1 PATCH API) selecting
+    // e.g. attrs or product_id hashes real values instead of "".
     const fingerprints = new Map(
       await Promise.all(
         [...newSnapshotFields].map(
@@ -337,6 +340,8 @@ app.post(
                 category: fields.category,
                 image_url: fields.imageUrl,
                 price: fields.price,
+                attrs: fields.attrs,
+                product_id: productId,
               }),
             ] as const,
         ),
@@ -344,9 +349,10 @@ app.post(
     );
 
     // D1/SQLite caps the bound variables of a single statement at 100.
-    // Snapshots carry 10 columns and pairs 7, so 10 rows per chunk keeps
-    // both inserts under the cap regardless of which table is written.
-    const INSERT_CHUNK_SIZE = 10;
+    // Snapshots carry 10 columns and pairs 7, so 9 rows per chunk keeps
+    // both inserts safely under the cap regardless of which table is
+    // written (10 columns x 10 rows would sit exactly at the limit).
+    const INSERT_CHUNK_SIZE = 9;
     const newSnapshots = [...newSnapshotFields].map(([productId, fields]) => ({
       id: snapshotByProduct.get(productId)!,
       projectId: found.round.projectId,
