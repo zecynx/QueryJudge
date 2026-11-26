@@ -20,10 +20,12 @@ export interface QcConfig {
   goldenMixRatio: number;
   breaker: BreakerConfig;
   kappaThreshold: number;
+  resampleRatio: number;
 }
 
 export const DEFAULT_GOLDEN_MIX_RATIO = 0.05;
 export const DEFAULT_KAPPA_THRESHOLD = 0.6;
+export const DEFAULT_RESAMPLE_RATIO = 0.1;
 export const DEFAULT_BREAKER: BreakerConfig = {
   consecutiveWrong: 2,
   windowSize: 20,
@@ -36,6 +38,7 @@ export const DEFAULT_BREAKER: BreakerConfig = {
 export function parseQcConfig(raw: string): QcConfig {
   let goldenMixRatio = DEFAULT_GOLDEN_MIX_RATIO;
   let kappaThreshold = DEFAULT_KAPPA_THRESHOLD;
+  let resampleRatio = DEFAULT_RESAMPLE_RATIO;
   const breaker: BreakerConfig = { ...DEFAULT_BREAKER };
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -54,6 +57,13 @@ export function parseQcConfig(raw: string): QcConfig {
         config.kappaThreshold <= 1
       ) {
         kappaThreshold = config.kappaThreshold;
+      }
+      if (
+        typeof config.resampleRatio === "number" &&
+        config.resampleRatio >= 0 &&
+        config.resampleRatio <= 1
+      ) {
+        resampleRatio = config.resampleRatio;
       }
       const rawBreaker = config.breaker;
       if (rawBreaker !== null && typeof rawBreaker === "object") {
@@ -87,7 +97,7 @@ export function parseQcConfig(raw: string): QcConfig {
   } catch {
     // Malformed config: keep the defaults.
   }
-  return { goldenMixRatio, breaker, kappaThreshold };
+  return { goldenMixRatio, breaker, kappaThreshold, resampleRatio };
 }
 
 export type BreakerReason = "consecutive" | "window";

@@ -12,6 +12,7 @@ import membersRoutes from "./routes/members";
 import projectsRoutes from "./routes/projects";
 import qcRoutes from "./routes/qc";
 import queriesRoutes from "./routes/queries";
+import resampleRoutes from "./routes/resample";
 import roundsRoutes from "./routes/rounds";
 import tasksRoutes from "./routes/tasks";
 
@@ -38,6 +39,7 @@ app.route("/api/projects/:id/queries", queriesRoutes);
 app.route("/api/projects/:id/golden-tasks", goldenRoutes);
 app.route("/api", roundsRoutes);
 app.route("/api", qcRoutes);
+app.route("/api", resampleRoutes);
 app.route("/api", invalidationsRoutes);
 app.route("/api", tasksRoutes);
 app.route("/api", judgmentsRoutes);

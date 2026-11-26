@@ -255,6 +255,43 @@ async function claimGoldenTask(
   return { task: serializeGoldenTask(candidate, snapshot, assignmentId, levels) };
 }
 
+/** M4 resample priority: the caller's oldest outstanding resample
+ * assignment in this project, served in the exact pair-task payload shape
+ * (Review Focus 1: the response gives no hint of the assignment's kind).
+ * Runs before golden mixing — re-evaluation is time-critical. Returns null
+ * when the caller has no pending resample assignment. */
+async function claimResampleTask(
+  db: Db,
+  projectId: string,
+  userId: string,
+  levels: number,
+): Promise<TaskBody | null> {
+  const rows = await db
+    .select({ assignmentId: assignments.id, pairId: assignments.pairId })
+    .from(assignments)
+    .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+    .where(
+      and(
+        eq(evalRounds.projectId, projectId),
+        eq(assignments.userId, userId),
+        eq(assignments.kind, "resample"),
+        eq(assignments.status, "assigned"),
+      ),
+    )
+    .orderBy(asc(assignments.assignedAt), asc(assignments.id))
+    .limit(1);
+  const row = rows[0];
+  if (!row || row.pairId === null) {
+    return null;
+  }
+  const details = await loadPairDetails(db, row.pairId);
+  if (!details) {
+    return null;
+  }
+  return { task: serializeTask(details, row.assignmentId, levels) };
+}
+
 /** Dispatch membership (M4): a rater membership scoped to this project or
  * to the whole tenant, or a tenant-level admin/PM membership. Arbitrators
  * and membership-less users get a 403. */
@@ -376,6 +413,11 @@ async function claimTask(
  * key-for-key identical to a pair task. No eligible candidate → normal
  * dispatch.
  *
+ * Resample priority (M4): before the golden roll, the caller's oldest
+ * outstanding kind='resample' assignment (if any) is served in the same
+ * pair-task payload shape — re-evaluation of finished rounds is
+ * time-critical and must not wait behind mixing.
+ *
  * Claims the first eligible pair for the caller and returns it. Eligibility:
  * the pair belongs to a round with status 'rating' of the caller's tenant's
  * project; pair status is pending or rating; fewer than two assignments
@@ -426,6 +468,11 @@ app.get("/projects/:id/tasks/next", async (c) => {
 
   const levels = parseLevels(owned[0].gradingConfig);
   const qc = parseQcConfig(owned[0].qcConfig);
+
+  const resample = await claimResampleTask(db, projectId, userId, levels);
+  if (resample) {
+    return c.json(resample);
+  }
 
   if (Math.random() < qc.goldenMixRatio) {
     const golden = await claimGoldenTask(db, projectId, userId, levels);
