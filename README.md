@@ -127,6 +127,8 @@ query,product_id,title,category,image_url,price,rank,attrs
 ## 已知限制
 
 - 标注任务无过期重派机制，领取后长期未交会一直占用名额。
+- 单项目假设：标注台 / 仲裁台默认使用租户的第一个项目，暂无项目切换入口（API 已按项目隔离）。
+- 提交崩溃楔住：判分提交先原子置 assignment 为 submitted 再写 judgment，两步之间崩溃会使该 pair 永久差一份判定且无法重交，需人工恢复；自动恢复路径列为 M3 计划。
 - M2 任何登录成员均可领取标注任务（前端按角色隐藏菜单，API 不做 rater 角色门禁）。
 - 仲裁 A/B 排序不持久化，同一案件刷新后 A/B 可能换位（盲仲裁的有意设计）。
 - 判定工作流复用（指纹查重、reuse_flag）为 M3 范围，schema 已预留字段。
