@@ -387,8 +387,14 @@ describe("POST /api/arbitration/:pairId/submit", () => {
       pending: 0,
       rating: 0,
       arbitration: 1,
+      invalidated: 0,
       finalized: 0,
       percent: 0,
+      reuse: {
+        reused: 0,
+        fresh_judged: 0,
+        invalidated_pending: 0,
+      },
     });
 
     const served = await nextCase(cookies[arbId], ctx.projectId);
@@ -445,8 +451,14 @@ describe("POST /api/arbitration/:pairId/submit", () => {
       pending: 0,
       rating: 0,
       arbitration: 0,
+      invalidated: 0,
       finalized: 1,
       percent: 100,
+      reuse: {
+        reused: 0,
+        fresh_judged: 1,
+        invalidated_pending: 0,
+      },
     });
 
     // No case left; resubmitting a finalized pair is a 409.
@@ -473,8 +485,14 @@ describe("POST /api/arbitration/:pairId/submit", () => {
       pending: 0,
       rating: 0,
       arbitration: 1,
+      invalidated: 0,
       finalized: 1,
       percent: 50,
+      reuse: {
+        reused: 0,
+        fresh_judged: 1,
+        invalidated_pending: 0,
+      },
     });
 
     const res = await arbitrate(cookies[arbId], pairId, { grade: 3, reason: "good match" });
@@ -605,8 +623,14 @@ describe("GET /api/rounds/:id/progress", () => {
       pending: 1,
       rating: 1,
       arbitration: 1,
+      invalidated: 0,
       finalized: 1,
       percent: 25,
+      reuse: {
+        reused: 0,
+        fresh_judged: 1,
+        invalidated_pending: 0,
+      },
     });
     expect(Number.isInteger(body.percent)).toBe(true);
   });
@@ -627,8 +651,14 @@ describe("GET /api/rounds/:id/progress", () => {
       pending: 0,
       rating: 0,
       arbitration: 0,
+      invalidated: 0,
       finalized: 0,
       percent: 0,
+      reuse: {
+        reused: 0,
+        fresh_judged: 0,
+        invalidated_pending: 0,
+      },
     });
   });
 });

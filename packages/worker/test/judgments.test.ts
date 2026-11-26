@@ -328,8 +328,14 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
       pending: 0,
       rating: 0,
       arbitration: 0,
+      invalidated: 0,
       finalized: 1,
       percent: 100,
+      reuse: {
+        reused: 0,
+        fresh_judged: 1,
+        invalidated_pending: 0,
+      },
     });
   });
 

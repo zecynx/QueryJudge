@@ -35,7 +35,13 @@ const importSchema = z
   })
   .strict();
 
-const PAIR_STATUSES = ["pending", "rating", "arbitration", "finalized"] as const;
+const PAIR_STATUSES = [
+  "pending",
+  "rating",
+  "arbitration",
+  "invalidated",
+  "finalized",
+] as const;
 
 function serializeRound(
   row: Round,
@@ -419,22 +425,30 @@ app.get("/rounds/:id/progress", async (c) => {
   }
 
   const rows = await db
-    .select({ status: pairs.status })
+    .select({ status: pairs.status, reuseFlag: pairs.reuseFlag })
     .from(pairs)
     .where(eq(pairs.roundId, roundId));
 
   // Count every pair status (incl. 'invalidated' from M3) so the index
-  // below type-checks; the response shape is unchanged for now — exposing
-  // invalidation/reuse stats is Task 5's job.
+  // below type-checks; reuse stats are derived from finalized pairs.
   const counts: Record<(typeof pairs.status.enumValues)[number], number> = {
     pending: 0,
     rating: 0,
     arbitration: 0,
-    finalized: 0,
     invalidated: 0,
+    finalized: 0,
   };
+  let reused = 0;
+  let freshJudged = 0;
   for (const row of rows) {
     counts[row.status]++;
+    if (row.status === "finalized") {
+      if (row.reuseFlag === 1) {
+        reused++;
+      } else {
+        freshJudged++;
+      }
+    }
   }
   const total = rows.length;
   const percent = total === 0 ? 0 : Math.round((counts.finalized / total) * 100);
@@ -445,8 +459,14 @@ app.get("/rounds/:id/progress", async (c) => {
     pending: counts.pending,
     rating: counts.rating,
     arbitration: counts.arbitration,
+    invalidated: counts.invalidated,
     finalized: counts.finalized,
     percent,
+    reuse: {
+      reused,
+      fresh_judged: freshJudged,
+      invalidated_pending: counts.invalidated,
+    },
   });
 });
 

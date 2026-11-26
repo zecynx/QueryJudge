@@ -237,6 +237,7 @@ describe("round list", () => {
         pending: 0,
         rating: 0,
         arbitration: 0,
+        invalidated: 0,
         finalized: 0,
       });
     }
@@ -605,6 +606,7 @@ describe("round start", () => {
       pending: 3,
       rating: 0,
       arbitration: 0,
+      invalidated: 0,
       finalized: 0,
     });
   });
@@ -620,6 +622,99 @@ describe("round start", () => {
     // project row untouched / still exists
     const rows = await db.select().from(projects).where(eq(projects.id, projectId));
     expect(rows).toHaveLength(1);
+  });
+});
+
+describe("round progress", () => {
+  it("counts pairs by status including invalidated and reports reuse breakdown", async () => {
+    const created = await createRound(adminCookie, { name: "Progress Round" });
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+
+    const db = createDb(env as Env);
+    const queryRows = await db
+      .select({ id: queries.id })
+      .from(queries)
+      .where(eq(queries.projectId, projectId));
+    const queryId = queryRows[0].id;
+
+    // Seed four pairs covering every status/reuse combination.
+    const states: Array<{
+      productId: string;
+      status: (typeof pairs.status.enumValues)[number];
+      reuseFlag: number;
+    }> = [
+      { productId: "prog-reused", status: "finalized", reuseFlag: 1 },
+      { productId: "prog-fresh", status: "finalized", reuseFlag: 0 },
+      { productId: "prog-invalidated", status: "invalidated", reuseFlag: 0 },
+      { productId: "prog-pending", status: "pending", reuseFlag: 0 },
+    ];
+
+    for (const s of states) {
+      const snapshotId = crypto.randomUUID();
+      await db.insert(productSnapshots).values({
+        id: snapshotId,
+        projectId,
+        productId: s.productId,
+        title: `Product ${s.productId}`,
+        fingerprint: `fp-${s.productId}`,
+        roundId,
+      });
+      await db.insert(pairs).values({
+        id: crypto.randomUUID(),
+        roundId,
+        queryId,
+        productId: s.productId,
+        snapshotId,
+        rank: 1,
+        status: s.status,
+        reuseFlag: s.reuseFlag,
+      });
+    }
+
+    const res = await SELF.fetch(`${BASE}/api/rounds/${roundId}/progress`, {
+      headers: { cookie: adminCookie },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "draft",
+      total: 4,
+      pending: 1,
+      rating: 0,
+      arbitration: 0,
+      invalidated: 1,
+      finalized: 2,
+      percent: 50,
+      reuse: {
+        reused: 1,
+        fresh_judged: 1,
+        invalidated_pending: 1,
+      },
+    });
+  });
+
+  it("reports zero reuse stats for an empty round", async () => {
+    const created = await createRound(adminCookie, { name: "Empty Progress Round" });
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+
+    const res = await SELF.fetch(`${BASE}/api/rounds/${roundId}/progress`, {
+      headers: { cookie: adminCookie },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "draft",
+      total: 0,
+      pending: 0,
+      rating: 0,
+      arbitration: 0,
+      invalidated: 0,
+      finalized: 0,
+      percent: 0,
+      reuse: {
+        reused: 0,
+        fresh_judged: 0,
+        invalidated_pending: 0,
+      },
+    });
   });
 });
 
