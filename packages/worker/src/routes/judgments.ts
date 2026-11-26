@@ -149,6 +149,7 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
 
   if (human.every((j) => j.grade === grade)) {
     await finalizePair(db, ctx.pairId, grade, "human");
+    await syncRoundStatus(db, ctx.roundId);
     return c.json({ result: "agreed" });
   }
 

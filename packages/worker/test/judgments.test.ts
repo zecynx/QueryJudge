@@ -299,6 +299,40 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
     expect(labels[0]).toMatchObject({ grade: 3, version: 1, source: "human", active: 1 });
   });
 
+  it("moves an all-agree round to done when the last pair agrees", async () => {
+    const { roundId, pairId, assignmentA, assignmentB } = await makePair("p-agree-done", true);
+
+    const first = await submit(cookieA, assignmentA, { grade: 2 });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ result: "recorded" });
+
+    const second = await submit(cookieB, assignmentB, { grade: 2 });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ result: "agreed" });
+
+    expect((await pairRow(pairId)).status).toBe("finalized");
+
+    const rows = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(rows[0].status).toBe("done");
+
+    const progress = await SELF.fetch(`${BASE}/api/rounds/${roundId}/progress`, {
+      headers: { cookie: cookieA },
+    });
+    expect(progress.status).toBe(200);
+    expect(await progress.json()).toEqual({
+      status: "done",
+      total: 1,
+      pending: 0,
+      rating: 0,
+      arbitration: 0,
+      finalized: 1,
+      percent: 100,
+    });
+  });
+
   it("sends a disagreeing pair to arbitration and moves a fully-disputed round to arbitrating", async () => {
     // The round's only pair: once it hits arbitration, nothing remains open.
     const { roundId, pairId, assignmentA, assignmentB } = await makePair("p-split", true);
