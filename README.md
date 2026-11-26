@@ -1,6 +1,6 @@
 # 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。
+面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
 
@@ -134,14 +134,30 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **前端**：轮次详情页复用统计条（复用 / 新评 / 待确认）与失效确认队列卡片（多选批量处置、展开行逐字段新旧快照对比、变更字段高亮）；创建轮次向导的导入结果展示复用三分类计数，存在失效时引导先处理队列再启动
 - **下架语义**：本轮结果中缺席的商品不产生 pair，其历史黄金标签保持不动（下架不触发失效，也不参与本轮统计）
 
+## M4 功能清单
+
+三层质控：**准入考试**把住入口，**任务内混入黄金题 + 熔断**盯住过程，**双人一致率/Kappa + 抽样重评**兜底结果。
+
+- **黄金题库**：`POST /api/projects/:id/golden-tasks` 手动录入（`query_id` + `product_id` + 判分 + 理由），或以 `from_pair_id` 从已完结比对对收录（取该对 active 黄金标签的判分）；`GET` 列表带查询文本与最新商品快照；`PATCH` 修改理由或下架/重新上架——无 DELETE，下架保留历史作答引用
+- **准入考试**：`POST /api/projects/:id/exam/start` 从 active 题库随机抽 min(examSize, 题库量) 题（examSize 默认 30；有未答完批次时幂等返回原批次）；`GET /api/projects/:id/exam/next` 逐题出题（响应不含标准答案与理由）；`POST /api/exam/:assignmentId/submit` 恒回 `{ result: "recorded" }`，不泄露单题对错（防试探）；答完后按 examPassScore（默认 0.85）判定，通过即 upsert `rater_qualifications` 为 qualified（同时清除既往熔断记录），未通过不写状态、可直接再考
+- **取题门禁（准入收紧）**：`GET /api/projects/:id/tasks/next` 要求项目级/租户级 rater membership 或 tenant_admin / project_manager 身份（否则 403），且资格必须为 qualified——admin/PM 不豁免，同样要先通过考试；未考试返回 `200 { task: null, qualification: "required" }`，被熔断返回 `"suspended"`，前端据此引导考试或展示暂停提示。M2"任何登录成员均可取题"的口子自此关闭
+- **任务内混入**：取题时按 goldenMixRatio（默认 0.05）掷签，命中则改派一题黄金题（kind='golden'；同一标注员 30 天内不重复见同一题，use_count 低者优先）；响应字段集与普通任务逐键一致，提交同走 `/api/tasks/:assignmentId/submit`，只写 golden_results（context='in_task'）并累加 use_count，不触碰 pairs / judgments / gold_labels
+- **熔断**：每次 in_task 作答后评估——最近 consecutiveWrong 题全错（默认 2），或最近 windowSize 题正确率低于 minAccuracy（默认 20 / 0.7，样本不足不评估）；action=alert（默认）不写状态、事件由 QC 端点从作答记录推导，action=suspend 将资格原子置为 suspended（保留考试成绩，重新通过考试即解除）
+- **双人一致率与 Kappa**：`GET /api/rounds/:id/qc`（tenant_admin / project_manager）——totalJudged / agreed / agreementRate 按"两份 kind='initial' 判定"的比对对统计；Cohen's Kappa 按 assignment seq 排序取双人判分（不足 5 对或 pe=1 时为 null），低于 kappaThreshold（默认 0.6）置 kappaThresholdBreached；golden 块统计本轮创建以来的 in_task 作答（served / correct / accuracy）；suspendedRaters 列出被熔断标注员，alerts 由作答记录重放熔断规则推导触发时刻
+- **抽样重评与翻案回流**：`POST /api/rounds/:id/resample`（tenant_admin / project_manager，仅 done 轮次，否则 409 `round_not_done`）从本轮新评完结（reuse_flag=0）的比对对中抽 round(×resampleRatio) 对（默认 0.1，至少 1 对、封顶候选数，Fisher–Yates 洗牌），每对派给一名未参与该对判定/仲裁的 qualified 标注员（在办任务少者优先，无合格人选记 skipped）；在途重评未清时重复触发幂等返回 `{ sampled: 0, skipped: 0, already_in_progress: true }`。重评提交写 source='resample' 判定与 resample_records（原判分取提交时的 active 标签）：与标签一致则零副作用；翻案则 pair 回到 arbitration、轮次 done → arbitrating，仲裁终裁走既有 finalizePair 写下一版黄金标签，轮次随之回到 done。重评任务优先于混入派发，响应字段集同样与普通任务一致
+- **前端**：项目新增黄金题库页（`/projects/:id/golden`：录入、从完结比对对收录、下架）与准入考试页（`/projects/:id/exam`：逐题作答、成绩与通过状态）；标注台对 required / suspended 分别展示"去考试"引导与暂停提示；轮次详情页新增 QC 面板（一致率 / Kappa / 黄金正确率 / 熔断名单与事件）与 done 轮次的"抽样重评"触发按钮
+
 ## 已知限制
 
 - 标注任务无过期重派机制，领取后长期未交会一直占用名额。
 - 单项目假设：标注台 / 仲裁台默认使用租户的第一个项目，暂无项目切换入口（API 已按项目隔离）。
 - 提交崩溃楔住：判分提交先原子置 assignment 为 submitted 再写 judgment，两步之间崩溃会使该 pair 永久差一份判定且无法重交，需人工恢复；自动恢复路径列为后续里程碑计划。
-- M2 任何登录成员均可领取标注任务（前端按角色隐藏菜单，API 不做 rater 角色门禁）。
 - 仲裁 A/B 排序不持久化，同一案件刷新后 A/B 可能换位（盲仲裁的有意设计）。
 - 失效队列的上一快照查找是"最近同指纹快照"启发式，跨轮次复用同一商品时以最晚捕获者为准。
+- 熔断 action=alert 的触发事件不落独立表，QC 面板的 alerts 由作答记录按当前 breaker 配置重放推导；调整配置后历史事件的重放口径随之变化（suspend 记录不受影响）。
+- 黄金题"30 天内不重复"按作答时间简单窗口去重，且考试与任务内作答合并计算（考过的题 30 天内不再混入）。
+- 准入考试不防泄题：题目面向全体应考标注员随机抽取，按内部团队互信假设设计。
+- 翻案/重评记录暂无独立列表 UI：翻案的可观测性由轮次状态回退与仲裁队列覆盖，独立钻取列表列入 M5 bad case 范畴。
 - `@cloudflare/vitest-pool-workers` 包已更名（`@cloudflare/vitest-plugin`），测试运行时有弃用警告，待后续升级。
 - Element Plus 目前全量引入，未做按需加载优化。
 
