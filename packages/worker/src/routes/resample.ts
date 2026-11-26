@@ -7,9 +7,9 @@ import {
   evalRounds,
   pairs,
   projects,
-  raterQualifications,
 } from "../db/schema";
 import { parseQcConfig } from "../judging/breaker";
+import { listDispatchEligibleUserIds } from "../judging/qualification";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -57,6 +57,7 @@ function shuffled<T>(items: readonly T[]): T[] {
  */
 async function pickResampleRater(
   db: Db,
+  tenantId: string,
   projectId: string,
   pairId: string,
 ): Promise<string | null> {
@@ -76,18 +77,8 @@ async function pickResampleRater(
     involved.add(row.arbitratorId);
   }
 
-  const qualified = await db
-    .select({ userId: raterQualifications.userId })
-    .from(raterQualifications)
-    .where(
-      and(
-        eq(raterQualifications.projectId, projectId),
-        eq(raterQualifications.status, "qualified"),
-      ),
-    );
-  const candidates = qualified
-    .map((r) => r.userId)
-    .filter((id) => !involved.has(id));
+  const dispatchEligible = await listDispatchEligibleUserIds(db, tenantId, projectId);
+  const candidates = dispatchEligible.filter((id) => !involved.has(id));
   if (candidates.length === 0) {
     return null;
   }
@@ -178,7 +169,7 @@ app.post(
     let sampled = 0;
     let skipped = 0;
     for (const pairId of drawn) {
-      const userId = await pickResampleRater(db, found.round.projectId, pairId);
+      const userId = await pickResampleRater(db, tenantId, found.round.projectId, pairId);
       if (!userId) {
         skipped++;
         continue;

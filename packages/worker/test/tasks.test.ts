@@ -642,7 +642,7 @@ describe("GET /api/projects/:id/tasks/next — M4 qualification gate", () => {
 describe("GET /api/projects/:id/tasks/next — M4 golden mixing", () => {
   it("serves a golden task under mixRatio=1 with a response shape identical to a normal task", async () => {
     const mixProjectId = await createProject("Golden Mix Project", { goldenMixRatio: 1 });
-    await createStartedRound("Mix Round", ["gm1"], mixProjectId);
+    const mixRoundId = await createStartedRound("Mix Round", ["gm1"], mixProjectId);
     const mixQueryId = await queryIdOf(mixProjectId);
     await insertSnapshot(mixProjectId, "gg1", "Golden Product");
     const goldenId = await makeGoldenTask(mixProjectId, mixQueryId, "gg1", 3);
@@ -669,6 +669,7 @@ describe("GET /api/projects/:id/tasks/next — M4 golden mixing", () => {
       pairId: null,
       goldenTaskId: goldenId,
       userId: rater.userId,
+      roundId: mixRoundId,
     });
 
     // Content comes from the golden task's query and latest product snapshot.

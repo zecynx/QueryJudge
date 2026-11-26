@@ -45,7 +45,7 @@ let migration0005: D1Migration[];
 
 beforeAll(async () => {
   const pre0005 = env.TEST_MIGRATIONS.filter(
-    (m) => !m.name.startsWith("0005_"),
+    (m) => Number.parseInt(m.name.slice(0, 4), 10) < 5,
   );
   migration0005 = env.TEST_MIGRATIONS.filter((m) =>
     m.name.startsWith("0005_"),

@@ -207,10 +207,11 @@ async function submitGolden(
  *
  * No overturn (regrade equals the active label): the pair stays
  * `finalized`, the label is untouched, the round stays `done` — zero side
- * effects beyond the two audit rows. Overturn: the pair goes back to
- * `arbitration` and syncRoundStatus reopens the round (done →
- * arbitrating); the final ruling then follows the existing arbitration
- * path (finalizePair writes the next gold_label version).
+ * effects beyond the two audit rows. Overturn: the two audit rows, the
+ * pair's return to `arbitration`, and the round's done → arbitrating
+ * transition commit in one D1 batch. The final ruling then follows the
+ * existing arbitration path (finalizePair writes the next gold_label
+ * version).
  */
 async function submitResample(
   c: Context<TenantAppEnv>,
@@ -241,9 +242,23 @@ async function submitResample(
     return c.json({ error: "not_found" }, 404);
   }
   if (ctx.assignment.status === "submitted") {
-    return c.json({ error: "already_submitted" }, 409);
-  }
-  if (ctx.assignment.status !== "assigned") {
+    const previous = await db
+      .select({ id: judgments.id })
+      .from(judgments)
+      .where(
+        and(
+          eq(judgments.assignmentId, assignmentId),
+          eq(judgments.source, "resample"),
+        ),
+      )
+      .limit(1);
+    if (previous.length > 0) {
+      return c.json({ error: "already_submitted" }, 409);
+    }
+    // Otherwise a previous attempt claimed the assignment but crashed before
+    // the atomic write batch. Let the same submission resume that incomplete
+    // claim instead of permanently stranding the pair at already_submitted.
+  } else if (ctx.assignment.status !== "assigned") {
     return c.json({ error: "not_found" }, 404);
   }
 
@@ -284,7 +299,10 @@ async function submitResample(
     return c.json({ error: "no_active_label" }, 409);
   }
 
-  if (!(await claimSubmission(db, assignmentId, userId))) {
+  if (
+    ctx.assignment.status === "assigned" &&
+    !(await claimSubmission(db, assignmentId, userId))
+  ) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
     const [current] = await db
@@ -299,32 +317,40 @@ async function submitResample(
   }
 
   const overturned = grade !== original.grade;
-  await db.batch([
-    db.insert(judgments).values({
-      id: crypto.randomUUID(),
-      pairId: ctx.pairId,
-      assignmentId,
-      source: "resample",
-      grade,
-      reason,
-      judgeId: userId,
-    }),
-    db.insert(resampleRecords).values({
-      id: crypto.randomUUID(),
-      roundId: ctx.roundId,
-      pairId: ctx.pairId,
-      originalGrade: original.grade,
-      regrade: grade,
-      overturned: overturned ? 1 : 0,
-    }),
-  ]);
+  const judgmentWrite = db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId: ctx.pairId,
+    assignmentId,
+    source: "resample",
+    grade,
+    reason,
+    judgeId: userId,
+  });
+  const recordWrite = db.insert(resampleRecords).values({
+    id: crypto.randomUUID(),
+    roundId: ctx.roundId,
+    pairId: ctx.pairId,
+    originalGrade: original.grade,
+    regrade: grade,
+    overturned: overturned ? 1 : 0,
+  });
 
   if (overturned) {
-    await db
-      .update(pairs)
-      .set({ status: "arbitration" })
-      .where(eq(pairs.id, ctx.pairId));
-    await syncRoundStatus(db, ctx.roundId);
+    // One D1 batch is one atomic commit: an overturned audit record can never
+    // commit without both the pair reflow and the round reopening. Keeping
+    // the known done→arbitrating transition here also removes the formerly
+    // unrecoverable post-batch syncRoundStatus failure window.
+    await db.batch([
+      judgmentWrite,
+      recordWrite,
+      db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
+      db
+        .update(evalRounds)
+        .set({ status: "arbitrating" })
+        .where(and(eq(evalRounds.id, ctx.roundId), eq(evalRounds.status, "done"))),
+    ]);
+  } else {
+    await db.batch([judgmentWrite, recordWrite]);
   }
 
   return c.json({ result: "recorded" });

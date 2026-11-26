@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
@@ -22,6 +23,7 @@ import {
 } from "../src/db/schema";
 import type { Env } from "../src/env";
 import { cohensKappa } from "../src/judging/kappa";
+import { qualifyRater } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -227,11 +229,27 @@ async function addGoldenResult(
   correct: 0 | 1,
   context: "exam" | "in_task",
   createdAt: Date,
+  roundId: string | null = null,
 ): Promise<void> {
+  let assignmentId: string | null = null;
+  if (roundId !== null) {
+    assignmentId = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: assignmentId,
+      pairId: null,
+      userId,
+      kind: "golden",
+      seq: 1,
+      status: "submitted",
+      goldenTaskId,
+      roundId,
+    });
+  }
   await db.insert(goldenResults).values({
     id: crypto.randomUUID(),
     goldenTaskId,
     userId,
+    assignmentId,
     grade: 3,
     correct,
     context,
@@ -243,6 +261,33 @@ function fetchQc(roundId: string, cookie?: string): Promise<Response> {
   return SELF.fetch(`${BASE}/api/rounds/${roundId}/qc`, {
     headers: cookie ? { cookie } : {},
   });
+}
+
+async function makeProjectRater(projectId: string, email: string) {
+  const user = await makeUser(email, email, "rater", tenantId);
+  await qualifyRater(db, projectId, user.userId);
+  return user;
+}
+
+async function serveAndSubmitGolden(
+  projectId: string,
+  cookie: string,
+): Promise<string> {
+  const next = await SELF.fetch(`${BASE}/api/projects/${projectId}/tasks/next`, {
+    headers: { cookie },
+  });
+  expect(next.status).toBe(200);
+  const body = await next.json<{ task: { assignment_id: string } | null }>();
+  expect(body.task).not.toBeNull();
+  const assignmentId = body.task!.assignment_id;
+  const submitted = await SELF.fetch(`${BASE}/api/tasks/${assignmentId}/submit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie },
+    body: JSON.stringify({ grade: 3 }),
+  });
+  expect(submitted.status).toBe(200);
+  expect(await submitted.json()).toEqual({ result: "recorded" });
+  return assignmentId;
 }
 
 beforeAll(async () => {
@@ -290,15 +335,16 @@ beforeAll(async () => {
   await addJudgment(mixed, raterAId, 2);
   await addJudgment(mixed, raterCId, 2, { kind: "resample" });
 
-  // Golden results. Round window starts at at(0) (round created_at).
+  // Golden results. Only rows linked to a mainRoundId assignment count in
+  // that round's report; timestamps no longer determine attribution.
   const gOld = await makeGoldenTask(main.projectId, main.queryId, "g-old");
   await addGoldenResult(gOld, raterAId, 1, "in_task", at(-24)); // before the round: excluded
   const g1 = await makeGoldenTask(main.projectId, main.queryId, "g1");
-  await addGoldenResult(g1, raterAId, 1, "in_task", at(1));
+  await addGoldenResult(g1, raterAId, 1, "in_task", at(1), mainRoundId);
   const g2 = await makeGoldenTask(main.projectId, main.queryId, "g2");
-  await addGoldenResult(g2, raterBId, 0, "in_task", at(2));
+  await addGoldenResult(g2, raterBId, 0, "in_task", at(2), mainRoundId);
   const g3 = await makeGoldenTask(main.projectId, main.queryId, "g3");
-  await addGoldenResult(g3, raterAId, 1, "in_task", at(3));
+  await addGoldenResult(g3, raterAId, 1, "in_task", at(3), mainRoundId);
   const gExam = await makeGoldenTask(main.projectId, main.queryId, "g-exam");
   await addGoldenResult(gExam, raterAId, 1, "exam", at(4)); // exam context: excluded
   const other = await makeProject("qc-other-project");
@@ -317,15 +363,15 @@ beforeAll(async () => {
     suspendReason: "consecutive",
   });
   const gS = await makeGoldenTask(main.projectId, main.queryId, "g-s");
-  await addGoldenResult(gS, suspendedId, 0, "in_task", at(5));
-  await addGoldenResult(gS, suspendedId, 0, "in_task", at(6));
+  await addGoldenResult(gS, suspendedId, 0, "in_task", at(5), mainRoundId);
+  await addGoldenResult(gS, suspendedId, 0, "in_task", at(6), mainRoundId);
 
   // Alert (not suspended): two consecutive wrong at at(7)/at(8).
   const consecutive = await makeUser("consecutive@example.com", "Cora Consecutive", "rater", tenantId);
   consecutiveUserId = consecutive.userId;
   const gC = await makeGoldenTask(main.projectId, main.queryId, "g-c");
-  await addGoldenResult(gC, consecutiveUserId, 0, "in_task", at(7));
-  await addGoldenResult(gC, consecutiveUserId, 0, "in_task", at(8));
+  await addGoldenResult(gC, consecutiveUserId, 0, "in_task", at(7), mainRoundId);
+  await addGoldenResult(gC, consecutiveUserId, 0, "in_task", at(8), mainRoundId);
 
   // Window trigger: 5 results, 2 correct (0.4 < 0.6), latest two not both
   // wrong, so only the window rule fires — at the 5th result, at(13).
@@ -334,16 +380,16 @@ beforeAll(async () => {
   const gW = await makeGoldenTask(main.projectId, main.queryId, "g-w");
   const pattern: Array<0 | 1> = [0, 1, 0, 1, 0];
   for (let i = 0; i < pattern.length; i++) {
-    await addGoldenResult(gW, windowUserId, pattern[i], "in_task", at(9 + i));
+    await addGoldenResult(gW, windowUserId, pattern[i], "in_task", at(9 + i), mainRoundId);
   }
 
   // Clean rater: correct answers only, never alerts.
   const clean = await makeUser("clean@example.com", "Clara Clean", "rater", tenantId);
   const gClean = await makeGoldenTask(main.projectId, main.queryId, "g-clean");
-  await addGoldenResult(gClean, clean.userId, 1, "in_task", at(14));
-  await addGoldenResult(gClean, clean.userId, 1, "in_task", at(15));
+  await addGoldenResult(gClean, clean.userId, 1, "in_task", at(14), mainRoundId);
+  await addGoldenResult(gClean, clean.userId, 1, "in_task", at(15), mainRoundId);
 
-  // In-window in_task served/correct tally for the main project:
+  // mainRoundId-attributed in_task served/correct tally:
   //   g1(1) g2(0) g3(1) gS(0,0) gC(0,0) gW(0,1,0,1,0) gClean(1,1)
   //   served = 14, correct = 6, accuracy = 6/14 = 3/7.
 
@@ -522,5 +568,94 @@ describe("GET /api/rounds/:id/qc", () => {
     const body = await res.json<Record<string, unknown>>();
     expect(body.kappa as number).toBeCloseTo(0.375, 4);
     expect(body.kappaThresholdBreached).toBe(false);
+  });
+
+  it("attributes golden answers from consecutive rounds to their own round", async () => {
+    const ctx = await makeProject("qc-round-attribution", { goldenMixRatio: 1 });
+    const firstRound = await makeRound(ctx.projectId, "attribution-1", at(0));
+    const firstPair = await makePair(
+      ctx.projectId,
+      firstRound,
+      ctx.queryId,
+      "attribute-p1",
+      1,
+    );
+    await makeGoldenTask(ctx.projectId, ctx.queryId, "attribute-g1");
+    await makeGoldenTask(ctx.projectId, ctx.queryId, "attribute-g2");
+    const rater = await makeProjectRater(ctx.projectId, "attribute-rater@example.com");
+
+    await serveAndSubmitGolden(ctx.projectId, rater.cookie);
+    // Ordinary work in round 1 has advanced, so the next ordinary dispatch
+    // candidate (and therefore the next golden attribution) is round 2.
+    await db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, firstPair));
+    const secondRound = await makeRound(ctx.projectId, "attribution-2", at(2));
+    await makePair(ctx.projectId, secondRound, ctx.queryId, "attribute-p2", 1);
+    await serveAndSubmitGolden(ctx.projectId, rater.cookie);
+
+    const first = await fetchQc(firstRound, pmCookie);
+    const second = await fetchQc(secondRound, pmCookie);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect((await first.json<Record<string, unknown>>()).golden).toEqual({
+      served: 1,
+      correct: 1,
+      accuracy: 1,
+    });
+    expect((await second.json<Record<string, unknown>>()).golden).toEqual({
+      served: 1,
+      correct: 1,
+      accuracy: 1,
+    });
+  });
+
+  it("does not change a done round's golden report when work continues in the next round", async () => {
+    const ctx = await makeProject("qc-done-round-isolation", { goldenMixRatio: 1 });
+    const doneRound = await makeRound(ctx.projectId, "done-round", at(0));
+    await makePair(ctx.projectId, doneRound, ctx.queryId, "done-p1", 1);
+    await makeGoldenTask(ctx.projectId, ctx.queryId, "done-g1");
+    await makeGoldenTask(ctx.projectId, ctx.queryId, "done-g2");
+    const rater = await makeProjectRater(ctx.projectId, "done-rater@example.com");
+
+    await serveAndSubmitGolden(ctx.projectId, rater.cookie);
+    const beforeRes = await fetchQc(doneRound, pmCookie);
+    const before = (await beforeRes.json<Record<string, unknown>>()).golden;
+    expect(before).toEqual({ served: 1, correct: 1, accuracy: 1 });
+
+    await db.update(evalRounds).set({ status: "done" }).where(eq(evalRounds.id, doneRound));
+    const nextRound = await makeRound(ctx.projectId, "next-round", at(2));
+    await makePair(ctx.projectId, nextRound, ctx.queryId, "done-p2", 1);
+    await serveAndSubmitGolden(ctx.projectId, rater.cookie);
+
+    const afterRes = await fetchQc(doneRound, pmCookie);
+    expect((await afterRes.json<Record<string, unknown>>()).golden).toEqual(before);
+    const nextRes = await fetchQc(nextRound, pmCookie);
+    expect((await nextRes.json<Record<string, unknown>>()).golden).toEqual({
+      served: 1,
+      correct: 1,
+      accuracy: 1,
+    });
+  });
+
+  it("keeps golden work without a rating round out of every round report", async () => {
+    const ctx = await makeProject("qc-unattributed-golden", { goldenMixRatio: 1 });
+    const draftRound = await makeRound(ctx.projectId, "draft-only", at(0));
+    await db.update(evalRounds).set({ status: "draft" }).where(eq(evalRounds.id, draftRound));
+    await makeGoldenTask(ctx.projectId, ctx.queryId, "unattributed-g1");
+    const rater = await makeProjectRater(ctx.projectId, "unattributed-rater@example.com");
+
+    const assignmentId = await serveAndSubmitGolden(ctx.projectId, rater.cookie);
+    const assignmentRows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.id, assignmentId));
+    expect(assignmentRows[0].roundId).toBeNull();
+
+    const res = await fetchQc(draftRound, pmCookie);
+    expect(res.status).toBe(200);
+    expect((await res.json<Record<string, unknown>>()).golden).toEqual({
+      served: 0,
+      correct: 0,
+      accuracy: null,
+    });
   });
 });

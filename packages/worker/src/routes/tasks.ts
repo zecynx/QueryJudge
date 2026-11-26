@@ -6,7 +6,6 @@ import {
   evalRounds,
   goldenResults,
   goldenTasks,
-  memberships,
   pairs,
   productSnapshots,
   projects,
@@ -17,7 +16,10 @@ import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { parseQcConfig } from "../judging/breaker";
 import { parseLevels } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
-import { getQualification } from "../judging/qualification";
+import {
+  getQualification,
+  hasDispatchMembership,
+} from "../judging/qualification";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -54,6 +56,7 @@ function isPairUserUniqueConflict(err: unknown): boolean {
 
 interface Candidate {
   pairId: string;
+  roundId: string;
 }
 
 /** First eligible pair of a project's rating rounds, in ascending pair id
@@ -65,7 +68,7 @@ async function pickCandidate(
   userId: string,
 ): Promise<Candidate | null> {
   const rows = await db
-    .select({ pairId: pairs.id })
+    .select({ pairId: pairs.id, roundId: evalRounds.id })
     .from(pairs)
     .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
     .leftJoin(assignments, eq(assignments.pairId, pairs.id))
@@ -91,7 +94,7 @@ async function pickCandidate(
     .having(sql`count(${assignments.id}) < ${MAX_ASSIGNMENTS_PER_PAIR}`)
     .orderBy(asc(pairs.id))
     .limit(1);
-  return rows.length > 0 ? { pairId: rows[0].pairId } : null;
+  return rows.length > 0 ? { pairId: rows[0].pairId, roundId: rows[0].roundId } : null;
 }
 
 interface PairDetails {
@@ -236,6 +239,7 @@ async function claimGoldenTask(
   projectId: string,
   userId: string,
   levels: number,
+  roundId: string | null,
 ): Promise<TaskBody | null> {
   const candidate = await pickGoldenCandidate(db, projectId, userId);
   if (!candidate) {
@@ -251,6 +255,7 @@ async function claimGoldenTask(
     seq: 1,
     status: "assigned",
     goldenTaskId: candidate.task.id,
+    roundId,
   });
   return { task: serializeGoldenTask(candidate, snapshot, assignmentId, levels) };
 }
@@ -292,27 +297,6 @@ async function claimResampleTask(
   return { task: serializeTask(details, row.assignmentId, levels) };
 }
 
-/** Dispatch membership (M4): a rater membership scoped to this project or
- * to the whole tenant, or a tenant-level admin/PM membership. Arbitrators
- * and membership-less users get a 403. */
-async function hasDispatchMembership(
-  db: Db,
-  tenantId: string,
-  userId: string,
-  projectId: string,
-): Promise<boolean> {
-  const rows = await db
-    .select({ role: memberships.role, projectId: memberships.projectId })
-    .from(memberships)
-    .where(and(eq(memberships.userId, userId), eq(memberships.tenantId, tenantId)));
-  return rows.some(
-    (m) =>
-      m.role === "tenant_admin" ||
-      m.role === "project_manager" ||
-      (m.role === "rater" && (m.projectId === null || m.projectId === projectId)),
-  );
-}
-
 const app = new Hono<TenantAppEnv>();
 
 app.use("*", requireAuth, tenantScope);
@@ -347,9 +331,13 @@ async function claimTask(
   projectId: string,
   userId: string,
   levels: number,
+  firstCandidate: Candidate | null,
 ): Promise<TaskBody> {
   for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-    const candidate = await pickCandidate(db, projectId, userId);
+    // Attempt 0 uses the same candidate that gave a just-served golden task
+    // its round attribution. Later attempts re-pick after a dispatch race.
+    const candidate =
+      attempt === 0 ? firstCandidate : await pickCandidate(db, projectId, userId);
     if (!candidate) {
       return { task: null };
     }
@@ -474,14 +462,25 @@ app.get("/projects/:id/tasks/next", async (c) => {
     return c.json(resample);
   }
 
+  // Select the ordinary dispatch candidate before mixing. If a golden task
+  // is served instead, its durable QC attribution is this candidate's round;
+  // with no dispatchable rating-round pair it remains explicitly null.
+  const candidate = await pickCandidate(db, projectId, userId);
+
   if (Math.random() < qc.goldenMixRatio) {
-    const golden = await claimGoldenTask(db, projectId, userId, levels);
+    const golden = await claimGoldenTask(
+      db,
+      projectId,
+      userId,
+      levels,
+      candidate?.roundId ?? null,
+    );
     if (golden) {
       return c.json(golden);
     }
   }
 
-  return c.json(await claimTask(db, projectId, userId, levels));
+  return c.json(await claimTask(db, projectId, userId, levels, candidate));
 });
 
 export default app;

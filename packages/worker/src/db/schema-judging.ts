@@ -150,6 +150,10 @@ export const assignments = sqliteTable(
     assignedAt: assignedAt(),
     submittedAt: integer("submitted_at", { mode: "timestamp" }),
     goldenTaskId: text("golden_task_id").references(() => goldenTasks.id),
+    // Nullable (M4 final review): in-task golden assignments belong to the
+    // rating round selected for this dispatch. Exams and unrated golden work
+    // stay unattributed and never enter round QC.
+    roundId: text("round_id").references(() => evalRounds.id),
   },
   (t) => [
     // Partial unique index (M4): only pair-bound assignments

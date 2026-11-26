@@ -1,4 +1,4 @@
-import { and, asc, eq, gte } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -191,9 +191,10 @@ async function deriveAlerts(
  * - kappa: Cohen's Kappa over those grade pairs (null below 5 pairs or
  *   when undefined); kappaThresholdBreached when kappa is non-null and
  *   below the project's qc_config.kappaThreshold (default 0.6).
- * - golden: this project's context='in_task' golden_results created at or
- *   after the round's created_at (a draft round's window runs to now);
- *   accuracy is null when nothing was served.
+ * - golden: context='in_task' golden_results whose assignment carries this
+ *   round_id. Dispatch persists that attribution before the answer exists;
+ *   exam and unattributed golden work (round_id null) never enter a report.
+ *   Accuracy is null when nothing was served.
  * - suspendedRaters: the project's suspended rater_qualifications rows.
  * - alerts: derived breaker trigger events (see deriveAlerts).
  */
@@ -224,11 +225,12 @@ app.get(
       .select({ correct: goldenResults.correct })
       .from(goldenResults)
       .innerJoin(goldenTasks, eq(goldenResults.goldenTaskId, goldenTasks.id))
+      .innerJoin(assignments, eq(goldenResults.assignmentId, assignments.id))
       .where(
         and(
           eq(goldenTasks.projectId, round.projectId),
           eq(goldenResults.context, "in_task"),
-          gte(goldenResults.createdAt, round.createdAt),
+          eq(assignments.roundId, roundId),
         ),
       );
     const served = goldenRows.length;

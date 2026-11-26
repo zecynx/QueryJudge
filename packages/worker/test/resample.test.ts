@@ -475,6 +475,41 @@ describe("POST /api/rounds/:id/resample — trigger conditions", () => {
     expect(rows[0].userId).toBe(y.userId);
   });
 
+  it("excludes qualified users who cannot receive ordinary dispatch", async () => {
+    const ctx = await makeProject("Dispatch Eligibility", { resampleRatio: 1 });
+    const a = await makeRater("de-a", ctx.projectId);
+    const b = await makeRater("de-b", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId);
+    await finalizePairViaApi(ctx, roundId, "de1", 1, a, b);
+
+    // All four can pass an exam and therefore have a qualified row, but
+    // tasks/next would never dispatch ordinary work to any of them.
+    const noMembership = await makeUser(uniqueEmail("de-no-membership"), []);
+    await qualifyRater(db, ctx.projectId, noMembership.userId);
+
+    const arbitratorOnly = await makeUser(uniqueEmail("de-arbitrator"), ["arbitrator"]);
+    await qualifyRater(db, ctx.projectId, arbitratorOnly.userId);
+
+    const disabled = await makeRater("de-disabled", ctx.projectId);
+    await db.update(users).set({ status: "disabled" }).where(eq(users.id, disabled.userId));
+
+    const otherProject = await makeProject("Dispatch Eligibility Other");
+    const crossProject = await makeUser(uniqueEmail("de-cross-project"), []);
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: crossProject.userId,
+      tenantId,
+      role: "rater",
+      projectId: otherProject.projectId,
+    });
+    await qualifyRater(db, ctx.projectId, crossProject.userId);
+
+    const res = await triggerResample(roundId);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ sampled: 0, skipped: 1 });
+    expect(await resampleAssignmentsForRound(roundId)).toHaveLength(0);
+  });
+
   it("skips pairs with no eligible rater", async () => {
     const ctx = await makeProject("No Eligible");
     const a = await makeRater("ne-a", ctx.projectId);
@@ -706,6 +741,90 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ sampled: 0, skipped: 1 });
     expect(await resampleAssignmentsForRound(roundId)).toHaveLength(1);
+  });
+
+  it("rolls back an interrupted overturn atomically and resumes it on retry", async () => {
+    const ctx = await makeProject("Resample Atomic Retry");
+    const a = await makeRater("ra-a", ctx.projectId);
+    const b = await makeRater("ra-b", ctx.projectId);
+    const c = await makeRater("ra-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId);
+    const { pairId } = await finalizePairViaApi(ctx, roundId, "ra1", 1, a, b);
+
+    await triggerResample(roundId);
+    const created = await resampleAssignmentsForRound(roundId);
+    expect(created).toHaveLength(1);
+    const assignmentId = created[0].id;
+    const triggerName = `fail_reflow_${pairId.replaceAll("-", "")}`;
+    await env.DB.prepare(`
+      CREATE TRIGGER "${triggerName}"
+      BEFORE UPDATE OF "status" ON "pairs"
+      WHEN "old"."id" = '${pairId}' AND "new"."status" = 'arbitration'
+      BEGIN
+        SELECT RAISE(ABORT, 'forced pair reflow failure');
+      END
+    `).run();
+
+    try {
+      const failed = await submitGrade(c.cookie, assignmentId, {
+        grade: 1,
+        reason: "completely irrelevant",
+      });
+      expect(failed.status).toBe(500);
+
+      const partialJudgments = await db
+        .select({ id: judgments.id })
+        .from(judgments)
+        .where(
+          and(
+            eq(judgments.assignmentId, assignmentId),
+            eq(judgments.source, "resample"),
+          ),
+        );
+      const partialRecords = await db
+        .select({ id: resampleRecords.id })
+        .from(resampleRecords)
+        .where(eq(resampleRecords.pairId, pairId));
+      expect(partialJudgments).toHaveLength(0);
+      expect(partialRecords).toHaveLength(0);
+      expect(await pairStatus(pairId)).toBe("finalized");
+      expect(await roundStatus(roundId)).toBe("done");
+      const claimed = await db
+        .select({ status: assignments.status })
+        .from(assignments)
+        .where(eq(assignments.id, assignmentId));
+      expect(claimed[0].status).toBe("submitted");
+    } finally {
+      await env.DB.prepare(`DROP TRIGGER IF EXISTS "${triggerName}"`).run();
+    }
+
+    // The first attempt claimed the assignment before the atomic batch. A
+    // retry must resume that incomplete claim rather than strand it at 409.
+    const retry = await submitGrade(c.cookie, assignmentId, {
+      grade: 1,
+      reason: "completely irrelevant",
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ result: "recorded" });
+    expect(await pairStatus(pairId)).toBe("arbitration");
+    expect(await roundStatus(roundId)).toBe("arbitrating");
+
+    const recoveredJudgments = await db
+      .select({ id: judgments.id })
+      .from(judgments)
+      .where(
+        and(
+          eq(judgments.assignmentId, assignmentId),
+          eq(judgments.source, "resample"),
+        ),
+      );
+    const recoveredRecords = await db
+      .select()
+      .from(resampleRecords)
+      .where(eq(resampleRecords.pairId, pairId));
+    expect(recoveredJudgments).toHaveLength(1);
+    expect(recoveredRecords).toHaveLength(1);
+    expect(recoveredRecords[0].overturned).toBe(1);
   });
 
   it("overturn reflows the pair to arbitration, reopens the round, and the verdict finalizes a new label version (Review Focus 4)", async () => {
