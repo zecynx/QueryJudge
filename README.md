@@ -1,6 +1,6 @@
 # 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。
+面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
 
@@ -93,8 +93,43 @@ git tag v0.1.0 && git push origin v0.1.0
 - **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
 - **部署**：tag 触发的部署流水线 + 本 README 的自部署指南
 
+## M2 功能清单
+
+- **查询导入**：`POST /api/projects/:id/queries/import`，CSV / JSONL 粘贴或上传（≤5MB）；行按规范化文本哈希去重（库内 + 文件内），返回导入/重复/跳过计数
+- **结果导入**：`POST /api/rounds/:id/import-results`（仅 draft 轮次），按 `query` 文本哈希匹配查询库；同轮次内商品快照与 (query, product_id) 比对对幂等去重；未匹配查询与无效行返回计数与样例
+- **轮次生命周期**：draft → rating → done；`POST /api/rounds/:id/start`（需已导入比对对）；全部比对对 resolved 后自动完结；`GET /api/rounds/:id/progress` 返回各状态计数与完成百分比
+- **双人盲评派发**：`GET /api/projects/:id/tasks/next` 原子领取（条件 INSERT 保证每对最多两人、seq 无竞争），判分 0–3 校验；低分（<2）理由必填（前后端双重校验）
+- **分歧仲裁**：两人判分不一致进入仲裁；`GET /api/projects/:id/arbitration/next` 盲仲裁（A/B 匿名且每次随机排序，不含任何判官标识，且不能仲裁自己判过的对）；`POST /api/arbitration/:pairId/submit` 理由必填，覆盖两人原判定并写审计
+- **黄金标签版本化**：`finalizePair` 以 D1 batch 原子落库——首写 version=1/active=1，再裁决时旧行置 active=0 并挂 superseded_by，新行 version+1；部分唯一索引保证每 (project, query, product) 至多一条 active 标签
+- **标注台** `/tasks`：query + 商品卡 + 0–3 快捷键判分 + 低分必填理由，提交自动领取下一题
+- **仲裁台** `/arbitration`：query + 商品卡 + 双方匿名判定 A/B 对比卡 + 裁决判分 + 理由必填，提交自动领取下一案
+- **轮次详情** `/rounds/:id`：状态徽标、进度条与各状态计数、draft 时的启动按钮（也是取消向导遗留 draft 轮次的唯一启动入口）、"去标注 / 去仲裁"快捷入口
+
+### 导入格式说明
+
+查询导入（每行一条查询）：
+
+```csv
+text,category,query_type,frequency
+无线蓝牙耳机,数码,product_seek,1200
+```
+
+结果导入（每行一个 query × 商品，同一 query 的多行即其召回列表）：
+
+```csv
+query,product_id,title,category,image_url,price,rank,attrs
+无线蓝牙耳机,P1001,XX 降噪蓝牙耳机,数码,https://example.com/p.png,199,1,"{""color"":""黑色""}"
+```
+
+- 查询列别名：`text` / `query` / `query_text`；商品列别名：`product_id`、`image_url`（或 `imageUrl`）、`rank`（或 `position`）；JSONL 为每行一个对象，键同上
+- 结果导入按 `query` 文本（规范化哈希）匹配查询库，未匹配的查询计入 `queries_unmatched` 并返回样例
+
 ## 已知限制
 
+- 标注任务无过期重派机制，领取后长期未交会一直占用名额。
+- M2 任何登录成员均可领取标注任务（前端按角色隐藏菜单，API 不做 rater 角色门禁）。
+- 仲裁 A/B 排序不持久化，同一案件刷新后 A/B 可能换位（盲仲裁的有意设计）。
+- 判定工作流复用（指纹查重、reuse_flag）为 M3 范围，schema 已预留字段。
 - `@cloudflare/vitest-pool-workers` 包已更名（`@cloudflare/vitest-plugin`），测试运行时有弃用警告，待后续升级。
 - Element Plus 目前全量引入，未做按需加载优化。
 

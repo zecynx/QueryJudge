@@ -13,6 +13,12 @@ const auth = useAuthStore();
 // Menu hiding is UX only; the API enforces roles (403) regardless.
 const isTenantAdmin = computed(() => (auth.user?.roles ?? []).includes("tenant_admin"));
 const isRater = computed(() => (auth.user?.roles ?? []).includes("rater"));
+// Arbitration is served to every role the backend admits on the endpoint.
+const canArbitrate = computed(() =>
+  (auth.user?.roles ?? []).some((role) =>
+    ["arbitrator", "tenant_admin", "project_manager"].includes(role),
+  ),
+);
 
 async function onLogout(): Promise<void> {
   await auth.logout().catch(() => undefined);
@@ -27,6 +33,9 @@ async function onLogout(): Promise<void> {
       <el-menu :default-active="route.path" router class="app-menu">
         <el-menu-item index="/projects">{{ t("layout.navProjects") }}</el-menu-item>
         <el-menu-item v-if="isRater" index="/tasks">{{ t("layout.navRating") }}</el-menu-item>
+        <el-menu-item v-if="canArbitrate" index="/arbitration">
+          {{ t("layout.navArbitration") }}
+        </el-menu-item>
         <el-menu-item v-if="isTenantAdmin" index="/members">
           {{ t("layout.navMembers") }}
         </el-menu-item>

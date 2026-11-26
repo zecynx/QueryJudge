@@ -106,13 +106,14 @@ async function loadRounds(): Promise<void> {
 }
 
 function statusType(status: string): "info" | "warning" | "success" {
-  if (status === "rating") return "warning";
+  if (status === "rating" || status === "arbitrating") return "warning";
   if (status === "done") return "success";
   return "info";
 }
 
 function statusLabel(status: string): string {
   if (status === "rating") return t("page.projectDetail.rounds.statusRating");
+  if (status === "arbitrating") return t("page.projectDetail.rounds.statusArbitrating");
   if (status === "done") return t("page.projectDetail.rounds.statusDone");
   return t("page.projectDetail.rounds.statusDraft");
 }

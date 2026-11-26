@@ -1,19 +1,231 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+
+import { ApiError, api } from "../api/client";
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
+const roundId = route.params.id as string;
+
+interface RoundProgress {
+  status: string;
+  total: number;
+  pending: number;
+  rating: number;
+  arbitration: number;
+  finalized: number;
+  percent: number;
+}
+
+const progress = ref<RoundProgress | null>(null);
+const loading = ref(false);
+const loadError = ref("");
+const starting = ref(false);
+const startError = ref("");
+
+const statusCounts = computed(() => [
+  { key: "pending", count: progress.value?.pending ?? 0 },
+  { key: "rating", count: progress.value?.rating ?? 0 },
+  { key: "arbitration", count: progress.value?.arbitration ?? 0 },
+  { key: "finalized", count: progress.value?.finalized ?? 0 },
+]);
+
+const isDraft = computed(() => progress.value?.status === "draft");
+
+function statusType(status: string): "info" | "warning" | "success" {
+  if (status === "rating" || status === "arbitrating") return "warning";
+  if (status === "done") return "success";
+  return "info";
+}
+
+function statusLabel(status: string): string {
+  if (status === "rating") return t("page.roundDetail.statusRating");
+  if (status === "arbitrating") return t("page.roundDetail.statusArbitrating");
+  if (status === "done") return t("page.roundDetail.statusDone");
+  return t("page.roundDetail.statusDraft");
+}
+
+async function loadProgress(): Promise<void> {
+  loading.value = true;
+  loadError.value = "";
+  try {
+    progress.value = await api<RoundProgress>(`/api/rounds/${roundId}/progress`);
+  } catch {
+    loadError.value = t("page.roundDetail.loadError");
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** Starts a draft round. This is also the only way to launch rounds whose
+ * wizard was cancelled mid-flow (the wizard normally starts the round right
+ * after import). */
+async function onStart(): Promise<void> {
+  if (starting.value) return;
+  starting.value = true;
+  startError.value = "";
+  try {
+    await api(`/api/rounds/${roundId}/start`, { method: "POST" });
+    await loadProgress();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "no_pairs") {
+      startError.value = t("page.roundDetail.startNoPairs");
+    } else if (err instanceof ApiError && err.code === "round_not_draft") {
+      // Another manager started it meanwhile; refresh instead of erroring.
+      await loadProgress();
+    } else {
+      startError.value = t("page.roundDetail.startError");
+    }
+  } finally {
+    starting.value = false;
+  }
+}
+
+function goRating(): void {
+  void router.push("/tasks");
+}
+
+function goArbitration(): void {
+  void router.push("/arbitration");
+}
+
+onMounted(loadProgress);
 </script>
 
 <template>
   <div class="round-detail-page">
-    <el-card>
-      <el-result icon="info" :title="t('page.roundDetail.placeholder')">
-        <template #extra>
-          <el-button @click="router.back()">{{ t("page.roundDetail.back") }}</el-button>
-        </template>
-      </el-result>
+    <div class="page-header">
+      <div class="page-header-left">
+        <el-button text class="back-button" @click="router.push('/projects')">
+          ← {{ t("page.roundDetail.backToProjects") }}
+        </el-button>
+        <h1 class="page-title">{{ t("page.roundDetail.title") }}</h1>
+        <el-tag v-if="progress" :type="statusType(progress.status)">
+          {{ statusLabel(progress.status) }}
+        </el-tag>
+      </div>
+    </div>
+
+    <el-alert v-if="loadError" type="error" :title="loadError" class="page-error">
+      <template #extra>
+        <el-button size="small" @click="loadProgress">{{ t("page.roundDetail.retry") }}</el-button>
+      </template>
+    </el-alert>
+
+    <el-card v-loading="loading" class="progress-card">
+      <template v-if="progress">
+        <div class="progress-head">
+          <span class="progress-percent">{{ progress.percent }}%</span>
+          <span class="progress-total">
+            {{ t("page.roundDetail.pairsTotal", { count: progress.total }) }}
+          </span>
+        </div>
+        <el-progress :percentage="progress.percent" :stroke-width="14" class="progress-bar" />
+        <div class="status-counts">
+          <div v-for="item in statusCounts" :key="item.key" class="status-count">
+            <span class="status-count-label">{{ t(`page.roundDetail.count.${item.key}`) }}</span>
+            <span class="status-count-value">{{ item.count }}</span>
+          </div>
+        </div>
+
+        <el-alert
+          v-if="startError"
+          type="error"
+          :title="startError"
+          class="start-error"
+          show-icon
+          :closable="false"
+        />
+        <div class="actions-row">
+          <el-button
+            v-if="isDraft"
+            type="primary"
+            :loading="starting"
+            @click="onStart"
+          >
+            {{ starting ? t("page.roundDetail.starting") : t("page.roundDetail.start") }}
+          </el-button>
+          <el-button @click="goRating">{{ t("page.roundDetail.goRating") }}</el-button>
+          <el-button @click="goArbitration">{{ t("page.roundDetail.goArbitration") }}</el-button>
+        </div>
+      </template>
     </el-card>
   </div>
 </template>
+
+<style scoped>
+.round-detail-page {
+  max-width: 860px;
+  margin: 0 auto;
+}
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.back-button {
+  padding-left: 0;
+}
+.page-title {
+  margin: 0;
+  font-size: 20px;
+}
+.page-error {
+  margin-bottom: 16px;
+}
+.progress-card {
+  min-height: 200px;
+}
+.progress-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.progress-percent {
+  font-size: 28px;
+  font-weight: 600;
+}
+.progress-total {
+  font-size: 13px;
+  color: #909399;
+}
+.progress-bar {
+  margin-bottom: 16px;
+}
+.status-counts {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.status-count {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.status-count-label {
+  font-size: 12px;
+  color: #909399;
+}
+.status-count-value {
+  font-size: 20px;
+  font-weight: 600;
+}
+.start-error {
+  margin-bottom: 12px;
+}
+.actions-row {
+  display: flex;
+  gap: 12px;
+}
+</style>
