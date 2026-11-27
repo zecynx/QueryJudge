@@ -26,6 +26,8 @@
 - [ ] **[M5]** drill 端点为单 query 解析整轮 grades（千级内无碍，规模增长后给 resolveRoundGrades 加可选 queryId 过滤）。
 - [ ] **[M5]** compare 允许 a==b 自比（退化为全 0 delta，UI 已排除当前轮，可选加 400）。
 - [ ] **[M4]** PM membership 不限 projectId 的解释偏宽（被资格门兜住，不泄题）；同用户并发可取重复黄金题（30 天窗口基于结果而非在途）。
+- [ ] **[M6]** fetch/retry（及建轮次）"先重置/建行、再投队列消息"两步之间崩溃 → pending job 无消息可消费、轮次搁浅在 collecting——需恢复路径（启动/定时扫描 pending 超龄 job 重投，或管理端重发）。
+- [ ] **[M6]** 凭证密钥轮换无过渡（旧密文随换钥不可解密，test 报 credential_error）——如需轮换，加密钥版本（enc:v2 双密钥窗）或提供批量重录工具。
 
 ## 性能/规模
 

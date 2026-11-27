@@ -1,6 +1,6 @@
 # 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。M5 交付指标报表：轮次 NDCG/Precision/MRR 与覆盖率、版本对比升降榜、可回溯到判定明细的钻取。
+面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。M5 交付指标报表：轮次 NDCG/Precision/MRR 与覆盖率、版本对比升降榜、可回溯到判定明细的钻取。M6 交付搜索源接入：通用 REST 连接器 + 预置模板、凭证加密落库、建轮次经队列自动抓取召回，与文件导入轮次同权进入标注闭环。
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
 
@@ -15,6 +15,7 @@
 │       │                                                        │
 │  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/worker/drizzle  │
 │  KV           ←── session（随机 256-bit token，7 天滑动过期）  │
+│  Queues       ←── search-fetch（M6：建轮次投递，消费者抓搜索源）│
 │                                                                │
 └────────────────────────────────────────────────────────────────┘
 
@@ -36,11 +37,21 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 ```bash
 pnpm install
 
-# 终端 1：Worker API（Miniflare 本地运行 D1/KV，自动应用 drizzle 迁移）
+# 首次（或重置 .wrangler/state 后）：应用本地 D1 迁移
+pnpm --filter worker exec wrangler d1 migrations apply DB --local
+
+# 终端 1：Worker API（Miniflare 本地运行 D1/KV/Queues）
 pnpm --filter worker dev        # http://localhost:8787
 
 # 终端 2：前端开发服务器（/api 代理到 8787）
 pnpm --filter web dev           # http://localhost:5173
+```
+
+Worker 密钥走 `packages/worker/.dev.vars`（已 gitignore，模板见 `packages/worker/.dev.vars.example`）：
+
+```bash
+MASTER_KEY=<openssl rand -hex 32>
+CREDENTIAL_KEY=<openssl rand -hex 32>   # M6 搜索源凭证加密；缺省时带凭证的写操作 503（fail-closed）
 ```
 
 常用命令：
@@ -64,6 +75,13 @@ pnpm --filter worker exec wrangler kv namespace create SESSIONS
 # 3. 配置主密钥（用于后续版本敏感凭证的 AES-256-GCM 加密；M1 尚无消费方，为后续版本预留）
 pnpm --filter worker exec wrangler secret put MASTER_KEY
 
+# 3b. M6：创建搜索抓取队列（wrangler.toml 的 producer/consumer 均指向它）
+pnpm --filter worker exec wrangler queues create search-fetch
+
+# 3c. M6：配置搜索源凭证加密主密钥（32 字节 hex，如 openssl rand -hex 32；
+#     缺省时带凭证的搜索源写入以 503 encryption_not_configured 失败）
+pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY
+
 # 4. 应用远程迁移
 pnpm --filter worker exec wrangler d1 migrations apply DB --remote
 
@@ -71,7 +89,7 @@ pnpm --filter worker exec wrangler d1 migrations apply DB --remote
 pnpm --filter web build && pnpm --filter worker deploy
 ```
 
-> 也可以改用 `packages/worker/scripts/deploy.sh` 一步执行第 4–5 步（需先完成 1–3 的资源创建与回填）。
+> 也可以改用 `packages/worker/scripts/deploy.sh` 一步执行第 4–5 步（需先完成 1–3c 的资源创建与回填）。
 
 ### CI/CD
 
@@ -173,6 +191,27 @@ query,product_id,title,category,image_url,price,rank,attrs
 | `relevance_threshold` | metrics | `max(1, levels−2)` | Precision/MRR 的相关线，须小于 levels |
 | （compare 口径） | compare | 固定 exp + frequency + 默认阈值 | 保证跨轮可比，不开放参数 |
 
+## M6 功能清单
+
+搜索源接入：把"导文件建轮次"升级为"配一次连接器、建轮次自动抓召回"。抓取轮次与文件导入轮次同权进入标注闭环——复用检测、双人盲评、仲裁、指标报表全链路一致（与文件导入共用同一 `persistQueryResults` 落库语义）。
+
+- **搜索源管理**：`POST/GET/PATCH/DELETE /api/projects/:id/search-sources`（tenant_admin / project_manager）——名称、类型（`generic` / `elasticsearch` / `solr`）、endpoint、`auth_config`、请求模板与响应映射；源被任一轮次引用时删除返回 409 `source_in_use`；`GET /api/search-source-templates` 返回三套预置模板（登录即可读，前端建源表单按类型预填）
+- **连接器配置**（`request_tpl` + `response_map`，建/改源时即经 zod 校验）：
+  - `request_tpl`：`method`（GET/POST）、`path`（拼在 endpoint 之后，变量值做 URL 路径编码，含 `?`/`#` 的查询文本不会逃逸出路径段）、`headers`、`query_params`（URLSearchParams 编码）、`body`（仅 POST）。占位符：`{{query}}`（原始查询文本）、`{{query_json}}`（JSON 转义、无外围引号——JSON body 必须用它，含 `"`/`\` 的查询不会破坏 body）、`{{size}}`（Top-N）、`{{offset}}`（恒 0，M6 不翻页）
+  - `response_map`：`items` 指向结果数组，`fields` 逐字段映射（`product_id` 必填，`title`/`category`/`image_url`/`price`/`attrs` 可选）。路径语法为**最小 JSONPath 子集**：`$` 根、`.key`、`[n]`、`[*]`（数组展开）、`['key']`；语法非法在建源时即 400，路径存在但取不到值一律为 null（`product_id` 为空的行跳过）。结果按 `product_id` 去重（保留首次出现），rank = 去重后序号；数字/布尔标量转字符串，对象/数组为 null
+  - 请求 10s 超时；错误分 `invalid_config` / `fetch_failed` / `http_error` / `invalid_json` / `mapping_error` 五类，错误消息中的凭证一律替换为 `[redacted]`
+- **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次——`{ok:true, count, sample:前3条}` 或 `{ok:false, error:{code, message}}`（两种结果均 HTTP 200）；消息已脱敏，原样透传
+- **凭证加密**：`auth_config: {type: none|header|query, name, value}`——header/query 类型的 value 以 AES-256-GCM 加密后落库（`enc:v1:<base64(iv)>:<base64(ct+tag)>`），主密钥来自 `CREDENTIAL_KEY`（32 字节 hex 64 字符或 base64 44 字符）；**未配置密钥时带凭证的写入 503 `encryption_not_configured`（fail-closed）**。API 响应永远只回脱敏值（`value: "••••"`，连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文，提供新值则重加密；抓取时内存解密——密钥与明文不落 D1、不落日志、不进错误消息
+- **建轮次自动抓取**：`POST /api/projects/:id/rounds` 带 `search_source_id`（可配 `top_n`，默认 20、上限 100）→ 轮次以 `collecting` 状态创建，为项目查询库每条 query 建一行 fetch_jobs 并投递一条队列消息（先行后消息，消费者永远不会看到无 job 行的消息）；查询库为空 409 `no_queries`（否则零 job 零消息的轮次会永远停在 collecting）；collecting 轮次拒绝文件导入与启动（均 409 `round_collecting`），两路数据不混轮
+- **队列拓扑与重试语义**：`search-fetch` 队列（wrangler.toml 声明 producer/consumer，max_batch_size 10、max_retries 3）。消费者逐消息：幂等跳过已决 job（at-least-once 投递不会重复落库）→ 解密凭证 → 连接器抓取 → 落快照与比对对 → 标记 success/failed（attempts+1，错误落 fetch_jobs.error、已脱敏）。**每条消息都 ack**——重试状态在 fetch_jobs 行而非队列重投；单 query 失败只影响自己（部分失败），attempts≥3 永久 failed。**轮次 pending job 清零时**消费者统一跑一次 M3 复用检测并把轮次翻回 `draft`（全部失败也会翻，失败在进度里可见）；`POST /api/rounds/:id/fetch/retry`（collecting/draft 可调用）把 failed job 重置为 pending（attempts 归零、错误清空）并重投消息，轮次随之回到 collecting 直至再清零
+- **进度可见**：`GET /api/rounds/:id/progress` 新增 `fetch` 块（`total/pending/success/failed`；文件导入轮次恒为 null），复用统计沿用 M3 `reuse` 块——抓取轮次建完即可见 `reused`/`fresh_judged`/`invalidated_pending` 三分类
+- **前端**：搜索源管理页 `/projects/:id/search-sources`（模板预填的建源表单、连接测试、编辑/删除）；建轮次向导可选"搜索源 + Top-N"或沿用文件导入；轮次详情 collecting 期间轮询展示抓取进度（success/failed 计数）并提供失败重试入口
+
+### 部署注意（M6）
+
+- 队列 `search-fetch` 需先创建（部署节第 3b 步），否则 wrangler deploy 会因绑定缺失失败
+- `CREDENTIAL_KEY` 用 `wrangler secret put` 配置（部署节第 3c 步），本地开发放 `packages/worker/.dev.vars`（模板见 `.dev.vars.example`）；轮换密钥会使存量密文不可解密（test 端点报 `credential_error`），需重新录入各源凭证
+
 ## 已知限制
 
 - 标注任务无过期重派机制，领取后长期未交会一直占用名额。
@@ -189,6 +228,11 @@ query,product_id,title,category,image_url,price,rank,attrs
 - by_category / by_query_type 分桶只聚合 NDCG；Precision/MRR 的分桶下钻留待需要时再加。
 - `@cloudflare/vitest-pool-workers` 包已更名（`@cloudflare/vitest-plugin`），测试运行时有弃用警告，待后续升级。
 - Element Plus 目前全量引入，未做按需加载优化。
+- 搜索抓取不翻页：`{{offset}}` 恒 0，只抓 Top-N 一页结果；需要更深召回时调大 `top_n`（上限 100）。
+- 响应映射是最小 JSONPath 子集（`.key` / `[n]` / `[*]` / `['key']`），不支持过滤器、递归下降、并集等完整语法；复杂响应结构需先用文件导入兜底或后续换映射库。
+- fetch job attempts≥3 即永久 failed：无死信队列、无自动告警，需人工 `fetch/retry` 复活（队列消费指标的 Cron 告警属 M8）。
+- retry 端点"先重置 job 行、再投队列消息"两步之间崩溃会让 pending job 无消息可消费、轮次停在 collecting（搁浅窗口，见 docs/backlog.md）；建轮次同理（行先消息后的顺序保证消费者不见空消息，但崩溃仍可能留下未投递的 job）。
+- collecting 轮次与文件导入互斥（import/start 均 409）：想混合两路数据需等抓取完成后另建轮次。
 
 ## 目录结构
 
