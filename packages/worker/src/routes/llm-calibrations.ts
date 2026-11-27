@@ -13,7 +13,7 @@
 //   product was never snapped), expected/llm grades, correct, reason,
 //   status, error.
 
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -154,7 +154,7 @@ async function latestSnapshotTitles(
   return new Map([...latest].map(([productId, snap]) => [productId, snap.title]));
 }
 
-/** GET / — the project's calibration runs, oldest first, joined with the
+/** GET / — the project's calibration runs, newest first, joined with the
  *  config name for per-model comparison. Readable by PM/admin (the run
  *  reasons and model comparison are management data, like the golden bank). */
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
@@ -171,7 +171,7 @@ app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
     .from(llmCalibrationRuns)
     .innerJoin(llmConfigs, eq(llmCalibrationRuns.llmConfigId, llmConfigs.id))
     .where(eq(llmCalibrationRuns.projectId, projectId))
-    .orderBy(asc(llmCalibrationRuns.createdAt), asc(llmCalibrationRuns.id));
+    .orderBy(desc(llmCalibrationRuns.createdAt), desc(llmCalibrationRuns.id));
   const aggregates = await runAggregates(
     db,
     rows.map((r) => r.run.id),

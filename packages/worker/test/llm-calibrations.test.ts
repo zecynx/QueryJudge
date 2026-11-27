@@ -143,7 +143,7 @@ async function seedGoldenTask(
 async function seedRun(
   projectId: string,
   configId: string,
-  opts: { status?: "running" | "done"; model?: string } = {},
+  opts: { status?: "running" | "done"; model?: string; createdAt?: Date } = {},
 ): Promise<string> {
   const id = crypto.randomUUID();
   await db.insert(llmCalibrationRuns).values({
@@ -153,6 +153,7 @@ async function seedRun(
     status: opts.status ?? "running",
     promptVersion: 1,
     model: opts.model ?? "gpt-test",
+    ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
   });
   return id;
 }
@@ -625,6 +626,24 @@ describe("golden calibration (real queue)", () => {
     };
     expect(body.run).toMatchObject({ id: runId, total: 0, accuracy: null });
     expect(body.items).toEqual([]);
+  });
+
+  it("lists runs newest-first", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const older = await seedRun(projectId, cid, {
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    const newer = await seedRun(projectId, cid, {
+      createdAt: new Date(),
+    });
+
+    const list = await api(runsPath(projectId), { cookie: adminCookie });
+    expect(list.status).toBe(200);
+    const { runs } = (await list.json()) as {
+      runs: Array<{ id: string; created_at: string }>;
+    };
+    expect(runs.map((r) => r.id)).toEqual([newer, older]);
   });
 
   it("enforces auth, roles and tenancy on all three endpoints", async () => {
