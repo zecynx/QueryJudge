@@ -5,6 +5,10 @@ import {
   queue as searchFetchQueue,
   type FetchMessageBody,
 } from "./judging/fetch-consumer";
+import {
+  queue as llmAnnotateQueue,
+  type LlmMessageBody,
+} from "./llm/annotate-consumer";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
@@ -62,19 +66,25 @@ app.route("/api", arbitrationRoutes);
 // M6/M7: queue consumers live outside the Hono app — Workers dispatch queue
 // events to the exported `queue` handler, which routes by queue name.
 // search-fetch keeps its M6 consumer (src/judging/fetch-consumer.ts);
-// llm-annotate gets a no-op ack consumer so Task 4's enqueue hooks can
-// deliver — Task 5 replaces it with the real annotate consumer.
+// llm-annotate is served by the M7 annotate consumer
+// (src/llm/annotate-consumer.ts). Dispatch is explicit per queue: an
+// unknown queue is acked (no infinite redelivery) and logged — it never
+// falls through to a real consumer.
 export { app };
 export default {
   fetch: app.fetch,
   queue: async (batch, env) => {
-    if (batch.queue === "llm-annotate") {
-      // No-op until Task 5: acknowledge so messages are not redelivered.
-      for (const message of batch.messages) {
-        message.ack();
-      }
+    if (batch.queue === "search-fetch") {
+      await searchFetchQueue.queue(batch as MessageBatch<FetchMessageBody>, env);
       return;
     }
-    await searchFetchQueue.queue(batch as MessageBatch<FetchMessageBody>, env);
+    if (batch.queue === "llm-annotate") {
+      await llmAnnotateQueue.queue(batch as MessageBatch<LlmMessageBody>, env);
+      return;
+    }
+    console.error(`unknown queue: ${batch.queue}`);
+    for (const message of batch.messages) {
+      message.ack();
+    }
   },
 } satisfies ExportedHandler<Env>;

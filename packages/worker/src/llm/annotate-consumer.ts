@@ -1,0 +1,377 @@
+// LLM annotation queue consumer (M7 Task 5).
+//
+// Wired to the LLM_ANNOTATE queue in wrangler.toml; index.ts forwards the
+// exported `queue` handler by batch.queue. Each pair message is
+// `{ kind: 'pair', round_id, pair_id, llm_config_id, job_id }` and
+// corresponds to one llm_jobs row created by enqueueLlmJobs (Task 4).
+//
+// Per pair message (mirrors the M6 fetch consumer's error semantics):
+//   1. Idempotency: a job already success/failed is acknowledged and
+//      skipped — queue redelivery must not double-vote. A success job
+//      re-attempts the (idempotent) vote resolution so a systemic failure
+//      after the vote insert cannot strand the pair.
+//   2. Business failures — LLM call errors, a disabled/deleted config
+//      (llm_config_unavailable), missing CREDENTIAL_KEY with a stored api
+//      key (encryption_not_configured), missing data — increment attempts,
+//      mark the job failed with a sanitized error, and ACK: the job row IS
+//      the retry state (no queue redelivery; Task 7's retry endpoint resets
+//      the row). A pending job whose attempts already reached the cap is
+//      permanently failed without another LLM call.
+//   3. Systemic/infrastructure failures (D1 errors inside the bookkeeping —
+//      markJob, resolvePairVotes, syncRoundStatus) escape processMessage and
+//      are handed back to the queue via message.retry().
+//   4. On success the vote is written with a conditional INSERT … SELECT
+//      (only while the pair is still pending/rating and no llm vote from
+//      this config exists), the job is marked success, and the shared
+//      resolvePairVotes + syncRoundStatus run — the same convergence the
+//      human submit path uses.
+//
+// Golden messages `{ kind: 'golden', run_id, golden_task_id }` are
+// acknowledged and skipped until Task 8 implements calibration; unknown
+// kinds are acked with a warning. API keys never reach the error column:
+// LlmError messages are credential-sanitized by the provider, and
+// credential/decryption failures are replaced with fixed strings.
+
+import { eq, sql } from "drizzle-orm";
+import {
+  CredentialError,
+  decryptCredential,
+  loadCredentialKey,
+} from "../crypto/credentials";
+import { createDb } from "../db/client";
+import {
+  evalRounds,
+  llmConfigs,
+  llmJobs,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+} from "../db/schema";
+import type { Env } from "../env";
+import { parseLevels } from "../judging/grading";
+import { syncRoundStatus } from "../judging/round-status";
+import { resolvePairVotes } from "../judging/votes";
+import type { LlmPairMessageBody } from "./enqueue";
+import {
+  annotateWithOpenAI,
+  annotateWithWorkersAI,
+  LlmError,
+} from "./provider";
+import { buildAnnotateVars, renderPrompt } from "./prompt";
+
+type Db = ReturnType<typeof createDb>;
+
+/** Schema-level retry policy (see llm_jobs in db/schema-judging.ts): a job
+ *  whose attempts reach the cap is permanently failed — the consumer refuses
+ *  to run it even if its status was manually reset to pending. */
+export const MAX_LLM_ATTEMPTS = 3;
+
+// ---------------------------------------------------------------------------
+// fetch injection (same seam style as routes/search-sources.ts)
+// ---------------------------------------------------------------------------
+
+let fetchImpl: typeof fetch = fetch;
+
+/** Test-only seam: replaces the fetch used for openai_compatible calls.
+ *  Pass null to restore the global fetch. */
+export function setLlmFetchImpl(impl: typeof fetch | null): void {
+  fetchImpl = impl ?? fetch;
+}
+
+// ---------------------------------------------------------------------------
+// batch types (structural — no @cloudflare/workers-types dependency needed
+// at import time; index.ts passes the real MessageBatch through)
+// ---------------------------------------------------------------------------
+
+export type LlmMessageBody =
+  | LlmPairMessageBody
+  | { kind: "golden"; run_id: string; golden_task_id: string };
+
+export interface LlmMessage {
+  readonly body: LlmMessageBody;
+  ack(): void;
+  retry(): void;
+}
+
+export interface LlmBatch {
+  readonly messages: readonly LlmMessage[];
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+function parseJsonColumn(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Stores a credential-free error message on the job row. LlmError messages
+ *  are already sanitized by the provider (same policy as the search
+ *  connector); credential failures are replaced with a fixed string. */
+function sanitizedErrorMessage(error: unknown): string {
+  if (error instanceof LlmError) return error.message;
+  if (error instanceof CredentialError) {
+    return "Credential could not be decrypted or key is not configured";
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.slice(0, 500);
+}
+
+async function markJob(
+  db: Db,
+  jobId: string,
+  status: "success" | "failed",
+  attempts: number,
+  error: string | null,
+): Promise<void> {
+  await db
+    .update(llmJobs)
+    .set({ status, attempts, error, updatedAt: new Date() })
+    .where(eq(llmJobs.id, jobId));
+}
+
+// ---------------------------------------------------------------------------
+// message processing
+// ---------------------------------------------------------------------------
+
+/** Runs the annotation for one job: loads the config and pair context,
+ *  renders the prompt, calls the provider, and writes the vote with a
+ *  conditional INSERT. Returns the vote, or null when the pair already left
+ *  (pending, rating) — a success skip that must not call the LLM again.
+ *  Throws business errors (recorded on the job row by the caller). */
+async function annotatePair(
+  db: Db,
+  env: Env,
+  job: typeof llmJobs.$inferSelect,
+): Promise<{ grade: number; reason: string } | null> {
+  const configRows = await db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.id, job.llmConfigId))
+    .limit(1);
+  const config = configRows[0];
+  // A config retired (disabled or deleted) between enqueue and consumption
+  // is a business failure, never a crash.
+  if (!config || config.enabled !== 1) {
+    throw new Error("llm_config_unavailable");
+  }
+
+  const ctxRows = await db
+    .select({
+      pair: pairs,
+      snapshot: productSnapshots,
+      query: queries,
+      project: projects,
+    })
+    .from(pairs)
+    .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+    .innerJoin(queries, eq(pairs.queryId, queries.id))
+    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+    .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+    .where(eq(pairs.id, job.pairId))
+    .limit(1);
+  const ctx = ctxRows[0];
+  if (!ctx) throw new Error("pair not found");
+  // The pair was resolved (or invalidated) while the job waited — the vote
+  // is moot. Success skip: no LLM call, no vote, no resolution.
+  if (ctx.pair.status !== "pending" && ctx.pair.status !== "rating") {
+    return null;
+  }
+
+  const levels = parseLevels(ctx.project.gradingConfig);
+  const maxGrade = levels - 1;
+  const prompt = renderPrompt(
+    config.promptTemplate,
+    buildAnnotateVars({
+      query: ctx.query.text,
+      product: {
+        title: ctx.snapshot.title,
+        category: ctx.snapshot.category,
+        price: ctx.snapshot.price,
+        attrs: parseJsonColumn(ctx.snapshot.attrs),
+      },
+      levels,
+    }),
+  );
+
+  let result: { grade: number; reason: string };
+  if (config.provider === "workers_ai") {
+    result = await annotateWithWorkersAI(env.AI, config.model, prompt, maxGrade);
+  } else {
+    // Unreachable through the API (create/patch enforce endpoint), but a
+    // hand-edited row must fail as a business error, not a crash.
+    if (config.endpoint === null) {
+      throw new Error("llm_config_unavailable");
+    }
+    let apiKey: string | null = null;
+    if (config.apiKey !== null) {
+      const key = await loadCredentialKey(env);
+      if (!key) {
+        throw new Error("encryption_not_configured");
+      }
+      apiKey = await decryptCredential(key, config.apiKey);
+    }
+    result = await annotateWithOpenAI(
+      { endpoint: config.endpoint, model: config.model, apiKey },
+      prompt,
+      maxGrade,
+      fetchImpl,
+    );
+  }
+
+  // Conditional vote insert (idempotent redelivery): the vote lands only
+  // while the pair is still pending/rating and no llm vote from this config
+  // exists. The guard observes the same pre-transition state as the insert,
+  // so a redelivery or a pair resolved mid-flight writes nothing.
+  // Column list is explicit (id, pair_id, assignment_id, source, grade,
+  // reason, judge_id, llm_config_id, created_at) — llm votes carry no
+  // assignment/judge.
+  await db.run(sql`
+    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, judge_id, llm_config_id, created_at)
+    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, NULL, ${job.llmConfigId}, unixepoch()
+    FROM "pairs"
+    WHERE id = ${job.pairId} AND status IN ('pending', 'rating')
+      AND NOT EXISTS (
+        SELECT 1 FROM "judgments"
+        WHERE pair_id = ${job.pairId} AND source = 'llm' AND llm_config_id = ${job.llmConfigId}
+      )
+  `);
+  return result;
+}
+
+async function processPairMessage(
+  env: Env,
+  db: Db,
+  body: LlmPairMessageBody,
+): Promise<void> {
+  const jobRows = await db
+    .select()
+    .from(llmJobs)
+    .where(eq(llmJobs.id, body.job_id))
+    .limit(1);
+  const job = jobRows[0];
+  if (!job) return; // unknown job — nothing to do, ack via caller
+  if (job.status !== "pending") {
+    // Idempotent redelivery — the annotation is not repeated. A success job
+    // re-attempts the vote resolution: a systemic failure after the vote
+    // insert (job already success, pair stuck rating) is exactly the
+    // scenario queue redelivery must recover. Both calls are idempotent.
+    if (job.status === "success") {
+      const resolution = await resolvePairVotes(db, job.pairId);
+      if (resolution !== "waiting") {
+        await syncRoundStatus(db, job.roundId);
+      }
+    }
+    return;
+  }
+
+  // A pending job that already hit the attempt cap (e.g. manually reset by
+  // mistake) is permanently failed without another LLM call.
+  if (job.attempts >= MAX_LLM_ATTEMPTS) {
+    await markJob(
+      db,
+      job.id,
+      "failed",
+      job.attempts,
+      `LLM annotation attempts exhausted (${MAX_LLM_ATTEMPTS})`,
+    );
+    return;
+  }
+
+  const attempts = job.attempts + 1;
+
+  // Phase 1: the annotation work. Business failures (LLM call errors,
+  // disabled config, missing data) are caught and recorded on the job row.
+  let vote: { grade: number; reason: string } | null = null;
+  let failure: string | null = null;
+  try {
+    vote = await annotatePair(db, env, job);
+  } catch (error) {
+    failure = sanitizedErrorMessage(error);
+  }
+
+  // Phase 2: bookkeeping. Systemic failures here (D1 blips inside markJob /
+  // resolvePairVotes / syncRoundStatus) escape to the caller, which hands
+  // the message back to the queue via retry().
+  if (failure !== null) {
+    await markJob(db, job.id, "failed", attempts, failure);
+    return;
+  }
+  // The job is marked success BEFORE the resolution runs: if the resolution
+  // then fails systemically, redelivery sees a success job and re-attempts
+  // only the (idempotent) resolution — never a second LLM call.
+  await markJob(db, job.id, "success", attempts, null);
+  if (vote === null) return; // pair already resolved — nothing to converge
+  const resolution = await resolvePairVotes(db, job.pairId);
+  if (resolution !== "waiting") {
+    await syncRoundStatus(db, job.roundId);
+  }
+}
+
+async function processMessage(
+  env: Env,
+  db: Db,
+  body: LlmMessageBody,
+): Promise<void> {
+  const kind = (body as { kind?: unknown }).kind;
+  if (kind === "pair") {
+    await processPairMessage(env, db, body as LlmPairMessageBody);
+    return;
+  }
+  if (kind === "golden") {
+    // Task 8 implements calibration items; until then acknowledge and skip.
+    return;
+  }
+  console.warn("llm consumer: unknown message kind", kind);
+}
+
+// ---------------------------------------------------------------------------
+// exported entry points
+// ---------------------------------------------------------------------------
+
+/** Processes one llm-annotate batch. Message-level (business) outcomes are
+ *  recorded on the llm_jobs row and acked — the job row is the retry state.
+ *  Systemic/infrastructure failures escape processMessage and are handed
+ *  back to the queue via retry(): redelivery covers transient outages, and
+ *  jobs left pending after the queue exhausts max_retries are rescued by
+ *  the annotate/retry endpoint's stale-pending sweep (Task 7). */
+export async function handleLlmBatch(
+  env: Env,
+  batch: LlmBatch,
+): Promise<void> {
+  const db = createDb(env);
+  for (const message of batch.messages) {
+    try {
+      await processMessage(env, db, message.body);
+    } catch (error) {
+      // processMessage catches its own business failures; anything reaching
+      // this guard is systemic (e.g. D1 unavailable inside markJob or the
+      // vote resolution). Do NOT ack: retry() redelivers the message so a
+      // transient outage cannot strand the job, and the batch continues
+      // with the next message.
+      console.error("llm consumer: message processing failed", error);
+      if (typeof message.retry === "function") {
+        message.retry();
+      } else {
+        // Structural mocks that never expected a retry: fail loudly rather
+        // than silently dropping the message.
+        throw error;
+      }
+      continue;
+    }
+    message.ack();
+  }
+}
+
+/** Cloudflare Worker queue handler — bound in index.ts. */
+export const queue = {
+  async queue(batch: MessageBatch<LlmMessageBody>, env: Env): Promise<void> {
+    await handleLlmBatch(env, batch);
+  },
+};

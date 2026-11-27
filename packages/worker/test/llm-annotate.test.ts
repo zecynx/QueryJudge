@@ -1,0 +1,842 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { and, eq } from "drizzle-orm";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSession } from "../src/auth/session";
+import { encryptCredential } from "../src/crypto/credentials";
+import { createDb, type DrizzleDb } from "../src/db/client";
+import {
+  assignments,
+  evalRounds,
+  goldLabels,
+  judgments,
+  llmConfigs,
+  llmJobs,
+  memberships,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  users,
+  type MembershipRole,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+import { queryHash } from "../src/judging/fingerprint";
+import {
+  handleLlmBatch,
+  setLlmFetchImpl,
+  type LlmBatch,
+  type LlmMessageBody,
+} from "../src/llm/annotate-consumer";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      CREDENTIAL_KEY?: string;
+      LLM_ANNOTATE?: Queue;
+      AI?: Ai;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+const HEX_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+let db: DrizzleDb;
+let tenantId = "";
+let adminCookie = "";
+
+// ---------------------------------------------------------------------------
+// seeding helpers
+// ---------------------------------------------------------------------------
+
+function api(
+  path: string,
+  init: RequestInit & { cookie?: string } = {},
+): Promise<Response> {
+  const { cookie, ...rest } = init;
+  return SELF.fetch(`${BASE}${path}`, {
+    ...rest,
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { cookie } : {}),
+    },
+  });
+}
+
+/** Creates a project (under the admin's tenant) plus one query. Every test
+ *  uses its own project so gold labels, arbitration queues, and pairs never
+ *  leak across tests. */
+async function seedProject(): Promise<{ projectId: string; queryId: string }> {
+  const res = await api("/api/projects", {
+    method: "POST",
+    cookie: adminCookie,
+    body: JSON.stringify({ name: `P-${crypto.randomUUID()}` }),
+  });
+  expect(res.status).toBe(201);
+  const projectId = ((await res.json()) as { id: string }).id;
+  const queryId = crypto.randomUUID();
+  await db.insert(queries).values({
+    id: queryId,
+    projectId,
+    text: "coffee maker",
+    hash: queryHash("coffee maker"),
+  });
+  return { projectId, queryId };
+}
+
+async function makeLlmConfig(
+  projectId: string,
+  overrides: Partial<typeof llmConfigs.$inferInsert> = {},
+): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(llmConfigs).values({
+    id,
+    projectId,
+    name: "judge",
+    provider: "openai_compatible",
+    endpoint: "https://llm.example.com/v1",
+    model: "gpt-test",
+    promptTemplate: "查询：{{query}} 商品：{{title}} 评分：{{grading}}",
+    promptVersion: 1,
+    ...overrides,
+  });
+  return id;
+}
+
+/** Creates a round with the given judging config and imports the products
+ *  (one pair per product, all under the project's single query). */
+async function createRoundWithImport(
+  projectId: string,
+  judging: { mode: string; llm_config_ids: string[] },
+  products: Array<[string, string]>,
+): Promise<string> {
+  const res = await api(`/api/projects/${projectId}/rounds`, {
+    method: "POST",
+    cookie: adminCookie,
+    body: JSON.stringify({ name: `R-${crypto.randomUUID()}`, judging }),
+  });
+  expect(res.status).toBe(201);
+  const roundId = ((await res.json()) as { round: { id: string } }).round.id;
+  const lines = products.map(
+    ([pid, title], i) =>
+      `coffee maker,${pid},${title},kitchen,http://img/${pid}.jpg,10,${i + 1}`,
+  );
+  const imported = await api(`/api/rounds/${roundId}/import-results`, {
+    method: "POST",
+    cookie: adminCookie,
+    body: JSON.stringify({
+      format: "csv",
+      content: `query,product_id,title,category,image_url,price,rank\n${lines.join("\n")}\n`,
+    }),
+  });
+  expect(imported.status).toBe(201);
+  return roundId;
+}
+
+/** Directly seeds a round + pair + llm_job (no queue messages) for the
+ *  deterministic consumer tests. */
+async function seedPairJob(
+  opts: {
+    config?: Partial<typeof llmConfigs.$inferInsert>;
+    pairStatus?: (typeof pairs.$inferSelect)["status"];
+    jobStatus?: "pending" | "success" | "failed";
+    jobAttempts?: number;
+  } = {},
+): Promise<{
+  projectId: string;
+  queryId: string;
+  roundId: string;
+  pairId: string;
+  jobId: string;
+  configId: string;
+  productId: string;
+}> {
+  const { projectId, queryId } = await seedProject();
+  const configId = await makeLlmConfig(projectId, opts.config);
+  const roundId = crypto.randomUUID();
+  await db.insert(evalRounds).values({
+    id: roundId,
+    projectId,
+    name: "direct-round",
+    status: "rating",
+    config: JSON.stringify({
+      judging: { mode: "human_llm", llm_config_ids: [configId] },
+    }),
+  });
+  const productId = `dp-${crypto.randomUUID()}`;
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId,
+    productId,
+    title: "Direct Product",
+    category: "kitchen",
+    fingerprint: `fp-${productId}`,
+    roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId,
+    queryId,
+    productId,
+    snapshotId,
+    rank: 1,
+    status: opts.pairStatus ?? "pending",
+    humanVotesRequired: 1,
+  });
+  const jobId = crypto.randomUUID();
+  await db.insert(llmJobs).values({
+    id: jobId,
+    roundId,
+    pairId,
+    llmConfigId: configId,
+    status: opts.jobStatus ?? "pending",
+    attempts: opts.jobAttempts ?? 0,
+    promptVersion: 1,
+  });
+  return { projectId, queryId, roundId, pairId, jobId, configId, productId };
+}
+
+async function makeCookie(
+  role: MembershipRole,
+): Promise<{ cookie: string; userId: string }> {
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    tenantId,
+    email: `${userId}@example.com`,
+    name: "U",
+    passwordHash: "unused",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId,
+    role,
+  });
+  const token = await createSession(env.SESSIONS, { userId, tenantId });
+  return { cookie: `re_session=${token}`, userId };
+}
+
+async function seedAssignment(pairId: string, userId: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(assignments).values({ id, pairId, userId, seq: 1 });
+  return id;
+}
+
+// ---------------------------------------------------------------------------
+// assertions helpers
+// ---------------------------------------------------------------------------
+
+function roundPairs(roundId: string) {
+  return db.select().from(pairs).where(eq(pairs.roundId, roundId));
+}
+
+async function pairStatus(pairId: string): Promise<string> {
+  const rows = await db
+    .select({ status: pairs.status })
+    .from(pairs)
+    .where(eq(pairs.id, pairId));
+  return rows[0]?.status;
+}
+
+function votesOf(pairId: string) {
+  return db.select().from(judgments).where(eq(judgments.pairId, pairId));
+}
+
+async function jobOf(jobId: string) {
+  const rows = await db.select().from(llmJobs).where(eq(llmJobs.id, jobId));
+  return rows[0];
+}
+
+function jobsOf(roundId: string) {
+  return db.select().from(llmJobs).where(eq(llmJobs.roundId, roundId));
+}
+
+function activeLabels(projectId: string, queryId: string, productId: string) {
+  return db
+    .select()
+    .from(goldLabels)
+    .where(
+      and(
+        eq(goldLabels.projectId, projectId),
+        eq(goldLabels.queryId, queryId),
+        eq(goldLabels.productId, productId),
+        eq(goldLabels.active, 1),
+      ),
+    );
+}
+
+async function waitFor(
+  cond: () => Promise<boolean>,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cond()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("waitFor timed out");
+}
+
+// ---------------------------------------------------------------------------
+// mock batch / llm fetch stub
+// ---------------------------------------------------------------------------
+
+function messageLabel(body: LlmMessageBody): string {
+  if (body.kind === "pair") return body.job_id;
+  if (body.kind === "golden") return body.golden_task_id;
+  return "unknown";
+}
+
+function mockBatch(bodies: LlmMessageBody[]) {
+  const acked: string[] = [];
+  const retried: string[] = [];
+  const batch: LlmBatch = {
+    messages: bodies.map((body) => ({
+      body,
+      ack: () => acked.push(messageLabel(body)),
+      retry: () => retried.push(messageLabel(body)),
+    })),
+  };
+  return { batch, acked, retried };
+}
+
+function pairMessage(seed: {
+  roundId: string;
+  pairId: string;
+  configId: string;
+  jobId: string;
+}): LlmMessageBody {
+  return {
+    kind: "pair",
+    round_id: seed.roundId,
+    pair_id: seed.pairId,
+    llm_config_id: seed.configId,
+    job_id: seed.jobId,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+interface LlmCall {
+  url: string;
+  body: { model: string; messages: Array<{ role: string; content: string }> };
+  headers: Record<string, string>;
+}
+
+/** Installs an LLM fetch stub. `handler` receives the parsed chat-completions
+ *  request body and returns either the annotation (wrapped into a chat
+ *  payload) or a raw Response for failure injection. */
+function stubLlmFetch(
+  handler: (body: LlmCall["body"]) => { grade: number; reason: string } | Response,
+): { calls: LlmCall[] } {
+  const calls: LlmCall[] = [];
+  setLlmFetchImpl(async (input, init) => {
+    const body = JSON.parse(String(init?.body)) as LlmCall["body"];
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({ url: String(input), body, headers });
+    const out = handler(body);
+    if (out instanceof Response) return out;
+    return jsonResponse({
+      choices: [{ message: { content: JSON.stringify(out) } }],
+    });
+  });
+  return { calls };
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  db = createDb(env as Env);
+  env.CREDENTIAL_KEY = HEX_KEY;
+
+  const res = await SELF.fetch(`${BASE}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "admin@example.com",
+      name: "Admin",
+      password: "password123",
+    }),
+  });
+  expect(res.status).toBe(200);
+  adminCookie = res.headers.get("set-cookie")!.split(";")[0];
+  const adminRows = await db
+    .select({ tenantId: users.tenantId })
+    .from(users)
+    .where(eq(users.email, "admin@example.com"));
+  tenantId = adminRows[0].tenantId;
+});
+
+afterEach(() => {
+  setLlmFetchImpl(null);
+  env.CREDENTIAL_KEY = HEX_KEY;
+  delete env.AI;
+});
+
+// ---------------------------------------------------------------------------
+// end-to-end: real queue dispatch (miniflare flushes ~1s after enqueue)
+// ---------------------------------------------------------------------------
+
+describe("llm-annotate consumer (real queue)", () => {
+  it("human_llm round: pending pairs receive llm votes through the real queue", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "部分相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [
+        ["e2e1-p1", "Product One"],
+        ["e2e1-p2", "Product Two"],
+      ],
+    );
+
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 2 && jobs.every((j) => j.status === "success");
+    });
+
+    const roundPairRows = await roundPairs(roundId);
+    expect(roundPairRows).toHaveLength(2);
+    for (const pair of roundPairRows) {
+      // One llm vote in — the pair waits for its single human vote.
+      expect(pair.status).toBe("rating");
+      const votes = await votesOf(pair.id);
+      expect(votes).toHaveLength(1);
+      expect(votes[0]).toMatchObject({
+        source: "llm",
+        grade: 2,
+        reason: "部分相关",
+        llmConfigId: cid,
+        assignmentId: null,
+        judgeId: null,
+      });
+    }
+    expect(calls).toHaveLength(2);
+    // The rendered prompt carries the query and the product title.
+    expect(calls[0].body.messages[0].content).toContain("coffee maker");
+    expect(calls[0].url).toBe("https://llm.example.com/v1/chat/completions");
+  });
+
+  it("llm vote first, then an agreeing human submit finalizes gold source='human_llm'", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["e2e2-p1", "Product T2"]],
+    );
+    const [pair] = await roundPairs(roundId);
+
+    await waitFor(async () => (await pairStatus(pair.id)) === "rating");
+
+    const rater = await makeCookie("rater");
+    const assignmentId = await seedAssignment(pair.id, rater.userId);
+    const res = await api(`/api/tasks/${assignmentId}/submit`, {
+      method: "POST",
+      cookie: rater.cookie,
+      body: JSON.stringify({ grade: 3 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: "agreed" });
+
+    expect(await pairStatus(pair.id)).toBe("finalized");
+    const labels = await activeLabels(projectId, queryId, "e2e2-p1");
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, source: "human_llm" });
+  });
+
+  it("human submit first (recorded), then the arriving llm vote finalizes the pair", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["e2e3-p1", "Product T3"]],
+    );
+    const [pair] = await roundPairs(roundId);
+
+    // The llm message flushes ~1s after enqueue; the human vote lands first.
+    const rater = await makeCookie("rater");
+    const assignmentId = await seedAssignment(pair.id, rater.userId);
+    const res = await api(`/api/tasks/${assignmentId}/submit`, {
+      method: "POST",
+      cookie: rater.cookie,
+      body: JSON.stringify({ grade: 3 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: "recorded" });
+    expect(await pairStatus(pair.id)).toBe("rating");
+
+    await waitFor(async () => (await pairStatus(pair.id)) === "finalized");
+    const labels = await activeLabels(projectId, queryId, "e2e3-p1");
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, source: "human_llm" });
+    const votes = await votesOf(pair.id);
+    expect(votes).toHaveLength(2);
+    expect(new Set(votes.map((v) => v.source))).toEqual(
+      new Set(["human", "llm"]),
+    );
+  });
+
+  it("llm_panel: two agreeing llm votes finalize automatically with gold source='llm'", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cidA = await makeLlmConfig(projectId, { name: "model-a", model: "model-a" });
+    const cidB = await makeLlmConfig(projectId, { name: "model-b", model: "model-b" });
+    stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+      [["e2e4-p1", "Product T4"]],
+    );
+    const [pair] = await roundPairs(roundId);
+
+    await waitFor(async () => (await pairStatus(pair.id)) === "finalized");
+
+    const labels = await activeLabels(projectId, queryId, "e2e4-p1");
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 2, source: "llm" });
+    const votes = await votesOf(pair.id);
+    expect(votes).toHaveLength(2);
+    expect(votes.every((v) => v.source === "llm")).toBe(true);
+    expect(new Set(votes.map((v) => v.llmConfigId))).toEqual(
+      new Set([cidA, cidB]),
+    );
+  });
+
+  it("llm_panel: disagreeing llm votes arbitrate with two anonymous llm ballots", async () => {
+    const { projectId } = await seedProject();
+    const cidA = await makeLlmConfig(projectId, { name: "model-a", model: "model-a" });
+    const cidB = await makeLlmConfig(projectId, { name: "model-b", model: "model-b" });
+    stubLlmFetch((body) =>
+      body.model === "model-a"
+        ? { grade: 1, reason: "边缘相关" }
+        : { grade: 3, reason: "完全相关" },
+    );
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+      [["e2e5-p1", "Product T5"]],
+    );
+    const [pair] = await roundPairs(roundId);
+
+    await waitFor(async () => (await pairStatus(pair.id)) === "arbitration");
+
+    const res = await api(`/api/projects/${projectId}/arbitration/next`, {
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      case: {
+        pair_id: string;
+        judgments: Array<Record<string, unknown>>;
+      } | null;
+    };
+    expect(body.case?.pair_id).toBe(pair.id);
+    expect(body.case?.judgments).toHaveLength(2);
+    expect(body.case!.judgments.map((j) => j.grade).sort()).toEqual([1, 3]);
+    // Blind ballots: A/B labels, no judge or assignment identifiers.
+    expect(new Set(body.case!.judgments.map((j) => j.label))).toEqual(
+      new Set(["A", "B"]),
+    );
+    for (const ballot of body.case!.judgments) {
+      expect(Object.keys(ballot).sort()).toEqual(["grade", "label", "reason"]);
+    }
+  });
+
+  it("disagreeing human and llm votes go to arbitration with one ballot each", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["e2e6-p1", "Product T6"]],
+    );
+    const [pair] = await roundPairs(roundId);
+
+    await waitFor(async () => (await pairStatus(pair.id)) === "rating");
+
+    const rater = await makeCookie("rater");
+    const assignmentId = await seedAssignment(pair.id, rater.userId);
+    const res = await api(`/api/tasks/${assignmentId}/submit`, {
+      method: "POST",
+      cookie: rater.cookie,
+      body: JSON.stringify({ grade: 1, reason: "不相关" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: "to_arbitration" });
+    expect(await pairStatus(pair.id)).toBe("arbitration");
+
+    const arb = await api(`/api/projects/${projectId}/arbitration/next`, {
+      cookie: adminCookie,
+    });
+    expect(arb.status).toBe(200);
+    const body = (await arb.json()) as {
+      case: { pair_id: string; judgments: Array<{ grade: number }> } | null;
+    };
+    expect(body.case?.pair_id).toBe(pair.id);
+    expect(body.case?.judgments.map((j) => j.grade).sort()).toEqual([1, 3]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// direct batch processing (deterministic)
+// ---------------------------------------------------------------------------
+
+describe("handleLlmBatch", () => {
+  it("writes the llm vote and moves the pair to rating", async () => {
+    const seed = await seedPairJob();
+    const { calls } = stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(retried).toEqual([]);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    const votes = await votesOf(seed.pairId);
+    expect(votes).toHaveLength(1);
+    expect(votes[0]).toMatchObject({
+      source: "llm",
+      grade: 3,
+      reason: "完全相关",
+      llmConfigId: seed.configId,
+      assignmentId: null,
+      judgeId: null,
+    });
+    expect(await pairStatus(seed.pairId)).toBe("rating");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.messages[0].content).toContain("coffee maker");
+    expect(calls[0].body.messages[0].content).toContain("Direct Product");
+  });
+
+  it("is idempotent on message redelivery: exactly one llm vote", async () => {
+    const seed = await seedPairJob();
+    stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const message = pairMessage(seed);
+
+    await handleLlmBatch(env as Env, mockBatch([message]).batch);
+    const second = mockBatch([message]);
+    await handleLlmBatch(env as Env, second.batch);
+
+    expect(second.acked).toEqual([seed.jobId]);
+    expect(second.retried).toEqual([]);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    const job = await jobOf(seed.jobId);
+    expect(job.attempts).toBe(1); // not incremented by the redelivery
+  });
+
+  it("marks a business error (HTTP 500) failed with attempts=1 and acks", async () => {
+    const seed = await seedPairJob();
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(retried).toEqual([]); // outcome lives on the job row; no redelivery
+    const job = await jobOf(seed.jobId);
+    expect(job.status).toBe("failed");
+    expect(job.attempts).toBe(1);
+    expect(job.error).toContain("HTTP 500");
+    expect(await votesOf(seed.pairId)).toHaveLength(0);
+    expect(await pairStatus(seed.pairId)).toBe("pending");
+  });
+
+  it("fails the job llm_config_unavailable when the config is disabled", async () => {
+    const seed = await seedPairJob({ config: { enabled: 0 } });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(retried).toEqual([]);
+    expect(calls).toEqual([]); // the LLM is never called
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "llm_config_unavailable",
+    });
+  });
+
+  it("marks the job success without an LLM call when the pair is already resolved", async () => {
+    const seed = await seedPairJob({ pairStatus: "finalized" });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    const { batch, acked } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(calls).toEqual([]);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    expect(await votesOf(seed.pairId)).toHaveLength(0);
+  });
+
+  it("permanently fails a pending job at the attempt cap without calling the LLM", async () => {
+    const seed = await seedPairJob({ jobAttempts: 3 });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    const { batch, acked } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(calls).toEqual([]);
+    const job = await jobOf(seed.jobId);
+    expect(job.status).toBe("failed");
+    expect(job.attempts).toBe(3);
+    expect(job.error).toContain("exhausted");
+  });
+
+  it("fails encryption_not_configured when CREDENTIAL_KEY is missing but the config has an api key", async () => {
+    const seed = await seedPairJob({ config: { apiKey: "enc:v1:AAAA:BBBB" } });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const envNoKey = { ...env, CREDENTIAL_KEY: undefined } as Env;
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(envNoKey, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(retried).toEqual([]);
+    expect(calls).toEqual([]);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      error: "encryption_not_configured",
+    });
+  });
+
+  it("decrypts the config api key and sends it as a Bearer header", async () => {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(HEX_KEY.match(/.{2}/g)!.map((h) => parseInt(h, 16))),
+      { name: "AES-GCM" },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const secret = "llm-secret-key-123";
+    const seed = await seedPairJob({
+      config: { apiKey: await encryptCredential(key, secret) },
+    });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    const { batch, acked } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].headers["Authorization"]).toBe(`Bearer ${secret}`);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+  });
+
+  it("annotates workers_ai configs through the AI binding", async () => {
+    const seed = await seedPairJob({
+      config: { provider: "workers_ai", endpoint: null, model: "@cf/test/model" },
+    });
+    const aiCalls: Array<{ model: unknown; options: unknown }> = [];
+    env.AI = {
+      run: async (model: unknown, options: unknown) => {
+        aiCalls.push({ model, options });
+        return { response: '{"grade": 2, "reason": "相关"}' };
+      },
+    } as unknown as Ai;
+
+    const { batch, acked } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.jobId]);
+    expect(aiCalls).toHaveLength(1);
+    expect(aiCalls[0].model).toBe("@cf/test/model");
+    const votes = await votesOf(seed.pairId);
+    expect(votes).toHaveLength(1);
+    expect(votes[0]).toMatchObject({
+      source: "llm",
+      grade: 2,
+      llmConfigId: seed.configId,
+    });
+  });
+
+  it("acks messages for unknown jobs without side effects", async () => {
+    const { batch, acked } = mockBatch([
+      {
+        kind: "pair",
+        round_id: crypto.randomUUID(),
+        pair_id: crypto.randomUUID(),
+        llm_config_id: crypto.randomUUID(),
+        job_id: crypto.randomUUID(),
+      },
+    ]);
+    await handleLlmBatch(env as Env, batch);
+    expect(acked).toHaveLength(1);
+  });
+
+  it("acks golden messages (Task 8) and unknown kinds with a warning", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { batch, acked } = mockBatch([
+      {
+        kind: "golden",
+        run_id: crypto.randomUUID(),
+        golden_task_id: crypto.randomUUID(),
+      },
+      { kind: "bogus" } as unknown as LlmMessageBody,
+    ]);
+    await handleLlmBatch(env as Env, batch);
+    expect(acked).toHaveLength(2);
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("retries (not acks) the message on systemic D1 errors and leaves the job pending", async () => {
+    const seed = await seedPairJob();
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    // Simulate a D1 outage: every statement prepare throws.
+    const brokenDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "prepare") {
+          return () => {
+            throw new Error("D1_ERROR: disk I/O error");
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+
+    expect(acked).toEqual([]);
+    expect(retried).toEqual([seed.jobId]);
+    expect(errorSpy).toHaveBeenCalled();
+    // The job row is untouched: not marked failed, no attempt recorded,
+    // never called — recoverable by redelivery.
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "pending", attempts: 0, error: null });
+    expect(calls).toEqual([]);
+    errorSpy.mockRestore();
+  });
+});
