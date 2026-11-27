@@ -204,9 +204,15 @@ app.post(
           queryId: q.id,
         });
       }
-      for (const q of queryRows) {
-        await searchFetch.send({ round_id: round.id, query_id: q.id });
-      }
+      // One sendBatch for the whole query set narrows the row→message
+      // window to a single dispatch (per-message sends could crash
+      // mid-loop; any jobs still stranded are rescued by fetch/retry's
+      // stale-pending sweep).
+      await searchFetch.sendBatch(
+        queryRows.map((q) => ({
+          body: { round_id: round.id, query_id: q.id },
+        })),
+      );
 
       return c.json({ round: serializeRound(round) }, 201);
     }
@@ -592,9 +598,11 @@ app.post(
         .set({ status: "collecting" })
         .where(eq(evalRounds.id, roundId));
     }
-    for (const job of retryable) {
-      await searchFetch.send({ round_id: roundId, query_id: job.queryId });
-    }
+    await searchFetch.sendBatch(
+      retryable.map((job) => ({
+        body: { round_id: roundId, query_id: job.queryId },
+      })),
+    );
 
     return c.json({ retried: retryable.length });
   },
