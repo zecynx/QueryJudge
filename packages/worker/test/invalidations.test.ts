@@ -268,8 +268,11 @@ async function insertSnapshotRows(rows: Array<typeof productSnapshots.$inferInse
 }
 
 async function insertPairRows(rows: Array<typeof pairs.$inferInsert>) {
-  for (let i = 0; i < rows.length; i += 9) {
-    await db.insert(pairs).values(rows.slice(i, i + 9));
+  // 8 rows per chunk: drizzle inlines column defaults, so every insert
+  // carries all 12 pairs columns — 8 × 12 = 96 stays under D1's
+  // 100-bound-variable cap (9 × 12 = 108 would not).
+  for (let i = 0; i < rows.length; i += 8) {
+    await db.insert(pairs).values(rows.slice(i, i + 8));
   }
 }
 

@@ -13,6 +13,10 @@ import {
   goldenTasks,
   goldLabels,
   judgments,
+  llmCalibrationItems,
+  llmCalibrationRuns,
+  llmConfigs,
+  llmJobs,
   pairs,
   productSnapshots,
   projects,
@@ -814,5 +818,421 @@ describe("judging schema", () => {
       .from(evalRounds)
       .where(eq(evalRounds.id, roundId));
     expect(row[0].status).toBe("collecting");
+  });
+
+  it("inserts and reads back llm_configs, calibration runs/items, and llm_jobs rows", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+
+    // openai_compatible config with an encrypted key.
+    const configId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: configId,
+      projectId,
+      name: "GPT-4o mini",
+      provider: "openai_compatible",
+      endpoint: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      apiKey: "enc:v1:iv:ciphertext",
+      promptTemplate: "请评估 {{query}}",
+    });
+    const configRow = await db
+      .select()
+      .from(llmConfigs)
+      .where(eq(llmConfigs.id, configId));
+    expect(configRow[0]).toMatchObject({
+      id: configId,
+      projectId,
+      name: "GPT-4o mini",
+      provider: "openai_compatible",
+      endpoint: "https://api.openai.com/v1",
+      model: "gpt-4o-mini",
+      apiKey: "enc:v1:iv:ciphertext",
+      enabled: 1,
+      promptTemplate: "请评估 {{query}}",
+      promptVersion: 1,
+    });
+    expect(configRow[0].createdAt).toBeInstanceOf(Date);
+    expect(configRow[0].updatedAt).toBeInstanceOf(Date);
+
+    // workers_ai config: endpoint/api_key stay null.
+    const workersConfigId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: workersConfigId,
+      projectId,
+      name: "Llama",
+      provider: "workers_ai",
+      model: "@cf/meta/llama-3.1-8b-instruct",
+      promptTemplate: "tpl",
+    });
+    const workersRow = await db
+      .select()
+      .from(llmConfigs)
+      .where(eq(llmConfigs.id, workersConfigId));
+    expect(workersRow[0]).toMatchObject({
+      provider: "workers_ai",
+      endpoint: null,
+      apiKey: null,
+      enabled: 1,
+      promptVersion: 1,
+    });
+
+    // Calibration run (status default 'running') + item (default 'pending').
+    const goldenTaskId = crypto.randomUUID();
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "p1",
+      grade: 3,
+      rationale: "r",
+    });
+    const runId = crypto.randomUUID();
+    await db.insert(llmCalibrationRuns).values({
+      id: runId,
+      projectId,
+      llmConfigId: configId,
+      promptVersion: 1,
+      model: "gpt-4o-mini",
+    });
+    const runRow = await db
+      .select()
+      .from(llmCalibrationRuns)
+      .where(eq(llmCalibrationRuns.id, runId));
+    expect(runRow[0]).toMatchObject({
+      id: runId,
+      projectId,
+      llmConfigId: configId,
+      status: "running",
+      promptVersion: 1,
+      model: "gpt-4o-mini",
+    });
+    expect(runRow[0].createdAt).toBeInstanceOf(Date);
+    expect(runRow[0].updatedAt).toBeInstanceOf(Date);
+
+    const itemId = crypto.randomUUID();
+    await db.insert(llmCalibrationItems).values({
+      id: itemId,
+      runId,
+      goldenTaskId,
+      expectedGrade: 3,
+    });
+    const itemRow = await db
+      .select()
+      .from(llmCalibrationItems)
+      .where(eq(llmCalibrationItems.id, itemId));
+    expect(itemRow[0]).toMatchObject({
+      id: itemId,
+      runId,
+      goldenTaskId,
+      status: "pending",
+      attempts: 0,
+      expectedGrade: 3,
+      llmGrade: null,
+      correct: null,
+      reason: null,
+      error: null,
+    });
+    // Consumer writes the model's answer back.
+    await db
+      .update(llmCalibrationItems)
+      .set({ status: "done", llmGrade: 3, correct: 1, reason: "完全匹配" })
+      .where(eq(llmCalibrationItems.id, itemId));
+    const doneItem = await db
+      .select()
+      .from(llmCalibrationItems)
+      .where(eq(llmCalibrationItems.id, itemId));
+    expect(doneItem[0]).toMatchObject({
+      status: "done",
+      llmGrade: 3,
+      correct: 1,
+      reason: "完全匹配",
+    });
+
+    // llm_jobs row with defaults, then a failure write.
+    const jobId = crypto.randomUUID();
+    await db.insert(llmJobs).values({
+      id: jobId,
+      roundId,
+      pairId,
+      llmConfigId: configId,
+      promptVersion: 1,
+    });
+    const jobRow = await db
+      .select()
+      .from(llmJobs)
+      .where(eq(llmJobs.id, jobId));
+    expect(jobRow[0]).toMatchObject({
+      id: jobId,
+      roundId,
+      pairId,
+      llmConfigId: configId,
+      status: "pending",
+      attempts: 0,
+      error: null,
+      promptVersion: 1,
+    });
+    expect(jobRow[0].createdAt).toBeInstanceOf(Date);
+    expect(jobRow[0].updatedAt).toBeInstanceOf(Date);
+    await db
+      .update(llmJobs)
+      .set({ status: "failed", attempts: 3, error: "http_error: 502" })
+      .where(eq(llmJobs.id, jobId));
+    const failedJob = await db
+      .select()
+      .from(llmJobs)
+      .where(eq(llmJobs.id, jobId));
+    expect(failedJob[0]).toMatchObject({
+      status: "failed",
+      attempts: 3,
+      error: "http_error: 502",
+    });
+  });
+
+  it("enforces unique (round_id, pair_id, llm_config_id) on llm_jobs", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const configId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: configId,
+      projectId,
+      name: "cfg",
+      provider: "workers_ai",
+      model: "m",
+      promptTemplate: "tpl",
+    });
+    const insert = () =>
+      db.insert(llmJobs).values({
+        id: crypto.randomUUID(),
+        roundId,
+        pairId,
+        llmConfigId: configId,
+        promptVersion: 1,
+      });
+    await insert();
+    await expect(insert()).rejects.toThrow();
+  });
+
+  it("enforces unique (run_id, golden_task_id) on llm_calibration_items", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const goldenTaskId = crypto.randomUUID();
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "p1",
+      grade: 3,
+      rationale: "r",
+    });
+    const configId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: configId,
+      projectId,
+      name: "cfg",
+      provider: "workers_ai",
+      model: "m",
+      promptTemplate: "tpl",
+    });
+    const runId = crypto.randomUUID();
+    await db.insert(llmCalibrationRuns).values({
+      id: runId,
+      projectId,
+      llmConfigId: configId,
+      promptVersion: 1,
+      model: "m",
+    });
+    const insert = () =>
+      db.insert(llmCalibrationItems).values({
+        id: crypto.randomUUID(),
+        runId,
+        goldenTaskId,
+        expectedGrade: 3,
+      });
+    await insert();
+    await expect(insert()).rejects.toThrow();
+  });
+
+  it("accepts 'llm' as a judgments source with llm_config_id attribution", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const configId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: configId,
+      projectId,
+      name: "cfg",
+      provider: "openai_compatible",
+      endpoint: "https://api.example.com/v1",
+      model: "m",
+      promptTemplate: "tpl",
+    });
+
+    // LLM vote: judge_id is NULL, llm_config_id records the producer.
+    const llmJudgmentId = crypto.randomUUID();
+    await db.insert(judgments).values({
+      id: llmJudgmentId,
+      pairId,
+      source: "llm",
+      grade: 2,
+      reason: "模型理由",
+      judgeId: null,
+      llmConfigId: configId,
+    });
+    const llmRow = await db
+      .select()
+      .from(judgments)
+      .where(eq(judgments.id, llmJudgmentId));
+    expect(llmRow[0]).toMatchObject({
+      source: "llm",
+      grade: 2,
+      reason: "模型理由",
+      judgeId: null,
+      llmConfigId: configId,
+    });
+
+    // Human votes keep llm_config_id NULL.
+    const humanJudgmentId = crypto.randomUUID();
+    await db.insert(judgments).values({
+      id: humanJudgmentId,
+      pairId,
+      source: "human",
+      grade: 2,
+      judgeId: userId,
+    });
+    const humanRow = await db
+      .select()
+      .from(judgments)
+      .where(eq(judgments.id, humanJudgmentId));
+    expect(humanRow[0].llmConfigId).toBeNull();
+  });
+
+  it("pairs.human_votes_required defaults to 2 and accepts explicit values", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const defaultRow = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.id, pairId));
+    expect(defaultRow[0].humanVotesRequired).toBe(2);
+
+    const snapshot2Id = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshot2Id,
+      projectId,
+      productId: "p2",
+      title: "T2",
+      fingerprint: "fp2",
+      roundId,
+    });
+    const pair2Id = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pair2Id,
+      roundId,
+      queryId,
+      productId: "p2",
+      snapshotId: snapshot2Id,
+      rank: 2,
+      humanVotesRequired: 1,
+    });
+    const explicitRow = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.id, pair2Id));
+    expect(explicitRow[0].humanVotesRequired).toBe(1);
   });
 });

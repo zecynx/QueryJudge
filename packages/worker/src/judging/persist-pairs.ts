@@ -56,8 +56,10 @@ export interface SnapshotSeed {
   attrs: Record<string, unknown> | string | null;
 }
 
-// Snapshots carry 10 columns and pairs 7, so 9 rows per chunk keeps both
-// inserts under D1's 100-bound-variable cap regardless of table.
+// 9 rows per chunk keeps both inserts under D1's 100-bound-variable cap:
+// drizzle inlines column defaults, so snapshot inserts emit 11 columns
+// (10 provided + captured_at) and pair inserts 10 (7 provided + reuse_flag,
+// skip_reuse_detection, human_votes_required) — 9 × 11 = 99 at most.
 const INSERT_CHUNK_SIZE = 9;
 
 /**

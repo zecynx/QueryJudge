@@ -140,7 +140,10 @@ export function mrrAtK(
 
 interface JudgmentRow {
   id: string;
-  source: "human" | "arbitration" | "reused" | "resample";
+  // 'llm' (M7) is part of the column enum but does not participate in grade
+  // resolution yet — the filters below ignore it (LLM-aware resolution
+  // lands with the coverage task).
+  source: "human" | "arbitration" | "reused" | "resample" | "llm";
   grade: number;
   createdAt: Date;
 }

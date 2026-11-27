@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  index,
   integer,
   sqliteTable,
   text,
@@ -104,4 +105,96 @@ export const searchSources = sqliteTable("search_sources", {
   updatedAt: updatedAt(),
 });
 
+// M7: an LLM judge configuration bound to a project (multiple per project,
+// so the project_id index is NOT unique). api_key stores the credential
+// encrypted at rest ("enc:v1:…", same scheme as search_sources.auth_config —
+// see src/crypto/credentials.ts); null for workers_ai configs and keyless
+// endpoints. prompt_version increments automatically whenever
+// prompt_template changes (the PATCH route enforces this); llm_jobs and
+// calibration runs snapshot it at creation time.
+export const llmConfigs = sqliteTable(
+  "llm_configs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id),
+    name: text("name").notNull(),
+    provider: text("provider", {
+      enum: ["openai_compatible", "workers_ai"],
+    }).notNull(),
+    // Nullable: openai_compatible requires an endpoint (route-level zod);
+    // workers_ai runs against the AI binding and stores none.
+    endpoint: text("endpoint"),
+    model: text("model").notNull(),
+    apiKey: text("api_key"),
+    enabled: integer("enabled").notNull().default(1),
+    promptTemplate: text("prompt_template").notNull(),
+    promptVersion: integer("prompt_version").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("llm_configs_project_id_idx").on(t.projectId)],
+);
+
+// M7: one calibration run per (config, trigger) — scores the config against
+// the project's active golden tasks to support model selection (§6.3).
+// model and prompt_version are snapshots so later config edits do not
+// rewrite history.
+export const llmCalibrationRuns = sqliteTable("llm_calibration_runs", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id),
+  llmConfigId: text("llm_config_id")
+    .notNull()
+    .references(() => llmConfigs.id),
+  status: text("status", { enum: ["running", "done"] })
+    .notNull()
+    .default("running"),
+  promptVersion: integer("prompt_version").notNull(),
+  model: text("model").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+// M7: one item per golden task in a calibration run. attempts counts
+// consumption failures — TS-level semantics like fetch_jobs, no DB
+// constraint. llm_grade/correct/reason stay null until the consumer writes
+// the model's answer back.
+export const llmCalibrationItems = sqliteTable(
+  "llm_calibration_items",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => llmCalibrationRuns.id),
+    goldenTaskId: text("golden_task_id")
+      .notNull()
+      .references(() => goldenTasks.id),
+    status: text("status", { enum: ["pending", "done", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    expectedGrade: integer("expected_grade").notNull(),
+    llmGrade: integer("llm_grade"),
+    correct: integer("correct"),
+    reason: text("reason"),
+    error: text("error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("llm_calibration_items_run_id_golden_task_id_unique").on(
+      t.runId,
+      t.goldenTaskId,
+    ),
+  ],
+);
+
 export * from "./schema-judging";
+
+// Referenced in a lazy `.references(() => …)` callback above; importing from
+// ./schema-judging (which this file re-exports) is safe because access is
+// deferred — the same pattern schema-judging.ts uses for ./schema.
+import { goldenTasks } from "./schema-judging";

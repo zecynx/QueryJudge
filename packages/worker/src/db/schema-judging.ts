@@ -122,6 +122,11 @@ export const pairs = sqliteTable(
     // A PM's rejudge decision is durable: later imports into the same draft
     // must not send this pair back through automatic invalidation detection.
     skipReuseDetection: integer("skip_reuse_detection").notNull().default(0),
+    // M7: human votes this pair needs before it can finalize — 1 in
+    // human_llm rounds, 2 otherwise (including llm_panel, so a failed pair
+    // can be demoted back to full double-rating). Default 2 keeps pre-M7
+    // rows naturally equivalent.
+    humanVotesRequired: integer("human_votes_required").notNull().default(2),
   },
   (t) => [
     uniqueIndex("pairs_round_id_query_id_product_id_unique").on(
@@ -181,14 +186,19 @@ export const judgments = sqliteTable(
       .references(() => pairs.id),
     assignmentId: text("assignment_id").references(() => assignments.id),
     // 'reused' (M3) marks judgments written by automatic label reuse;
-    // 'resample' (M4) marks re-grades from QC resampling.
+    // 'resample' (M4) marks re-grades from QC resampling;
+    // 'llm' (M7) marks votes cast by an LLM judge.
     // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
     source: text("source", {
-      enum: ["human", "arbitration", "reused", "resample"],
+      enum: ["human", "arbitration", "reused", "resample", "llm"],
     }).notNull(),
     grade: integer("grade").notNull(),
     reason: text("reason"),
     judgeId: text("judge_id").references(() => users.id),
+    // M7: set on source='llm' votes to record which config produced them;
+    // null on human/arbitration/reused/resample rows. A real FK (not plain
+    // text) so a config still referenced by judgments cannot be deleted.
+    llmConfigId: text("llm_config_id").references(() => llmConfigs.id),
     createdAt: createdAt(),
   },
   (t) => [index("judgments_pair_id_idx").on(t.pairId)],
@@ -324,6 +334,42 @@ export const fetchJobs = sqliteTable(
   (t) => [uniqueIndex("fetch_jobs_round_id_query_id_unique").on(t.roundId, t.queryId)],
 );
 
+// M7: one row per (round, pair, llm config) annotation vote. attempts counts
+// consumption failures; attempts >= 3 marks the job permanently failed —
+// TS-level semantics, no DB constraint. Manual retry resets attempts/status.
+// prompt_version snapshots the config's template version at enqueue time so
+// later prompt edits do not rewrite in-flight work.
+export const llmJobs = sqliteTable(
+  "llm_jobs",
+  {
+    id: text("id").primaryKey(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => evalRounds.id),
+    pairId: text("pair_id")
+      .notNull()
+      .references(() => pairs.id),
+    llmConfigId: text("llm_config_id")
+      .notNull()
+      .references(() => llmConfigs.id),
+    status: text("status", { enum: ["pending", "success", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    promptVersion: integer("prompt_version").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("llm_jobs_round_id_pair_id_llm_config_id_unique").on(
+      t.roundId,
+      t.pairId,
+      t.llmConfigId,
+    ),
+  ],
+);
+
 export const resampleRecords = sqliteTable("resample_records", {
   id: text("id").primaryKey(),
   roundId: text("round_id")
@@ -340,4 +386,4 @@ export const resampleRecords = sqliteTable("resample_records", {
 
 // Referenced in lazy `.references(() => …)` callbacks above; importing from
 // ./schema (which re-exports this file) is safe because access is deferred.
-import { projects, searchSources, users } from "./schema";
+import { llmConfigs, projects, searchSources, users } from "./schema";

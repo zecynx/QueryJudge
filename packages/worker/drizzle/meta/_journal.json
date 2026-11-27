@@ -57,6 +57,13 @@
       "when": 1795765199421,
       "tag": "0007_dapper_devos",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795795610632,
+      "tag": "0008_llm_judge",
+      "breakpoints": true
     }
   ]
 }
