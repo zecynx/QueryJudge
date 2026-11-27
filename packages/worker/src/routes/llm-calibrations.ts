@@ -13,7 +13,7 @@
 //   product was never snapped), expected/llm grades, correct, reason,
 //   status, error.
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -25,6 +25,7 @@ import {
   projects,
   queries,
 } from "../db/schema";
+import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -35,6 +36,8 @@ type Run = typeof llmCalibrationRuns.$inferSelect;
 // golden.ts.
 const PRODUCT_ID_CHUNK_SIZE = 90;
 const RUN_ID_CHUNK_SIZE = 90;
+// Queue sendBatch accepts at most 100 messages per call.
+const RETRY_SEND_CHUNK_SIZE = 100;
 
 const app = new Hono<TenantAppEnv>();
 
@@ -182,6 +185,96 @@ app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
     ),
   });
 });
+
+/** POST /:rid/retry — recover a running calibration whose queue dispatch or
+ * consumption was interrupted. Failed items and pending items stranded past
+ * STALE_PENDING_MINUTES are reset (attempts=0, error=null) and redispatched.
+ * The queue check happens before any reset so a missing binding cannot make
+ * the run less recoverable. A done run is immutable (409 run_not_retryable). */
+app.post(
+  "/:rid/retry",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const rid = c.req.param("rid") ?? "";
+    const tenantId = c.get("tenantId");
+
+    if (!(await findOwningProject(db, projectId, tenantId))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const runRows = await db
+      .select({ id: llmCalibrationRuns.id, status: llmCalibrationRuns.status })
+      .from(llmCalibrationRuns)
+      .where(
+        and(
+          eq(llmCalibrationRuns.id, rid),
+          eq(llmCalibrationRuns.projectId, projectId),
+        ),
+      )
+      .limit(1);
+    const run = runRows[0];
+    if (!run) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (run.status === "done") {
+      return c.json({ error: "run_not_retryable" }, 409);
+    }
+
+    const staleBefore = new Date(Date.now() - STALE_PENDING_MINUTES * 60_000);
+    const retryable = await db
+      .select({
+        id: llmCalibrationItems.id,
+        goldenTaskId: llmCalibrationItems.goldenTaskId,
+      })
+      .from(llmCalibrationItems)
+      .where(
+        and(
+          eq(llmCalibrationItems.runId, rid),
+          or(
+            eq(llmCalibrationItems.status, "failed"),
+            and(
+              eq(llmCalibrationItems.status, "pending"),
+              lt(llmCalibrationItems.updatedAt, staleBefore),
+            ),
+          ),
+        ),
+      );
+    if (retryable.length === 0) {
+      return c.json({ retried: 0 });
+    }
+
+    const queue = c.env.LLM_ANNOTATE;
+    if (!queue) {
+      return c.json({ error: "queue_not_configured" }, 503);
+    }
+
+    const now = new Date();
+    for (const item of retryable) {
+      await db
+        .update(llmCalibrationItems)
+        .set({
+          status: "pending",
+          attempts: 0,
+          error: null,
+          updatedAt: now,
+        })
+        .where(eq(llmCalibrationItems.id, item.id));
+    }
+    const messages = retryable.map((item) => ({
+      body: {
+        kind: "golden" as const,
+        run_id: rid,
+        golden_task_id: item.goldenTaskId,
+      },
+    }));
+    for (let i = 0; i < messages.length; i += RETRY_SEND_CHUNK_SIZE) {
+      await queue.sendBatch(messages.slice(i, i + RETRY_SEND_CHUNK_SIZE));
+    }
+
+    return c.json({ retried: retryable.length });
+  },
+);
 
 /** GET /:rid — one run plus its item detail. A run of another project (or
  *  tenant) is the same 404 as a missing one. */

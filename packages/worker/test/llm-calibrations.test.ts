@@ -658,7 +658,7 @@ describe("golden calibration (real queue)", () => {
     expect(runs.map((r) => r.id)).toEqual([newer, older]);
   });
 
-  it("enforces auth, roles and tenancy on all three endpoints", async () => {
+  it("enforces auth, roles and tenancy on all four endpoints", async () => {
     const { projectId, queryId } = await seedProject();
     const cid = await makeLlmConfig(projectId);
     await seedGoldenTask(projectId, queryId, { grade: 2 });
@@ -687,6 +687,14 @@ describe("golden calibration (real queue)", () => {
       (await api(`${runsPath(projectId)}/${runId}`, { cookie: rater.cookie }))
         .status,
     ).toBe(403);
+    expect(
+      (
+        await api(`${runsPath(projectId)}/${runId}/retry`, {
+          method: "POST",
+          cookie: rater.cookie,
+        })
+      ).status,
+    ).toBe(403);
 
     // 404 for an unknown config.
     const missing = await api(
@@ -700,6 +708,14 @@ describe("golden calibration (real queue)", () => {
     expect(
       (
         await api(`${runsPath(other.projectId)}/${runId}`, {
+          cookie: adminCookie,
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await api(`${runsPath(other.projectId)}/${runId}/retry`, {
+          method: "POST",
           cookie: adminCookie,
         })
       ).status,
@@ -727,6 +743,104 @@ describe("golden calibration (real queue)", () => {
         })
       ).status,
     ).toBe(404);
+    expect(
+      (
+        await api(`${runsPath(projectId)}/${runId}/retry`, {
+          method: "POST",
+          cookie: outsider.cookie,
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/projects/:id/llm-calibrations/:rid/retry
+// ---------------------------------------------------------------------------
+
+describe("calibration retry", () => {
+  it("rescues a stale pending item and lets the running run finish", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const { taskId } = await seedGoldenTask(projectId, queryId, { grade: 2 });
+    const runId = await seedRun(projectId, cid);
+    const itemId = await seedItem(runId, taskId, {
+      status: "pending",
+      expectedGrade: 2,
+      attempts: 2,
+    });
+    await db
+      .update(llmCalibrationItems)
+      .set({
+        error: "stranded sendBatch",
+        updatedAt: new Date(Date.now() - 11 * 60_000),
+      })
+      .where(eq(llmCalibrationItems.id, itemId));
+    stubLlmFetch(() => ({ grade: 2, reason: "stale item rescued" }));
+
+    const retry = await api(`${runsPath(projectId)}/${runId}/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ retried: 1 });
+
+    await waitFor(async () => (await runOf(runId)).status === "done");
+    expect((await itemsOf(runId))[0]).toMatchObject({
+      status: "done",
+      attempts: 1,
+      llmGrade: 2,
+      correct: 1,
+      reason: "stale item rescued",
+      error: null,
+    });
+  });
+
+  it("retries a failed item successfully with attempts reset", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const { taskId } = await seedGoldenTask(projectId, queryId, { grade: 3 });
+    const runId = await seedRun(projectId, cid);
+    const itemId = await seedItem(runId, taskId, {
+      status: "failed",
+      expectedGrade: 3,
+      attempts: 3,
+    });
+    await db
+      .update(llmCalibrationItems)
+      .set({ error: "HTTP 500" })
+      .where(eq(llmCalibrationItems.id, itemId));
+    stubLlmFetch(() => ({ grade: 3, reason: "failed item rescued" }));
+
+    const retry = await api(`${runsPath(projectId)}/${runId}/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ retried: 1 });
+
+    await waitFor(async () => (await runOf(runId)).status === "done");
+    expect((await itemsOf(runId))[0]).toMatchObject({
+      status: "done",
+      attempts: 1,
+      llmGrade: 3,
+      correct: 1,
+      reason: "failed item rescued",
+      error: null,
+    });
+  });
+
+  it("returns 409 run_not_retryable for a done run", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const runId = await seedRun(projectId, cid, { status: "done" });
+
+    const retry = await api(`${runsPath(projectId)}/${runId}/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toEqual({ error: "run_not_retryable" });
   });
 });
 

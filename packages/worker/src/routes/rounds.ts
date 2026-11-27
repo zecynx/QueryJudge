@@ -24,6 +24,7 @@ import {
 } from "../judging/persist-pairs";
 import { detectReuse } from "../judging/reuse";
 import { syncRoundStatus } from "../judging/round-status";
+import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import {
   enqueueLlmJobs,
   parseRoundJudging,
@@ -37,16 +38,6 @@ type Db = ReturnType<typeof createDb>;
 
 const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
 const MAX_SAMPLES = 20;
-
-/** A pending fetch job whose updated_at is older than this is treated as
- *  stranded by the fetch/retry endpoint: normal consumption resolves a job
- *  within seconds (the connector itself times out at 10s), so a job still
- *  pending after 10 minutes lost its queue message — the send crashed
- *  mid-dispatch, or the queue exhausted max_retries on systemic errors.
- *  Resetting and redispatching such jobs is safe: the consumer skips any
- *  job that left pending in the meantime, and snapshot/pair persistence
- *  dedupes on conflict. */
-const STALE_PENDING_MINUTES = 10;
 
 /** Queue sendBatch accepts at most 100 messages per call (same cap as
  *  enqueue.ts) — a round-wide LLM outage can fail more jobs than that. */
