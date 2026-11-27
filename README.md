@@ -1,6 +1,6 @@
 # 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。
+面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。M5 交付指标报表：轮次 NDCG/Precision/MRR 与覆盖率、版本对比升降榜、可回溯到判定明细的钻取。
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
 
@@ -147,6 +147,32 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **抽样重评与翻案回流**：`POST /api/rounds/:id/resample`（tenant_admin / project_manager，仅 done 轮次，否则 409 `round_not_done`）从本轮新评完结（reuse_flag=0）的比对对中抽 round(×resampleRatio) 对（默认 0.1，至少 1 对、封顶候选数，Fisher–Yates 洗牌），每对派给一名未参与该对判定/仲裁的 qualified 标注员（在办任务少者优先，无合格人选记 skipped）；在途重评未清时重复触发幂等返回 `{ sampled: 0, skipped: 0, already_in_progress: true }`。重评提交写 source='resample' 判定与 resample_records（原判分取提交时的 active 标签）：与标签一致则零副作用；翻案则 pair 回到 arbitration、轮次 done → arbitrating，仲裁终裁走既有 finalizePair 写下一版黄金标签，轮次随之回到 done。重评任务优先于混入派发，响应字段集同样与普通任务一致
 - **前端**：项目新增黄金题库页（`/projects/:id/golden`：录入、从完结比对对收录、下架）与准入考试页（`/projects/:id/exam`：逐题作答、成绩与通过状态）；标注台对 required / suspended 分别展示"去考试"引导与暂停提示；轮次详情页新增 QC 面板（一致率 / Kappa / 黄金正确率 / 熔断名单与事件）与 done 轮次的"抽样重评"触发按钮
 
+## M5 功能清单
+
+指标报表与版本对比：把判定数据变成可比较的指标，且**每个数字都可回溯到判定明细**。
+
+- **轮次指标报表**：`GET /api/rounds/:id/metrics`（tenant_admin / project_manager）。对本轮全部 finalized 比对对实时计算 NDCG@k / Precision@k / MRR@k，输出 overall + by_category + by_query_type 三层聚合（分桶均为频次加权的 NDCG），并附 `graded_pairs` / `total_pairs`（未完结轮次可部分出数）
+- **指标口径**：
+  - 终判解析：最新仲裁判定 > 复用 > 双评一致；`source='resample'` 的重评判定仅作审计、不参与指标
+  - NDCG@k：rank 从 1 开始，DCG = Σ gain/log₂(rank+1)；增益 `gain=exp` 为 2^grade−1（默认），`gain=linear` 为 grade 本身；IDCG 取同一批 rank≤k 判分降序重排的 DCG，**IDCG=0（全部 0 分）时 NDCG 定义为 0**
+  - Precision@k / MRR@k：以 `relevance_threshold` 为相关线（默认 max(1, levels−2)，4 级制下即 2）；Precision 分母为 min(k, 召回数)——短列表不受截断惩罚；MRR 取首个相关结果的倒数排名
+  - 聚合：按 `weight=frequency`（默认，query 频次缺失按 1）或 `weight=none` 加权的算术平均；某 k 无任何贡献 query（空轮次）时聚合为 null；category/query_type 为 null 的 query 不进任何分桶
+- **覆盖率**：响应中的 `coverage` 按定稿来源分桶——`reused`（指纹复用 + 豁免复用）、`human_agreed`（双评一致）、`arbitration`（仲裁定稿），三桶之和等于 `graded_pairs`；外加 `llm_confirmed`（恒为 0，LLM 裁判尚未接入）与 `resample_overturns`（本轮抽样重评中的翻案数，审计口径、不影响前三桶）
+- **版本对比**：`GET /api/rounds/:a/compare/:b?k=10`（同项目两轮，否则 404）。以固定口径（exp 增益 + 频次加权 + 默认阈值）计算两轮 overall NDCG@k 与**逐 query 对比**：per_query 取两轮已评 query 的并集，单侧缺席为 null（不 coerce 为 0），delta = b − a 仅在双侧都有值时存在；排序为 delta 降序在前（升幅榜在顶、降幅榜在尾），无 delta 的行按 query 文本升序
+- **钻取追溯**：`GET /api/rounds/:id/queries/:queryId/judgments`——指标数字 → query → pair → 判定行的回溯链路。返回该 query 在本轮的**完整召回列表**（rank 升序，含未完结对，其 final_grade/final_source 为 null）；final_grade/final_source 与指标端点完全同源（同一 resolveRoundGrades 解析）；judgments 列出该对的全部判定（含 resample 审计行，时间升序，judge_name 已解析，复用判定无判官为 null）；`resample` 块挂载该对在本轮的最新翻案记录（original_grade / regrade / overturned），无则 null
+- **前端**：轮次详情页新增指标报表卡（overall 三指标 + 分类/类型分桶 + 覆盖率条）与轮次对比卡（选择基线轮次 → 升降榜，行内可展开钻取面板查看商品级判定明细）
+
+### 默认参数表
+
+| 参数 | 端点 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `k` | metrics | `5,10,20` | 逗号分隔的正整数列表，去重升序 |
+| `k` | compare | `10` | 单个正整数（对比只算 NDCG@k） |
+| `gain` | metrics | `exp` | `exp` = 2^grade−1；`linear` = grade |
+| `weight` | metrics | `frequency` | `frequency` = query 频次（缺失按 1）；`none` = 等权 |
+| `relevance_threshold` | metrics | `max(1, levels−2)` | Precision/MRR 的相关线，须小于 levels |
+| （compare 口径） | compare | 固定 exp + frequency + 默认阈值 | 保证跨轮可比，不开放参数 |
+
 ## 已知限制
 
 - 标注任务无过期重派机制，领取后长期未交会一直占用名额。
@@ -157,7 +183,10 @@ query,product_id,title,category,image_url,price,rank,attrs
 - 熔断 action=alert 的触发事件不落独立表，QC 面板的 alerts 由作答记录按当前 breaker 配置重放推导；调整配置后历史事件的重放口径随之变化（suspend 记录不受影响）。
 - 黄金题"30 天内不重复"按作答时间简单窗口去重，且考试与任务内作答合并计算（考过的题 30 天内不再混入）。
 - 准入考试不防泄题：题目面向全体应考标注员随机抽取，按内部团队互信假设设计。
-- 翻案/重评记录暂无独立列表 UI：翻案的可观测性由轮次状态回退与仲裁队列覆盖，独立钻取列表列入 M5 bad case 范畴。
+- 翻案/重评记录暂无独立列表 UI：翻案的可观测性由轮次状态回退、仲裁队列与 M5 钻取端点（pair 级 resample 块）覆盖，跨 query 的翻案列表列入后续 bad case 范畴。
+- 指标为请求时实时计算，未落表缓存：规模假设为单轮千级 pair；更大规模或历史快照固化需求出现时再引入 metric_reports 表。
+- compare 的 per_query delta 是"同一 query 在两轮各自召回集上的 NDCG 变化"：两轮商品集可不同（M3 下架/上新语义），delta 读作该 query 的搜索质量变化，不是逐商品 diff。
+- by_category / by_query_type 分桶只聚合 NDCG；Precision/MRR 的分桶下钻留待需要时再加。
 - `@cloudflare/vitest-pool-workers` 包已更名（`@cloudflare/vitest-plugin`），测试运行时有弃用警告，待后续升级。
 - Element Plus 目前全量引入，未做按需加载优化。
 
