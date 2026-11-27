@@ -32,7 +32,7 @@
 2. 增量测评：跨轮次标签复用 + 商品关键信息变更触发的失效检测；
 3. 抽样重评 + 黄金题质检（准入考试与任务内混入）；
 4. 多种搜索系统接入：REST API 连接器（可配置映射）+ 文件导入；
-5. LLM 预标注（可选开关），带与人工对照的校准报表；
+5. LLM 评分员（轮次级可选模式，多 provider/多模型），带按模型的黄金题校准与对比报表；
 6. 标注员/仲裁员绩效报表；
 7. 多租户数据模型（单代码库支持单实例多租户）；
 8. 轮次指标报表：NDCG@k、Precision@k、MRR，版本对比，成本节省量化；
@@ -104,9 +104,9 @@
 - 创建评测轮次时，系统对 query 集逐条调用搜索源，抓取 Top-N（N 项目可配，默认 20）并落库为商品快照；调用走 Queues 异步执行；
 - 文件导入（CSV/JSONL）走 R2 暂存 + 队列解析，与 API 接入产出同构的数据。
 
-### 4.4 LLM 预标注定位
+### 4.4 LLM 评分员定位
 
-**默认关闭、项目级开关**。原因：对开源用户，纯人工模式是最小信任门槛；LLM 质量需要用本系统自身的黄金题校准后才能被信任。Provider 抽象：OpenAI 兼容协议（覆盖国内外主流）+ Cloudflare Workers AI（零配置内置选项）。prompt 模板版本化留痕。
+**LLM 作为正式评分员（Agent），目标是降低人工标注成本**。项目下可挂多个 LLM 配置（各自独立 provider/endpoint/model/api_key/prompt 模板），每个配置视为一名评分员；pair 的"两票制"不变，票的来源可以是人或 LLM。轮次级三模式：`human`（双人，默认）、`human_llm`（1 人 + 1 LLM，省 50% 人力）、`llm_panel`（2 个不同 LLM，一致零人力、分歧进人工盲仲裁）。默认 human——对开源用户，纯人工模式是最小信任门槛；LLM 质量需要用本系统自身的黄金题校准（按配置逐模型考核）与实战仲裁推翻数据证明后才能成为主力，校准与仲裁数据支撑"选取最优模型"的决策。Provider 抽象：OpenAI 兼容协议（覆盖国内外主流）+ Cloudflare Workers AI（零配置内置选项）。prompt 模板版本化留痕。
 
 ---
 
@@ -119,7 +119,7 @@
     └── Project（项目 = 一条业务线/搜索场景）
         ├── 评分体系配置、商品指纹字段配置、派单参数、抽样比例
         ├── SearchSource（可多个）
-        ├── LLMConfig（开关 + provider + prompt 模板版本）
+        ├── LLMConfig（可多个：provider + 模型 + api_key + prompt 模板版本，每个 = 一名 LLM 评分员）
         ├── GoldenTask（黄金题库）
         ├── Query / QuerySet
         ├── ProductSnapshot
@@ -142,16 +142,16 @@ Pair（query × product，某轮次内带排名位置）
   │
   ├─ 命中复用（指纹未变且有权威标签）──→ reused（定稿，来源=复用）
   │
-  ├─ LLM 预标注（开关开启时）──→ pre_annotated（带 LLM 判分与理由）
-  │
-  └─ pending ──派发──► rating（已派 1 人）──► rating2（已派 2 人）
-                              │
-              两人提交后：
-                ├─ 一致 ──► finalized（来源=双评一致；pre_annotated 时来源=人机一致）
-                └─ 分歧 ──► arbitration ──► finalized（来源=仲裁，记录仲裁人/理由/被推翻了谁）
+  └─ pending ──按轮次模式凑票──► 两票齐后：
+        ├─ 一致 ──► finalized（来源=双评一致 human / 人机一致 human_llm / 双机一致 llm）
+        └─ 分歧 ──► arbitration ──► finalized（来源=仲裁，记录仲裁人/理由/被推翻了谁）
+
+票的来源由轮次模式决定（§4.4）：human=2 人；human_llm=1 LLM + 1 人；
+llm_panel=2 LLM。LLM 票由 llm-annotate 队列异步产生；人类票走双盲派单。
+LLM 故障的 pair 可降级为双人（human_votes_required=2）防死锁。
 ```
 
-- **双盲**：标注员只见自己的任务；同一 Pair 两名标注员互不知晓对方判分；同一 Pair 不派给同一人两次；同一人同一轮次内不自评自仲。
+- **双盲**：标注员只见自己的任务；同一 Pair 两名标注员互不知晓对方判分；同一 Pair 不派给同一人两次；同一人同一轮次内不自评自仲。**人机混合同样成立**：人类评分员看不到 LLM 的票，仲裁界面对人/机的票一律匿名（"判定 A / 判定 B"）。
 - **盲仲裁**：仲裁界面展示两个判分和理由，但匿名（"判定 A / 判定 B"）。
 - **定稿即写 GoldLabel**（或更新其版本），所有指标从 GoldLabel 计算。
 
@@ -174,7 +174,7 @@ Pair（query × product，某轮次内带排名位置）
    - **熔断**：连续错 2 题或近 20 题准确率 < 70%（均可配）→ 干预动作可配：仅告警项目经理 / 自动暂停派单。
 2. **双人一致率 + Cohen's Kappa**（测稳度）：批次进行中实时计算，Kappa < 0.6（可配）告警，提示修订标注手册。
 3. **抽样重评**（事后兜底）：批次定稿后按比例（默认 10%）抽样，派给未参与该 pair 初评与仲裁的人重评；产出翻案率（重评结果 ≠ 原权威标签的比例），翻案的 pair 回流仲裁队列终裁。
-- 黄金题库同时作为 **LLM 校准集**：同一基准考人也考模型，支撑"LLM 能否升级为主力"的决策。
+- 黄金题库同时作为 **LLM 校准集**：同一基准考人也考模型，按 LLM 配置逐模型考核（准确率 + 错题明细），支撑"选取最优模型 / LLM 能否升级为主力"的决策。
 
 ### 6.4 绩效
 
@@ -186,7 +186,7 @@ Pair（query × product，某轮次内带排名位置）
 
 - 轮次级：NDCG@5/10/20（默认增益 2^rel−1，可配线性增益）、Precision@k、MRR；支持 query 频次加权与类目/query 类型下钻；
 - 版本对比：两轮次并排，逐 query 指标升降榜（bad case 定位）；
-- 覆盖率报表：本轮判定中 复用 / 新评 / LLM 确认 / 仲裁 的占比——量化节省的标注成本；
+- 覆盖率报表：本轮判定中 复用 / 双评一致 / 人机一致 / 双机一致 / 仲裁 的占比——量化 LLM 节省的标注成本；
 - 全部指标可从判定明细复算，界面支持从指标数字钻取到判定记录。
 
 ---
@@ -200,14 +200,14 @@ Pair（query × product，某轮次内带排名位置）
 | memberships / roles | user_id, tenant_id, role, project_id? | 角色可挂租户级或项目级 |
 | projects | id, tenant_id, name, grading_config(json), fingerprint_fields(json), dispatch_config(json), qc_config(json) | |
 | search_sources | id, project_id, name, type, endpoint, auth_config(json), request_tpl(json), response_map(json) | |
-| llm_configs | id, project_id, enabled, provider, endpoint, model, prompt_template, prompt_version | |
+| llm_configs | id, project_id, name, provider, endpoint, model, api_key(加密), enabled, prompt_template, prompt_version | 每项目可多个；每个配置 = 一名 LLM 评分员 |
 | queries | id, project_id, text, category, query_type, frequency, hash | hash 用于去重 |
 | product_snapshots | id, project_id, product_id, title, category, image_url, price, attrs(json), fingerprint, captured_at, round_id? | 商品快照 |
 | gold_labels | id, project_id, query_id, product_id, grade, version, source, active, superseded_by?, updated_at | 权威标签；变更产生新版本，旧版本留痕 |
-| eval_rounds | id, project_id, name, search_source_id, status(draft/collecting/rating/arbitrating/resampling/done), config(json), created_at | |
-| pairs | id, round_id, query_id, product_id, snapshot_id, rank, status, reuse_flag | |
+| eval_rounds | id, project_id, name, search_source_id, status(draft/collecting/rating/arbitrating/resampling/done), config(json：含判定模式 human/human_llm/llm_panel 与所选 llm_config_ids), created_at | |
+| pairs | id, round_id, query_id, product_id, snapshot_id, rank, status, reuse_flag, human_votes_required | human_votes_required 默认 2，human_llm 模式为 1，LLM 故障降级回升 2 |
 | assignments | id, pair_id, user_id, kind(initial/resample/exam/golden), seq, status(assigned/submitted/expired), assigned_at, submitted_at | 派单；唯一约束防同人同 pair 重复 |
-| judgments | id, pair_id, assignment_id?, source(human/llm/reused/arbitration/resample), grade, reason, judge_id?, created_at | 判定明细 |
+| judgments | id, pair_id, assignment_id?, source(human/llm/reused/arbitration/resample), grade, reason, judge_id?, llm_config_id?, created_at | 判定明细；llm 票经 llm_config_id 溯源模型 |
 | arbitrations | id, pair_id, arbitrator_id, grade, reason, overruled_assignment_ids(json), created_at | |
 | golden_tasks | id, project_id, query_id, product_id, grade, rationale, use_count, active | |
 | golden_results | id, golden_task_id, user_id, assignment_id, grade, correct, context(exam/in_task), created_at | |
@@ -284,7 +284,7 @@ Pair（query × product，某轮次内带排名位置）
 | M4 质控 | 黄金题（考试+混入+熔断）、Kappa 实时计算、抽样重评 | 三层质控指标在报表可见 |
 | M5 报表 | NDCG/Precision/MRR、版本对比、覆盖率、判定钻取 | 指标可回溯到判定明细 |
 | M6 搜索接入 | REST 连接器 + 预置模板 + 队列抓取 | 配置模板后创建轮次自动抓结果 |
-| M7 LLM 预标注 | provider 抽象、预标注流、人机一致报表、黄金题校准 | 开关开启后全流程可用 |
+| M7 LLM 评分员 | 多 LLM 配置 + provider 抽象、human_llm/llm_panel 判定模式、按模型黄金题校准、覆盖率报表 | llm 模式全流程可用、模型可对比选型 |
 | M8 绩效 + 打磨 | 绩效报表、审计、全量导出、开源文档（README/部署/接入指南） | 发布 v1.0.0（开源自部署版） |
 
 ---
@@ -293,7 +293,7 @@ Pair（query × product，某轮次内带排名位置）
 
 1. 评分体系默认 0-3 四级，项目级可配 2-5 档；
 2. 搜索接入走通用 REST 连接器 + 字段映射，不为单一引擎写死适配器；文件导入兜底；
-3. LLM 预标注默认关闭，provider = OpenAI 兼容 + Workers AI；
+3. LLM 作为评分员降低人力成本：轮次默认 human 双人模式，human_llm/llm_panel 可选；provider = OpenAI 兼容 + Workers AI；
 4. Cloudflare 全栈，平台锁定经适配层控制在边缘；不用 Durable Objects；
 5. 多租户行级隔离，体验版多租户 / 自部署默认单租户同一套代码；
 6. 仲裁为盲仲裁（判定人匿名）；
