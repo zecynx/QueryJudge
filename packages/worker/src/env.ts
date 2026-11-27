@@ -14,4 +14,8 @@ export interface Env {
   // Optional in the type so minimal test envs keep compiling — wrangler.toml
   // always binds it and the round-creation route 503s when it is missing.
   SEARCH_FETCH?: Queue<FetchMessageBody>;
+  // M7: optional Workers AI binding for provider 'workers_ai' LLM configs.
+  // Absent (e.g. local dev without the binding) → annotation attempts fail
+  // as business error not_configured, never a crash.
+  AI?: Ai;
 }
