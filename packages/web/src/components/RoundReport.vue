@@ -39,8 +39,9 @@ interface MetricsReport {
   coverage: {
     reused: number;
     human_agreed: number;
+    human_llm: number;
+    llm: number;
     arbitration: number;
-    llm_confirmed: number;
     resample_overturns: number;
   };
 }
@@ -86,7 +87,7 @@ const categoryRows = computed(() => (report.value ? drillRows(report.value.by_ca
 const queryTypeRows = computed(() => (report.value ? drillRows(report.value.by_query_type) : []));
 
 interface CoverageSegment {
-  key: "reused" | "human_agreed" | "arbitration";
+  key: "reused" | "human_agreed" | "human_llm" | "llm" | "arbitration";
   count: number;
   percent: number;
 }
@@ -94,7 +95,7 @@ interface CoverageSegment {
 const coverageSegments = computed<CoverageSegment[]>(() => {
   if (!report.value || report.value.graded_pairs === 0) return [];
   const { coverage, graded_pairs: total } = report.value;
-  return (["reused", "human_agreed", "arbitration"] as const)
+  return (["reused", "human_agreed", "human_llm", "llm", "arbitration"] as const)
     .map((key) => ({
       key,
       count: coverage[key],
@@ -349,6 +350,12 @@ onMounted(() => {
 }
 .coverage-human_agreed {
   background-color: #67c23a;
+}
+.coverage-human_llm {
+  background-color: #36cfc9;
+}
+.coverage-llm {
+  background-color: #9254de;
 }
 .coverage-arbitration {
   background-color: #e6a23c;

@@ -53,12 +53,15 @@ const visible = computed({
   set: (value: boolean) => emit("update:modelValue", value),
 });
 
-// Wizard steps: 0 = name, 1 = upload, 2 = preview/confirm. Once the import
-// succeeds, `result` takes over step 2 and offers the start action.
+// Wizard steps: 0 = name, 1 = data source (upload / search source),
+// 2 = judging mode, 3 = preview/confirm. The round is created by the POST
+// when leaving step 2 (the judging mode rides along in the create body).
+// Once the import succeeds, `result` takes over step 3 and offers the start
+// action.
 //
-// M6: with `sourceMode === "search"` steps 1/2 change meaning — step 1 picks
-// the search source + top_n and creates the round in one shot (the POST
-// starts fetching immediately), step 2 is the collecting done screen.
+// M6: with `sourceMode === "search"` step 1 picks the search source + top_n
+// and step 3 is the collecting done screen (the create POST starts fetching
+// immediately).
 const step = ref(0);
 const round = ref<Round | null>(null);
 const phase = ref<"form" | "result">("form");
@@ -71,16 +74,60 @@ const sourcesError = ref("");
 const searchForm = reactive({ sourceId: "", topN: 20 });
 const searchCreated = ref(false);
 
+// M7: judging mode picked at step 2 and sent as `judging` in the create
+// body. configA is the human_llm config / llm_panel's first judge, configB
+// the panel's second.
+type JudgingMode = "human" | "human_llm" | "llm_panel";
+interface LlmConfigOption {
+  id: string;
+  name: string;
+  model: string;
+  enabled: boolean;
+}
+const judgingForm = reactive<{ mode: JudgingMode; configA: string; configB: string }>({
+  mode: "human",
+  configA: "",
+  configB: "",
+});
+const llmConfigs = ref<LlmConfigOption[]>([]);
+const llmLoading = ref(false);
+const llmLoadError = ref(false);
+/** Config ids with at least one completed calibration run — selections
+ *  outside this set get a soft warning (never a hard block). */
+const calibratedIds = ref<Set<string>>(new Set());
+let llmLoaded = false;
+
+const enabledLlmConfigs = computed(() => llmConfigs.value.filter((c) => c.enabled));
+/** Panel selects are mutually exclusive: each excludes the other's pick. */
+const panelAOptions = computed(() =>
+  enabledLlmConfigs.value.filter((c) => c.id !== judgingForm.configB),
+);
+const panelBOptions = computed(() =>
+  enabledLlmConfigs.value.filter((c) => c.id !== judgingForm.configA),
+);
+const selectedLlmIds = computed(() => {
+  if (judgingForm.mode === "human_llm") return judgingForm.configA ? [judgingForm.configA] : [];
+  if (judgingForm.mode === "llm_panel") {
+    return [judgingForm.configA, judgingForm.configB].filter((id) => id !== "");
+  }
+  return [];
+});
+const hasUncalibratedSelection = computed(() =>
+  selectedLlmIds.value.some((id) => !calibratedIds.value.has(id)),
+);
+
 const stepTitles = computed(() =>
   sourceMode.value === "search"
     ? [
         t("page.projectDetail.roundWizard.stepName"),
         t("page.projectDetail.roundWizard.stepSource"),
+        t("page.projectDetail.roundWizard.judging.step"),
         t("page.projectDetail.roundWizard.stepDone"),
       ]
     : [
         t("page.projectDetail.roundWizard.stepName"),
         t("page.projectDetail.roundWizard.stepUpload"),
+        t("page.projectDetail.roundWizard.judging.step"),
         t("page.projectDetail.roundWizard.stepPreview"),
       ],
 );
@@ -123,6 +170,14 @@ function reset(): void {
   searchForm.sourceId = "";
   searchForm.topN = 20;
   searchCreated.value = false;
+  judgingForm.mode = "human";
+  judgingForm.configA = "";
+  judgingForm.configB = "";
+  llmConfigs.value = [];
+  llmLoading.value = false;
+  llmLoadError.value = false;
+  calibratedIds.value = new Set();
+  llmLoaded = false;
   nameForm.name = "";
   uploadForm.format = "csv";
   uploadForm.content = "";
@@ -154,30 +209,15 @@ async function onFileChange(event: Event): Promise<void> {
   errorMessage.value = "";
 }
 
-async function createRound(): Promise<void> {
+/** Step 0 → 1: validates the name; the round itself is only created when
+ *  leaving the judging step (its mode rides in the create body). */
+async function submitName(): Promise<void> {
   errorMessage.value = "";
   await nameFormRef.value?.validate();
   if (sourceMode.value === "search") {
-    // Search-source rounds are created in one shot at step 1: the POST needs
-    // the chosen source and the round starts collecting immediately.
-    step.value = 1;
     void loadSources();
-    return;
   }
-  submitting.value = true;
-  try {
-    const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: nameForm.name.trim() }),
-    });
-    round.value = res.round;
-    step.value = 1;
-  } catch {
-    errorMessage.value = t("page.projectDetail.roundWizard.createError");
-  } finally {
-    submitting.value = false;
-  }
+  step.value = 1;
 }
 
 /** Lists the project's search sources for the step-1 dropdown (search mode).
@@ -198,30 +238,104 @@ async function loadSources(): Promise<void> {
   }
 }
 
-/** Creates a search-source round: one POST with the source id, after which
- * the round is `collecting` and the fetch queue fills it in the background. */
-async function createSearchRound(): Promise<void> {
+/** Loads the enabled LLM configs and the set of configs with a completed
+ *  calibration run for the judging step. Both lists are PM/admin reads,
+ *  matching the round-creation role gate. */
+async function loadLlmData(): Promise<void> {
+  if (llmLoaded || llmLoading.value) return;
+  llmLoading.value = true;
+  llmLoadError.value = false;
+  try {
+    const [configsRes, runsRes] = await Promise.all([
+      api<{ configs: LlmConfigOption[] }>(`/api/projects/${props.projectId}/llm-configs`),
+      api<{ runs: { llm_config_id: string; status: string }[] }>(
+        `/api/projects/${props.projectId}/llm-calibrations`,
+      ),
+    ]);
+    llmConfigs.value = configsRes.configs;
+    calibratedIds.value = new Set(
+      runsRes.runs.filter((run) => run.status === "done").map((run) => run.llm_config_id),
+    );
+    llmLoaded = true;
+  } catch {
+    llmLoadError.value = true;
+  } finally {
+    llmLoading.value = false;
+  }
+}
+
+/** Step 1 (file mode) → 2: the upload content is validated here (it used to
+ *  be checked when building the preview). */
+function goJudgingFromUpload(): void {
+  errorMessage.value = "";
+  if (!hasContent.value) {
+    errorMessage.value = t("page.projectDetail.roundWizard.parseError");
+    return;
+  }
+  step.value = 2;
+  void loadLlmData();
+}
+
+/** Step 1 (search mode) → 2. */
+function goJudgingFromSource(): void {
   errorMessage.value = "";
   if (!searchForm.sourceId) {
     errorMessage.value = t("page.projectDetail.roundWizard.sourceRequired");
     return;
   }
+  step.value = 2;
+  void loadLlmData();
+}
+
+function buildJudgingPayload(): { mode: JudgingMode; llm_config_ids: string[] } {
+  if (judgingForm.mode === "human_llm") {
+    return { mode: "human_llm", llm_config_ids: [judgingForm.configA] };
+  }
+  if (judgingForm.mode === "llm_panel") {
+    return { mode: "llm_panel", llm_config_ids: [judgingForm.configA, judgingForm.configB] };
+  }
+  return { mode: "human", llm_config_ids: [] };
+}
+
+/** Step 2 → 3: creates the round with the chosen judging mode, then either
+ *  shows the collecting done screen (search) or the import preview (file).
+ *  Once the round exists the POST is skipped — going back and forth never
+ *  creates a duplicate, and the judging controls are locked. */
+async function proceedFromJudging(): Promise<void> {
+  errorMessage.value = "";
+  if (judgingForm.mode === "human_llm" && !judgingForm.configA) {
+    errorMessage.value = t("page.projectDetail.roundWizard.judging.configRequired");
+    return;
+  }
+  if (
+    judgingForm.mode === "llm_panel" &&
+    (!judgingForm.configA || !judgingForm.configB || judgingForm.configA === judgingForm.configB)
+  ) {
+    errorMessage.value = t("page.projectDetail.roundWizard.judging.configRequired");
+    return;
+  }
   submitting.value = true;
   try {
-    const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    if (!round.value) {
+      const body: Record<string, unknown> = {
         name: nameForm.name.trim(),
-        search_source_id: searchForm.sourceId,
-        top_n: searchForm.topN,
-      }),
-    });
-    round.value = res.round;
-    searchCreated.value = true;
-    step.value = 2;
+        judging: buildJudgingPayload(),
+      };
+      if (sourceMode.value === "search") {
+        body.search_source_id = searchForm.sourceId;
+        body.top_n = searchForm.topN;
+      }
+      const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      round.value = res.round;
+    }
   } catch (err) {
-    if (err instanceof ApiError && err.code === "no_queries") {
+    if (err instanceof ApiError && err.code === "invalid_llm_config") {
+      errorMessage.value = t("page.projectDetail.roundWizard.judging.invalidConfig");
+    } else if (err instanceof ApiError && err.code === "no_queries") {
       errorMessage.value = t("page.projectDetail.roundWizard.createNoQueries");
     } else if (err instanceof ApiError && err.code === "queue_not_configured") {
       errorMessage.value = t("page.projectDetail.roundWizard.createQueueNotConfigured");
@@ -230,9 +344,17 @@ async function createSearchRound(): Promise<void> {
     } else {
       errorMessage.value = t("page.projectDetail.roundWizard.createError");
     }
-  } finally {
     submitting.value = false;
+    return;
   }
+  if (sourceMode.value === "search") {
+    searchCreated.value = true;
+    step.value = 3;
+    submitting.value = false;
+    return;
+  }
+  // File mode: build the import preview; buildPreview manages `submitting`.
+  await buildPreview();
 }
 
 /** Closes the wizard and jumps to the round detail page, where the fetch
@@ -283,7 +405,7 @@ async function buildPreview(): Promise<void> {
   try {
     const libraryTexts = await loadLibraryTexts();
     preview.value = computePreviewStats(rows, libraryTexts);
-    step.value = 2;
+    step.value = 3;
   } catch {
     errorMessage.value = t("page.projectDetail.roundWizard.loadQueriesError");
   } finally {
@@ -370,7 +492,7 @@ async function copySample(text: string, index: number): Promise<void> {
       :model="nameForm"
       :rules="nameRules"
       label-position="top"
-      @submit.prevent="createRound"
+      @submit.prevent="submitName"
     >
       <el-form-item :label="t('page.projectDetail.roundWizard.sourceModeLabel')">
         <el-radio-group v-model="sourceMode">
@@ -429,7 +551,7 @@ async function copySample(text: string, index: number): Promise<void> {
     </template>
 
     <!-- Step 1 (search mode): pick the search source + top_n. The round is
-         created by the footer's create button and starts collecting right
+         created when leaving the judging step and starts collecting right
          away. -->
     <template v-else-if="step === 1 && sourceMode === 'search'">
       <el-alert
@@ -457,7 +579,7 @@ async function copySample(text: string, index: number): Promise<void> {
           </el-button>
         </template>
       </el-alert>
-      <el-form v-else label-position="top" @submit.prevent="createSearchRound">
+      <el-form v-else label-position="top" @submit.prevent="goJudgingFromSource">
         <el-form-item :label="t('page.projectDetail.roundWizard.sourceLabel')">
           <el-select
             v-model="searchForm.sourceId"
@@ -474,7 +596,114 @@ async function copySample(text: string, index: number): Promise<void> {
       </el-form>
     </template>
 
-    <!-- Step 2: preview, then the authoritative import result -->
+    <!-- Step 2: judging mode (M7). The create POST fires when leaving this
+         step; once the round exists the controls lock (the mode is baked
+         into the round). -->
+    <template v-else-if="step === 2">
+      <el-alert
+        v-if="llmLoadError"
+        type="error"
+        :title="t('page.projectDetail.roundWizard.judging.configLoadError')"
+        class="wizard-error"
+      />
+      <el-form label-position="top">
+        <el-form-item :label="t('page.projectDetail.roundWizard.judging.modeLabel')">
+          <el-radio-group v-model="judgingForm.mode" :disabled="round !== null">
+            <el-radio value="human">{{ t("page.projectDetail.roundWizard.judging.modeHuman") }}</el-radio>
+            <el-radio value="human_llm">{{ t("page.projectDetail.roundWizard.judging.modeHumanLlm") }}</el-radio>
+            <el-radio value="llm_panel">{{ t("page.projectDetail.roundWizard.judging.modeLlmPanel") }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item
+          v-if="judgingForm.mode === 'human_llm'"
+          :label="t('page.projectDetail.roundWizard.judging.configLabel')"
+        >
+          <el-select
+            v-model="judgingForm.configA"
+            :placeholder="t('page.projectDetail.roundWizard.judging.configPlaceholder')"
+            :loading="llmLoading"
+            :disabled="round !== null"
+            class="source-select"
+          >
+            <el-option
+              v-for="config in enabledLlmConfigs"
+              :key="config.id"
+              :value="config.id"
+              :label="`${config.name}（${config.model}）`"
+            />
+          </el-select>
+        </el-form-item>
+
+        <template v-if="judgingForm.mode === 'llm_panel'">
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.configALabel')">
+            <el-select
+              v-model="judgingForm.configA"
+              :placeholder="t('page.projectDetail.roundWizard.judging.configPlaceholder')"
+              :loading="llmLoading"
+              :disabled="round !== null"
+              class="source-select"
+            >
+              <el-option
+                v-for="config in panelAOptions"
+                :key="config.id"
+                :value="config.id"
+                :label="`${config.name}（${config.model}）`"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.configBLabel')">
+            <el-select
+              v-model="judgingForm.configB"
+              :placeholder="t('page.projectDetail.roundWizard.judging.configPlaceholder')"
+              :loading="llmLoading"
+              :disabled="round !== null"
+              class="source-select"
+            >
+              <el-option
+                v-for="config in panelBOptions"
+                :key="config.id"
+                :value="config.id"
+                :label="`${config.name}（${config.model}）`"
+              />
+            </el-select>
+          </el-form-item>
+        </template>
+      </el-form>
+
+      <el-alert
+        v-if="judgingForm.mode !== 'human' && !llmLoading && !llmLoadError && enabledLlmConfigs.length === 0"
+        type="warning"
+        class="wizard-note"
+        :closable="false"
+        show-icon
+      >
+        <template #title>
+          {{ t("page.projectDetail.roundWizard.judging.noConfigs") }}
+          <el-button
+            size="small"
+            text
+            type="primary"
+            @click="visible = false; router.push(`/projects/${projectId}/llm-configs`)"
+          >
+            {{ t("page.projectDetail.roundWizard.judging.manageLink") }}
+          </el-button>
+        </template>
+      </el-alert>
+      <el-alert
+        v-if="judgingForm.mode !== 'human' && hasUncalibratedSelection"
+        type="warning"
+        :title="t('page.projectDetail.roundWizard.judging.uncalibratedWarning')"
+        class="wizard-note"
+        show-icon
+        :closable="false"
+      />
+      <div v-if="round !== null" class="field-hint locked-hint">
+        {{ t("page.projectDetail.roundWizard.judging.lockedHint") }}
+      </div>
+    </template>
+
+    <!-- Step 3: preview, then the authoritative import result -->
     <template v-else>
       <!-- Search mode: the round exists and the fetch queue is filling it. -->
       <template v-if="searchCreated">
@@ -582,7 +811,7 @@ async function copySample(text: string, index: number): Promise<void> {
           native-type="submit"
           :loading="submitting"
           :disabled="submitting"
-          @click="createRound"
+          @click="submitName"
         >
           {{ t("page.projectDetail.roundWizard.next") }}
         </el-button>
@@ -592,7 +821,7 @@ async function copySample(text: string, index: number): Promise<void> {
         <el-button :disabled="submitting" @click="step = 0">
           {{ t("page.projectDetail.roundWizard.back") }}
         </el-button>
-        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="buildPreview">
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="goJudgingFromUpload">
           {{ t("page.projectDetail.roundWizard.next") }}
         </el-button>
       </template>
@@ -603,23 +832,31 @@ async function copySample(text: string, index: number): Promise<void> {
         </el-button>
         <el-button
           type="primary"
-          :loading="submitting"
           :disabled="submitting || sources.length === 0"
-          @click="createSearchRound"
+          @click="goJudgingFromSource"
         >
+          {{ t("page.projectDetail.roundWizard.next") }}
+        </el-button>
+      </template>
+      <!-- Step 2: judging mode — leaving this step creates the round -->
+      <template v-else-if="step === 2">
+        <el-button :disabled="submitting" @click="step = 1">
+          {{ t("page.projectDetail.roundWizard.back") }}
+        </el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="proceedFromJudging">
           {{ submitting ? t("page.projectDetail.roundWizard.creating") : t("page.projectDetail.roundWizard.createRound") }}
         </el-button>
       </template>
-      <!-- Step 2 (search mode): collecting done screen -->
+      <!-- Step 3 (search mode): collecting done screen -->
       <template v-else-if="searchCreated">
         <el-button type="primary" @click="goRoundDetail">
           {{ t("page.projectDetail.roundWizard.goRoundDetail") }}
         </el-button>
         <el-button @click="onClose">{{ t("page.projectDetail.roundWizard.done") }}</el-button>
       </template>
-      <!-- Step 2: preview -->
+      <!-- Step 3: preview -->
       <template v-else-if="phase === 'form'">
-        <el-button :disabled="submitting" @click="step = 1">
+        <el-button :disabled="submitting" @click="step = 2">
           {{ t("page.projectDetail.roundWizard.back") }}
         </el-button>
         <el-button type="primary" :loading="submitting" :disabled="submitting" @click="confirmImport">
@@ -675,6 +912,14 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .source-select {
   width: 100%;
+}
+.field-hint {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
+}
+.locked-hint {
+  margin-top: 4px;
 }
 .samples-title {
   margin: 16px 0 8px;

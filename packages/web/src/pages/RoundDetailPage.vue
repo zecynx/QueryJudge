@@ -41,6 +41,8 @@ interface RoundProgress {
   };
   /** M6: fetch-job tallies for search-source rounds; null for file imports. */
   fetch: FetchStats | null;
+  /** M7: llm-job tallies for rounds with LLM annotation; null otherwise. */
+  llm: FetchStats | null;
 }
 
 const progress = ref<RoundProgress | null>(null);
@@ -87,6 +89,17 @@ const canRetryFetch = computed(
     canManageRound.value &&
     (fetchStats.value?.failed ?? 0) > 0 &&
     (isCollecting.value || isDraft.value),
+);
+
+// M7: LLM vote progress + the PM/admin escape hatches (retry / fallback).
+const llmStats = computed(() => progress.value?.llm ?? null);
+const llmPercent = computed(() => {
+  const llm = llmStats.value;
+  if (!llm || llm.total === 0) return 0;
+  return Math.round((llm.success / llm.total) * 100);
+});
+const canManageLlm = computed(
+  () => canManageRound.value && (llmStats.value?.failed ?? 0) > 0,
 );
 
 const retryingFetch = ref(false);
@@ -160,6 +173,54 @@ async function onRetryFetch(): Promise<void> {
     retryFetchError.value = t("page.roundDetail.fetch.retryError");
   } finally {
     retryingFetch.value = false;
+  }
+}
+
+const retryingLlm = ref(false);
+const llmActionError = ref("");
+const llmActionNotice = ref("");
+const fallbackDialogVisible = ref(false);
+const fallingBack = ref(false);
+const fallbackError = ref("");
+
+/** Manual retry of failed llm annotation jobs (M7): the backend resets them
+ *  to pending and redispatches. */
+async function onRetryLlm(): Promise<void> {
+  if (retryingLlm.value) return;
+  retryingLlm.value = true;
+  llmActionError.value = "";
+  llmActionNotice.value = "";
+  try {
+    const res = await api<{ retried: number }>(`/api/rounds/${roundId}/annotate/retry`, {
+      method: "POST",
+    });
+    llmActionNotice.value = t("page.roundDetail.llm.retried", { count: res.retried });
+    await loadProgress(true);
+  } catch {
+    llmActionError.value = t("page.roundDetail.llm.retryError");
+  } finally {
+    retryingLlm.value = false;
+  }
+}
+
+/** Human fallback (M7): voteless pairs with permanently failed llm jobs go
+ *  back to two-human dispatch and their llm jobs are removed. */
+async function onFallback(): Promise<void> {
+  if (fallingBack.value) return;
+  fallingBack.value = true;
+  fallbackError.value = "";
+  try {
+    const res = await api<{ demoted: number }>(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+    });
+    fallbackDialogVisible.value = false;
+    llmActionError.value = "";
+    llmActionNotice.value = t("page.roundDetail.llm.fallbackDone", { count: res.demoted });
+    await loadProgress(true);
+  } catch {
+    fallbackError.value = t("page.roundDetail.llm.fallbackError");
+  } finally {
+    fallingBack.value = false;
   }
 }
 
@@ -262,6 +323,32 @@ onUnmounted(stopPolling);
           <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
         </div>
 
+        <!-- M7: LLM vote progress for rounds with LLM annotation. Shown
+             whenever llm jobs exist; the retry/fallback actions appear once
+             jobs have permanently failed (PM/admin only). -->
+        <div v-if="llmStats" class="fetch-area">
+          <div class="fetch-title">{{ t("page.roundDetail.llm.title") }}</div>
+          <el-progress :percentage="llmPercent" :stroke-width="14" class="fetch-bar" />
+          <div class="fetch-meta">
+            <span>{{ t("page.roundDetail.llm.progress", { success: llmStats.success, total: llmStats.total }) }}</span>
+            <span>{{ t("page.roundDetail.llm.pending", { count: llmStats.pending }) }}</span>
+            <span v-if="llmStats.failed > 0" class="fetch-failed">
+              {{ t("page.roundDetail.llm.failed", { count: llmStats.failed }) }}
+            </span>
+          </div>
+          <div class="fetch-hint">{{ t("page.roundDetail.llm.hint") }}</div>
+          <div v-if="canManageLlm" class="fetch-actions">
+            <el-button size="small" type="warning" :loading="retryingLlm" @click="onRetryLlm">
+              {{ retryingLlm ? t("page.roundDetail.llm.retrying") : t("page.roundDetail.llm.retry") }}
+            </el-button>
+            <el-button size="small" type="danger" @click="fallbackDialogVisible = true">
+              {{ t("page.roundDetail.llm.fallback") }}
+            </el-button>
+          </div>
+          <el-alert v-if="llmActionError" type="error" :title="llmActionError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="llmActionNotice" type="success" :title="llmActionNotice" class="fetch-alert" :closable="false" />
+        </div>
+
         <div class="progress-head">
           <span class="progress-percent">{{ progress.percent }}%</span>
           <span class="progress-total">
@@ -322,6 +409,25 @@ onUnmounted(stopPolling);
     <RoundCompare v-if="progress && showRatingPanels" :round-id="roundId" :project-id="progress.project_id" />
 
     <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
+
+    <!-- Fallback confirm: spells out the consequence before demoting. -->
+    <el-dialog
+      v-model="fallbackDialogVisible"
+      :title="t('page.roundDetail.llm.fallbackDialogTitle')"
+      width="480px"
+      :close-on-click-modal="false"
+    >
+      <p class="fallback-hint">{{ t("page.roundDetail.llm.fallbackDialogHint") }}</p>
+      <el-alert v-if="fallbackError" type="error" :title="fallbackError" :closable="false" />
+      <template #footer>
+        <el-button @click="fallbackDialogVisible = false">
+          {{ t("page.roundDetail.llm.fallbackCancel") }}
+        </el-button>
+        <el-button type="danger" :loading="fallingBack" @click="onFallback">
+          {{ fallingBack ? t("page.roundDetail.llm.fallingBack") : t("page.roundDetail.llm.fallbackConfirm") }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -455,6 +561,12 @@ onUnmounted(stopPolling);
 }
 .fetch-final .fetch-alert {
   width: 100%;
+}
+.fallback-hint {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.6;
 }
 .actions-row {
   display: flex;
