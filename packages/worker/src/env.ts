@@ -1,4 +1,5 @@
 import type { FetchMessageBody } from "./judging/fetch-consumer";
+import type { LlmPairMessageBody } from "./llm/enqueue";
 
 export interface Env {
   DB: D1Database;
@@ -14,6 +15,12 @@ export interface Env {
   // Optional in the type so minimal test envs keep compiling — wrangler.toml
   // always binds it and the round-creation route 503s when it is missing.
   SEARCH_FETCH?: Queue<FetchMessageBody>;
+  // M7 queue producer: the judging hooks enqueue one { kind: 'pair', ... }
+  // message per (pair, llm config) job; consumed by the llm-annotate
+  // consumer (a no-op ack until Task 5). Optional in the type so minimal
+  // test envs keep compiling — enqueueLlmJobs warns and returns 0 when it
+  // is missing rather than blocking the import/fetch/rejudge main flow.
+  LLM_ANNOTATE?: Queue<LlmPairMessageBody>;
   // M7: optional Workers AI binding for provider 'workers_ai' LLM configs.
   // Absent (e.g. local dev without the binding) → annotation attempts fail
   // as business error not_configured, never a crash.

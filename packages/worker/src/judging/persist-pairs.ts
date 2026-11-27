@@ -7,6 +7,8 @@
 //     for the same product in this round is reused, never re-inserted;
 //   - pairs are unique per (round, query, product_id) — a duplicate within
 //     the fetched items keeps the first occurrence (and its rank);
+//   - pairs carry the round's human_votes_required (M7: 1 for human_llm
+//     rounds, 2 otherwise — the caller derives it from config.judging);
 //   - snapshots carry a fingerprint computed from the project's configured
 //     fingerprintFields;
 //   - inserts are chunked below the D1 bound-variable cap (100).
@@ -58,14 +60,16 @@ export interface SnapshotSeed {
 
 // 9 rows per chunk keeps both inserts under D1's 100-bound-variable cap:
 // drizzle inlines column defaults, so snapshot inserts emit 11 columns
-// (10 provided + captured_at) and pair inserts 10 (7 provided + reuse_flag,
-// skip_reuse_detection, human_votes_required) — 9 × 11 = 99 at most.
+// (10 provided + captured_at) and pair inserts 10 (8 provided + reuse_flag,
+// skip_reuse_detection) — 9 × 11 = 99 at most.
 const INSERT_CHUNK_SIZE = 9;
 
 /**
  * Persists the connector's fetched products for a single (round, query) as
  * product snapshots + pending pairs. Returns how many pairs were created
  * (0 is legitimate: a query may fetch zero usable products).
+ * humanVotesRequired is the round judging mode's human-vote count (M7:
+ * 1 for human_llm, 2 for human/llm_panel) stamped on every created pair.
  */
 export async function persistQueryResults(
   db: Db,
@@ -73,6 +77,7 @@ export async function persistQueryResults(
   query: QueryRef,
   items: PersistItem[],
   fingerprintFields: string[],
+  humanVotesRequired: number,
   snapshotSeeds?: ReadonlyMap<string, SnapshotSeed>,
 ): Promise<{ pairsCreated: number }> {
   const existingSnapshots = await db
@@ -191,6 +196,7 @@ export async function persistQueryResults(
     snapshotId: a.snapshotId,
     rank: a.rank,
     status: "pending" as const,
+    humanVotesRequired,
   }));
   for (let i = 0; i < pairRows.length; i += INSERT_CHUNK_SIZE) {
     await db.insert(pairs).values(pairRows.slice(i, i + INSERT_CHUNK_SIZE));

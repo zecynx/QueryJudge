@@ -26,7 +26,13 @@ import {
   loadCredentialKey,
 } from "../crypto/credentials";
 import { createDb } from "../db/client";
-import { evalRounds, judgments, llmConfigs, projects } from "../db/schema";
+import {
+  evalRounds,
+  judgments,
+  llmConfigs,
+  llmJobs,
+  projects,
+} from "../db/schema";
 import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
 import {
@@ -333,8 +339,8 @@ app.patch(
   },
 );
 
-/** DELETE /:cid — 409 config_in_use while any judgment references the
- *  config (FK) or a non-done round names it in judging.llm_config_ids.
+/** DELETE /:cid — 409 config_in_use while any judgment or llm_job references
+ *  the config (FK) or a non-done round names it in judging.llm_config_ids.
  *  Disable (enabled=false) is the way to retire an in-use config. */
 app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) => {
   const db = createDb(c.env);
@@ -355,6 +361,17 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
     .where(eq(judgments.llmConfigId, cid))
     .limit(1);
   if (judgmentRefs.length > 0) {
+    return c.json({ error: "config_in_use" }, 409);
+  }
+
+  // llm_jobs rows pin the config too (M7): a done round keeps its job
+  // history even after it stops counting as a round reference.
+  const jobRefs = await db
+    .select({ id: llmJobs.id })
+    .from(llmJobs)
+    .where(eq(llmJobs.llmConfigId, cid))
+    .limit(1);
+  if (jobRefs.length > 0) {
     return c.json({ error: "config_in_use" }, 409);
   }
 

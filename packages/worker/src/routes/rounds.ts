@@ -6,6 +6,7 @@ import { createDb } from "../db/client";
 import {
   evalRounds,
   fetchJobs,
+  llmConfigs,
   pairs,
   projects,
   queries,
@@ -20,6 +21,11 @@ import {
 } from "../judging/persist-pairs";
 import { detectReuse } from "../judging/reuse";
 import { syncRoundStatus } from "../judging/round-status";
+import {
+  enqueueLlmJobs,
+  parseRoundJudging,
+  type RoundJudging,
+} from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -39,6 +45,17 @@ const MAX_SAMPLES = 20;
  *  dedupes on conflict. */
 const STALE_PENDING_MINUTES = 10;
 
+// M7: per-round judging mode. Absent → the human default, so M1-M6 clients
+// and rounds are naturally equivalent. Semantic validation (id counts per
+// mode, project ownership, enabled) happens in the handler — zod only
+// shapes the payload.
+const judgingSchema = z
+  .object({
+    mode: z.enum(["human", "human_llm", "llm_panel"]),
+    llm_config_ids: z.array(z.string().min(1)).max(2).default([]),
+  })
+  .strict();
+
 const createSchema = z
   .object({
     name: z.string().min(1).max(200),
@@ -50,6 +67,7 @@ const createSchema = z
     // Results kept per query (connector-side top-N). Only meaningful with
     // search_source_id; ignored for file-import rounds.
     top_n: z.number().int().min(1).max(100).default(20),
+    judging: judgingSchema.optional(),
   })
   .strict();
 
@@ -81,6 +99,9 @@ function serializeRound(
     status: row.status,
     createdAt: row.createdAt,
     pairCounts,
+    // M7: read back the round's judging mode (human default for pre-M7
+    // rounds whose config carries no judging key).
+    judging: parseRoundJudging(row.config),
   };
 }
 
@@ -101,6 +122,33 @@ async function findOwningProject(
     .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)))
     .limit(1);
   return rows.length > 0;
+}
+
+/** Semantic check of a round's judging mode: human takes no config ids,
+ *  human_llm exactly one, llm_panel exactly two distinct ones; every id must
+ *  be an ENABLED llm_configs row of THIS project (400 invalid_llm_config). */
+async function isValidJudging(
+  db: Db,
+  projectId: string,
+  judging: RoundJudging,
+): Promise<boolean> {
+  const ids = judging.llm_config_ids;
+  if (judging.mode === "human") return ids.length === 0;
+  if (judging.mode === "human_llm" && ids.length !== 1) return false;
+  if (judging.mode === "llm_panel" && (ids.length !== 2 || ids[0] === ids[1])) {
+    return false;
+  }
+  const rows = await db
+    .select({ id: llmConfigs.id })
+    .from(llmConfigs)
+    .where(
+      and(
+        eq(llmConfigs.projectId, projectId),
+        eq(llmConfigs.enabled, 1),
+        inArray(llmConfigs.id, ids),
+      ),
+    );
+  return rows.length === ids.length;
 }
 
 /** Loads a round together with its project, scoped to the caller's tenant. */
@@ -143,7 +191,15 @@ app.post(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const { name, search_source_id, top_n } = c.req.valid("json");
+    const { name, search_source_id, top_n, judging: judgingInput } =
+      c.req.valid("json");
+    const judging: RoundJudging = judgingInput ?? {
+      mode: "human",
+      llm_config_ids: [],
+    };
+    if (!(await isValidJudging(db, projectId, judging))) {
+      return c.json({ error: "invalid_llm_config" }, 400);
+    }
 
     if (search_source_id !== undefined) {
       // Cross-project source ids are indistinguishable from missing ones.
@@ -189,7 +245,9 @@ app.post(
         projectId,
         name,
         status: "collecting",
-        config: JSON.stringify({ top_n }),
+        // judging merges into the existing config keys (top_n), never
+        // replaces them.
+        config: JSON.stringify({ top_n, judging }),
         searchSourceId: search_source_id,
         createdAt: new Date(),
       };
@@ -222,7 +280,7 @@ app.post(
       projectId,
       name,
       status: "draft",
-      config: "{}",
+      config: JSON.stringify({ judging }),
       // File-imported round; search-source rounds arrive with M6 Task 5.
       searchSourceId: null,
       createdAt: new Date(),
@@ -413,6 +471,10 @@ app.post(
       });
     }
 
+    // M7: the round's judging mode decides how many human votes each new
+    // pair needs (human_llm → 1, human/llm_panel → 2).
+    const humanVotesRequired =
+      parseRoundJudging(found.round.config).mode === "human_llm" ? 1 : 2;
     let pairsCreated = 0;
     for (const [queryId, items] of itemsByQuery) {
       const { pairsCreated: n } = await persistQueryResults(
@@ -421,6 +483,7 @@ app.post(
         { id: queryId },
         items,
         fingerprintFields,
+        humanVotesRequired,
         snapshotSeeds,
       );
       pairsCreated += n;
@@ -430,6 +493,11 @@ app.post(
     // (reuse / invalidate / leave fresh) synchronously before responding;
     // the report is always included, even when everything is zero.
     const reuse = await detectReuse(db, roundId);
+
+    // M7: pairs that stayed pending through reuse detection get LLM
+    // annotation jobs when the round's judging mode names configs (no-op
+    // for human rounds and when the queue binding is missing).
+    await enqueueLlmJobs(db, c.env, roundId);
 
     return c.json(
       {

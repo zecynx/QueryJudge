@@ -59,10 +59,22 @@ app.route("/api", judgmentsRoutes);
 app.route("/api", examRoutes);
 app.route("/api", arbitrationRoutes);
 
-// M6: the queue consumer for search-fetch lives outside the Hono app —
-// Workers dispatch queue events to the exported `queue` handler.
+// M6/M7: queue consumers live outside the Hono app — Workers dispatch queue
+// events to the exported `queue` handler, which routes by queue name.
+// search-fetch keeps its M6 consumer (src/judging/fetch-consumer.ts);
+// llm-annotate gets a no-op ack consumer so Task 4's enqueue hooks can
+// deliver — Task 5 replaces it with the real annotate consumer.
 export { app };
 export default {
   fetch: app.fetch,
-  queue: searchFetchQueue.queue,
-} satisfies ExportedHandler<Env, FetchMessageBody>;
+  queue: async (batch, env) => {
+    if (batch.queue === "llm-annotate") {
+      // No-op until Task 5: acknowledge so messages are not redelivered.
+      for (const message of batch.messages) {
+        message.ack();
+      }
+      return;
+    }
+    await searchFetchQueue.queue(batch as MessageBatch<FetchMessageBody>, env);
+  },
+} satisfies ExportedHandler<Env>;

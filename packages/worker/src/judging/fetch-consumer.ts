@@ -21,8 +21,9 @@
 //      outages; jobs still stranded after max_retries are rescued by the
 //      fetch/retry endpoint's stale-pending sweep.
 //   4. After EVERY message, when the round has no pending jobs left, run
-//      detectReuse once and flip status collecting → draft (also when every
-//      job failed — the PM sees the failures via progress.fetch).
+//      detectReuse once, enqueue LLM annotation jobs for the pairs that
+//      stayed pending (M7), and flip status collecting → draft (also when
+//      every job failed — the PM sees the failures via progress.fetch).
 //
 // Credentials never reach the error column: connector errors are sanitized
 // by the connector; decryption/key errors are replaced with a fixed string.
@@ -43,6 +44,7 @@ import {
   searchSources,
 } from "../db/schema";
 import type { Env } from "../env";
+import { enqueueLlmJobs, parseRoundJudging } from "../llm/enqueue";
 import { persistQueryResults } from "./persist-pairs";
 import { detectReuse } from "./reuse";
 
@@ -162,11 +164,17 @@ async function markJob(
 }
 
 /** When the round's fetch jobs are all resolved (pending count 0), run
- *  reuse detection over the newly-created pairs and release the round from
- *  collecting to draft. Safe to call after every message: re-runs before
- *  completion see pending > 0 and return immediately; on an already-draft
- *  round (e.g. a redelivered message) it is a cheap no-op. */
-async function finalizeRoundIfComplete(db: Db, roundId: string): Promise<void> {
+ *  reuse detection over the newly-created pairs, enqueue LLM annotation
+ *  jobs for the pairs that stayed pending (M7 — no-op for human rounds),
+ *  and release the round from collecting to draft. Safe to call after every
+ *  message: re-runs before completion see pending > 0 and return
+ *  immediately; on an already-draft round (e.g. a redelivered message) it
+ *  is a cheap no-op. */
+async function finalizeRoundIfComplete(
+  db: Db,
+  env: Env,
+  roundId: string,
+): Promise<void> {
   const pending = await db
     .select({ n: count() })
     .from(fetchJobs)
@@ -183,6 +191,7 @@ async function finalizeRoundIfComplete(db: Db, roundId: string): Promise<void> {
   if (roundRows[0]?.status !== "collecting") return;
 
   await detectReuse(db, roundId);
+  await enqueueLlmJobs(db, env, roundId);
   await db
     .update(evalRounds)
     .set({ status: "draft" })
@@ -212,7 +221,7 @@ async function processMessage(
     // finalize IS re-attempted: a systemic failure during the first
     // finalize (job already resolved, round stuck collecting) is exactly
     // the scenario queue redelivery must recover.
-    await finalizeRoundIfComplete(db, body.round_id);
+    await finalizeRoundIfComplete(db, env, body.round_id);
     return;
   }
 
@@ -226,7 +235,7 @@ async function processMessage(
       job.attempts,
       `Fetch attempts exhausted (${MAX_FETCH_ATTEMPTS})`,
     );
-    await finalizeRoundIfComplete(db, body.round_id);
+    await finalizeRoundIfComplete(db, env, body.round_id);
     return;
   }
 
@@ -293,19 +302,24 @@ async function processMessage(
       topN,
     });
 
+    // M7: the round's judging mode decides how many human votes each new
+    // pair needs (human_llm → 1, human/llm_panel → 2).
+    const humanVotesRequired =
+      parseRoundJudging(round.round.config).mode === "human_llm" ? 1 : 2;
     await persistQueryResults(
       db,
       round.round,
       query,
       items,
       parseFingerprintFields(round.project.fingerprintFields),
+      humanVotesRequired,
     );
 
     await markJob(db, job.id, "success", attempts, null);
   } catch (error) {
     await markJob(db, job.id, "failed", attempts, sanitizedErrorMessage(error));
   } finally {
-    await finalizeRoundIfComplete(db, body.round_id);
+    await finalizeRoundIfComplete(db, env, body.round_id);
   }
 }
 

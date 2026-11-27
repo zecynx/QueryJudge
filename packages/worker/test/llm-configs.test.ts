@@ -10,6 +10,7 @@ import {
   evalRounds,
   judgments,
   llmConfigs,
+  llmJobs,
   memberships,
   pairs,
   productSnapshots,
@@ -239,6 +240,46 @@ async function seedLlmJudgment(configId: string): Promise<void> {
     source: "llm",
     grade: 2,
     llmConfigId: configId,
+  });
+}
+
+/** Seeds the minimal pair graph plus one llm_jobs row attributed to
+ *  `configId` (the DELETE reference check reads llm_jobs.llm_config_id). The
+ *  round's config stays "{}" so the round-reference check cannot fire. */
+async function seedLlmJob(configId: string): Promise<void> {
+  const queryId = crypto.randomUUID();
+  await db.insert(queries).values({
+    id: queryId,
+    projectId,
+    text: "q",
+    hash: crypto.randomUUID(),
+  });
+  const roundId = crypto.randomUUID();
+  await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId,
+    productId: "p1",
+    title: "T",
+    fingerprint: "fp",
+    roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId,
+    queryId,
+    productId: "p1",
+    snapshotId,
+    rank: 1,
+  });
+  await db.insert(llmJobs).values({
+    id: crypto.randomUUID(),
+    roundId,
+    pairId,
+    llmConfigId: configId,
+    promptVersion: 1,
   });
 }
 
@@ -695,6 +736,18 @@ describe("llm config CRUD", () => {
     });
     expect(res.status).toBe(204);
     expect(await storedRow(cid)).toBeUndefined();
+  });
+
+  it("returns 409 config_in_use while an llm_job references the config", async () => {
+    const cid = await createConfigId();
+    await seedLlmJob(cid);
+    const res = await api(`${configsPath()}/${cid}`, {
+      method: "DELETE",
+      cookie: pmCookie,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "config_in_use" });
+    expect(await storedRow(cid)).toBeDefined();
   });
 
   it("scopes configs to the project: cross-project ids are 404", async () => {

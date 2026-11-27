@@ -12,6 +12,7 @@ import {
   queries,
 } from "../db/schema";
 import { jsonColumn } from "../judging/json";
+import { enqueueLlmJobs } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -230,7 +231,9 @@ app.get(
  *
  * - rejudge → the pair returns to `pending` for normal dispatch, the staged
  *   prev_grade/prev_fingerprint are cleared, and skip_reuse_detection is
- *   persistently set so later imports cannot undo the PM's decision;
+ *   persistently set so later imports cannot undo the PM's decision; the
+ *   pair also picks up LLM annotation jobs when the round's judging mode
+ *   names configs (M7);
  * - reuse (exemption) → the pair is finalized in place with the staged
  *   grade: `reuse_flag=1`, a `source='reused'` judgment with reason
  *   `豁免复用：<理由>` (reason is required, else 400 `reason_required`), and
@@ -330,8 +333,10 @@ app.post(
     }
 
     let resolved = 0;
+    const rejudgedPairIds: string[] = [];
     for (let i = 0; i < queued.length; i += INSERT_CHUNK_SIZE) {
-      const statements = queued.slice(i, i + INSERT_CHUNK_SIZE).map((p) =>
+      const chunk = queued.slice(i, i + INSERT_CHUNK_SIZE);
+      const statements = chunk.map((p) =>
         db
           .update(pairs)
           .set({
@@ -344,8 +349,15 @@ app.post(
       );
       const [first, ...rest] = statements;
       const results = await db.batch([first, ...rest]);
-      resolved += results.reduce((sum, result) => sum + result.meta.changes, 0);
+      results.forEach((result, j) => {
+        resolved += result.meta.changes;
+        if (result.meta.changes > 0) rejudgedPairIds.push(chunk[j].id);
+      });
     }
+    // M7: a rejudged pair is pending again — enqueue its LLM annotation
+    // jobs when the round's judging mode names configs (no-op for human
+    // rounds and when the queue binding is missing).
+    await enqueueLlmJobs(db, c.env, roundId, rejudgedPairIds);
     return c.json({
       resolved,
       skipped: requested.length - resolved,

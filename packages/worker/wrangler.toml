@@ -32,3 +32,22 @@ queue = "search-fetch"
 queue = "search-fetch"
 max_batch_size = 10
 max_retries = 3
+
+# M7: llm-annotate queue. The judging hooks (rounds import-results, the
+# search-fetch consumer's round finalize, invalidation rejudge) enqueue one
+# { kind: 'pair', ... } message per (pair, llm config) llm_jobs row. The
+# consumer is a no-op ack until Task 5 lands the real annotate consumer;
+# delivery semantics mirror search-fetch (at-least-once, business failures
+# recorded on the job row, systemic errors retried by the queue).
+[[queues.producers]]
+binding = "LLM_ANNOTATE"
+queue = "llm-annotate"
+
+[[queues.consumers]]
+queue = "llm-annotate"
+max_batch_size = 10
+max_retries = 3
+
+# M7: Workers AI binding for LLM configs with provider 'workers_ai'.
+[ai]
+binding = "AI"

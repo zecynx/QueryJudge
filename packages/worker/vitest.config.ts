@@ -15,6 +15,12 @@ export default defineConfig(async () => {
   return {
     plugins: [
       cloudflareTest({
+        // wrangler.toml declares the Workers AI binding ([ai]) for deployed
+        // environments; tests must never open a remote proxy session to
+        // Cloudflare (it would require CLOUDFLARE_API_TOKEN), so remote
+        // bindings are disabled here. Tests that exercise provider
+        // 'workers_ai' stub env.AI with a fake (see llm-configs.test.ts).
+        remoteBindings: false,
         wrangler: {
           configPath: "./wrangler.toml",
         },
