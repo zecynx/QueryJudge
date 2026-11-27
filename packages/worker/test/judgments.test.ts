@@ -324,6 +324,7 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
     expect(progress.status).toBe(200);
     expect(await progress.json()).toEqual({
       status: "done",
+      project_id: projectId,
       total: 1,
       pending: 0,
       rating: 0,

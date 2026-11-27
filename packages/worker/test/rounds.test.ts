@@ -678,6 +678,7 @@ describe("round progress", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       status: "draft",
+      project_id: projectId,
       total: 4,
       pending: 1,
       rating: 0,
@@ -703,6 +704,7 @@ describe("round progress", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       status: "draft",
+      project_id: projectId,
       total: 0,
       pending: 0,
       rating: 0,

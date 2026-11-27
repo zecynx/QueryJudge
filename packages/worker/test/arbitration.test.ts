@@ -383,6 +383,7 @@ describe("POST /api/arbitration/:pairId/submit", () => {
     expect(mid.status).toBe(200);
     expect(await mid.json()).toEqual({
       status: "arbitrating",
+      project_id: ctx.projectId,
       total: 1,
       pending: 0,
       rating: 0,
@@ -447,6 +448,7 @@ describe("POST /api/arbitration/:pairId/submit", () => {
     const progress = await getProgress(cookies[userIdA], roundId);
     expect(await progress.json()).toEqual({
       status: "done",
+      project_id: ctx.projectId,
       total: 1,
       pending: 0,
       rating: 0,
@@ -481,6 +483,7 @@ describe("POST /api/arbitration/:pairId/submit", () => {
     const mid = await getProgress(cookies[userIdA], roundId);
     expect(await mid.json()).toEqual({
       status: "arbitrating",
+      project_id: projectId,
       total: 2,
       pending: 0,
       rating: 0,
@@ -619,6 +622,7 @@ describe("GET /api/rounds/:id/progress", () => {
     const body = (await res.json()) as Record<string, number>;
     expect(body).toEqual({
       status: "rating",
+      project_id: projectId,
       total: 4,
       pending: 1,
       rating: 1,
@@ -647,6 +651,7 @@ describe("GET /api/rounds/:id/progress", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       status: "rating",
+      project_id: projectId,
       total: 0,
       pending: 0,
       rating: 0,

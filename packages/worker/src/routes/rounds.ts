@@ -456,6 +456,10 @@ app.get("/rounds/:id/progress", async (c) => {
 
   return c.json({
     status: found.round.status,
+    // Consumers of the round detail page (e.g. M5's version-compare panel)
+    // need the owning project to list sibling rounds; there is no other
+    // round-scoped endpoint exposing it.
+    project_id: found.round.projectId,
     total,
     pending: counts.pending,
     rating: counts.rating,

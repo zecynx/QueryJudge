@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ApiError, api } from "../api/client";
 import InvalidationQueue from "../components/InvalidationQueue.vue";
 import QcPanel from "../components/QcPanel.vue";
+import RoundCompare from "../components/RoundCompare.vue";
 import RoundReport from "../components/RoundReport.vue";
 
 const { t } = useI18n();
@@ -15,6 +16,8 @@ const roundId = route.params.id as string;
 
 interface RoundProgress {
   status: string;
+  /** Owning project — the compare panel needs it to list sibling rounds. */
+  project_id: string;
   total: number;
   pending: number;
   rating: number;
@@ -188,6 +191,10 @@ onMounted(loadProgress);
     <!-- Metrics report likewise only has data once pairs finalize; it
          self-gates to PM/admin exactly like the QC panel above. -->
     <RoundReport v-if="progress && !isDraft" :round-id="roundId" />
+
+    <!-- Version comparison against a sibling round (same PM/admin gating
+         as the report above). -->
+    <RoundCompare v-if="progress && !isDraft" :round-id="roundId" :project-id="progress.project_id" />
 
     <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
   </div>

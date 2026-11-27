@@ -896,6 +896,7 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     });
     expect(await midProgress.json()).toEqual({
       status: "arbitrating",
+      project_id: ctx.projectId,
       total: 1,
       pending: 0,
       rating: 0,
