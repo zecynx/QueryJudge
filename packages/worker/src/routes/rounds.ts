@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, inArray, lt, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
@@ -28,6 +28,16 @@ type Db = ReturnType<typeof createDb>;
 
 const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
 const MAX_SAMPLES = 20;
+
+/** A pending fetch job whose updated_at is older than this is treated as
+ *  stranded by the fetch/retry endpoint: normal consumption resolves a job
+ *  within seconds (the connector itself times out at 10s), so a job still
+ *  pending after 10 minutes lost its queue message — the send crashed
+ *  mid-dispatch, or the queue exhausted max_retries on systemic errors.
+ *  Resetting and redispatching such jobs is safe: the consumer skips any
+ *  job that left pending in the meantime, and snapshot/pair persistence
+ *  dedupes on conflict. */
+const STALE_PENDING_MINUTES = 10;
 
 const createSchema = z
   .object({
@@ -513,12 +523,14 @@ app.get("/rounds/:id/progress", async (c) => {
   });
 });
 
-/** M6: manual retry of failed fetch jobs. Resets each failed job to
- *  pending (attempts/error cleared, so the 3-attempt cap restarts) and
- *  redispatches one queue message per job. A draft round with freshly-reset
- *  pending jobs drops back to collecting; the consumer's
- *  finalizeRoundIfComplete flips it back to draft — re-running reuse
- *  detection over the new pairs — once the retries resolve. */
+/** M6: manual retry of fetch jobs that will never resolve on their own:
+ *  failed jobs, plus pending jobs stranded past STALE_PENDING_MINUTES
+ *  (their queue message was never sent or exhausted its retries). Each is
+ *  reset to pending (attempts/error cleared, so the 3-attempt cap
+ *  restarts) and redispatched with one queue message per job. A draft
+ *  round with freshly-reset pending jobs drops back to collecting; the
+ *  consumer's finalizeRoundIfComplete flips it back to draft — re-running
+ *  reuse detection over the new pairs — once the retries resolve. */
 app.post(
   "/rounds/:id/fetch/retry",
   requireRole("tenant_admin", "project_manager"),
@@ -535,14 +547,24 @@ app.post(
       return c.json({ error: "round_not_retryable" }, 409);
     }
 
-    const failed = await db
+    const staleBefore = new Date(Date.now() - STALE_PENDING_MINUTES * 60_000);
+    const retryable = await db
       .select({ id: fetchJobs.id, queryId: fetchJobs.queryId })
       .from(fetchJobs)
       .where(
-        and(eq(fetchJobs.roundId, roundId), eq(fetchJobs.status, "failed")),
+        and(
+          eq(fetchJobs.roundId, roundId),
+          or(
+            eq(fetchJobs.status, "failed"),
+            and(
+              eq(fetchJobs.status, "pending"),
+              lt(fetchJobs.updatedAt, staleBefore),
+            ),
+          ),
+        ),
       );
     // Nothing to do: no dispatch, no error.
-    if (failed.length === 0) {
+    if (retryable.length === 0) {
       return c.json({ retried: 0 });
     }
 
@@ -555,8 +577,10 @@ app.post(
 
     // Reset rows first, then send messages: a consumer must never see a
     // message whose job row is not pending yet (same ordering as round
-    // creation — the fetch_jobs row is the retry state).
-    for (const job of failed) {
+    // creation — the fetch_jobs row is the retry state). For stale-pending
+    // jobs the status write is a no-op; the attempts/error clear and the
+    // fresh updated_at are what un-strand them.
+    for (const job of retryable) {
       await db
         .update(fetchJobs)
         .set({ status: "pending", attempts: 0, error: null, updatedAt: new Date() })
@@ -568,11 +592,11 @@ app.post(
         .set({ status: "collecting" })
         .where(eq(evalRounds.id, roundId));
     }
-    for (const job of failed) {
+    for (const job of retryable) {
       await searchFetch.send({ round_id: roundId, query_id: job.queryId });
     }
 
-    return c.json({ retried: failed.length });
+    return c.json({ retried: retryable.length });
   },
 );
 

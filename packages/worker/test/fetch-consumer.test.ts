@@ -903,6 +903,83 @@ describe("POST /api/rounds/:id/fetch/retry", () => {
     expect(await roundStatus(seed.roundId)).toBe("collecting");
   });
 
+  it("rescues a stale pending job: reset + redispatch, then the round completes to draft", async () => {
+    const seed = await seedRound({ queryTexts: ["coffee maker"] });
+    const admin = await makeCookie(seed.tenantId, "project_manager");
+    // Stranded: the job's queue message was never sent (or exhausted its
+    // retries) — pending with an updated_at older than the staleness window.
+    await db
+      .update(fetchJobs)
+      .set({ updatedAt: new Date(Date.now() - 11 * 60_000) })
+      .where(eq(fetchJobs.roundId, seed.roundId));
+
+    stubFetch(() => [{ id: "p1", title: "Coffee Maker 2000" }]);
+    const res = await postRetry(seed.roundId, admin);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 1 });
+
+    // The redispatched message is consumed for real (miniflare queue) and
+    // the round completes.
+    await waitFor(async () => (await roundStatus(seed.roundId)) === "draft");
+    const jobs = await jobsOf(seed.roundId);
+    expect(jobs[0]).toMatchObject({ status: "success", attempts: 1, error: null });
+    const pairRows = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.roundId, seed.roundId));
+    expect(pairRows).toHaveLength(1);
+    expect(pairRows[0].productId).toBe("p1");
+  });
+
+  it("leaves fresh pending jobs untouched while rescuing stale ones", async () => {
+    const seed = await seedRound({
+      queryTexts: ["coffee maker", "running shoes"],
+    });
+    const admin = await makeCookie(seed.tenantId, "tenant_admin");
+    // Only the first job is stale; the second is a normally-pending job
+    // (just created) that must NOT be reset or redispatched.
+    await db
+      .update(fetchJobs)
+      .set({ updatedAt: new Date(Date.now() - 11 * 60_000) })
+      .where(
+        and(
+          eq(fetchJobs.roundId, seed.roundId),
+          eq(fetchJobs.queryId, seed.queryIds[0]),
+        ),
+      );
+
+    stubFetch(() => [{ id: "p1", title: "Coffee Maker 2000" }]);
+    const res = await postRetry(seed.roundId, admin);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 1 });
+
+    await waitFor(async () => {
+      const rows = await db
+        .select()
+        .from(fetchJobs)
+        .where(
+          and(
+            eq(fetchJobs.roundId, seed.roundId),
+            eq(fetchJobs.queryId, seed.queryIds[0]),
+          ),
+        );
+      return rows[0].status === "success";
+    });
+
+    const fresh = await db
+      .select()
+      .from(fetchJobs)
+      .where(
+        and(
+          eq(fetchJobs.roundId, seed.roundId),
+          eq(fetchJobs.queryId, seed.queryIds[1]),
+        ),
+      );
+    expect(fresh[0]).toMatchObject({ status: "pending", attempts: 0, error: null });
+    // The still-pending fresh job keeps the round collecting.
+    expect(await roundStatus(seed.roundId)).toBe("collecting");
+  });
+
   it("rejects rounds that are not collecting/draft (409 round_not_retryable)", async () => {
     const seed = await seedRound({ queryTexts: ["coffee maker"] });
     const admin = await makeCookie(seed.tenantId, "tenant_admin");
