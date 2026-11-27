@@ -261,7 +261,13 @@ app.post(
       }),
     ]);
 
-    await finalizePair(db, pairId, grade, "arbitration");
+    const finalization = await finalizePair(db, pairId, grade, "arbitration");
+    if (finalization.alreadyFinalized) {
+      // A concurrent submission won after this request's initial status
+      // check. Match the established duplicate-submit response; only the
+      // winner's decision becomes the gold label.
+      return c.json({ error: "not_arbitration" }, 409);
+    }
     await syncRoundStatus(db, ctx.roundId);
     return c.json({ result: "arbitrated" });
   },

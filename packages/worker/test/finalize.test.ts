@@ -232,6 +232,65 @@ describe("finalizePair", () => {
     expect(after[0].status).toBe("pending");
   });
 
+  it("allows exactly one concurrent finalizer to supersede and write a gold label", async () => {
+    const previousPairId = await makePair("concurrent-base");
+    await finalizePair(db, previousPairId, 2, "human");
+    const pairId = await makePair("concurrent");
+    await db
+      .update(pairs)
+      .set({ status: "arbitration" })
+      .where(eq(pairs.id, pairId));
+    const before = await db
+      .select()
+      .from(goldLabels)
+      .where(
+        and(
+          eq(goldLabels.projectId, projectId),
+          eq(goldLabels.queryId, queryId),
+          eq(goldLabels.productId, productId),
+        ),
+      );
+    const previous = before.find((label) => label.active === 1);
+    expect(previous).toBeDefined();
+
+    const results = await Promise.all([
+      finalizePair(db, pairId, 3, "arbitration"),
+      finalizePair(db, pairId, 1, "arbitration"),
+    ]);
+
+    const winners = results.filter((result) => result.goldLabelId !== null);
+    const losers = results.filter((result) => result.goldLabelId === null);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    expect(losers[0].alreadyFinalized).toBe(true);
+
+    const after = await db
+      .select()
+      .from(goldLabels)
+      .where(
+        and(
+          eq(goldLabels.projectId, projectId),
+          eq(goldLabels.queryId, queryId),
+          eq(goldLabels.productId, productId),
+        ),
+      );
+    // The losing claim performs no label write: exactly one new version and
+    // exactly one supersede of the previously active row.
+    expect(after).toHaveLength(before.length + 1);
+    const active = after.filter((label) => label.active === 1);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({
+      id: winners[0].goldLabelId,
+      version: previous!.version + 1,
+      grade: winners[0].goldLabelId === results[0].goldLabelId ? 3 : 1,
+    });
+    const superseded = after.find((label) => label.id === previous!.id);
+    expect(superseded).toMatchObject({
+      active: 0,
+      supersededBy: winners[0].goldLabelId,
+    });
+  });
+
   it("rejects an unknown pair id", async () => {
     await expect(
       finalizePair(db, crypto.randomUUID(), 2, "human"),

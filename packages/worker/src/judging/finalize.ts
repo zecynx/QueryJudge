@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
 
@@ -8,7 +8,7 @@ import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
  * product_id):
  *
  * - first write for the key → `version = 1`, `active = 1`;
- * - re-finalization → the previously active row is flipped to
+ * - a later pair for the same key → the previously active row is flipped to
  *   `active = 0` with `superseded_by` pointing at the new row, and the new
  *   row gets `version = old.version + 1`. The partial unique index
  *   `gold_labels_active_key_unique` guarantees at most one active label.
@@ -17,8 +17,17 @@ import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
  * finalization time; reuse detection (M3) compares it against later
  * snapshots to decide reuse vs. invalidation.
  *
- * All writes (supersede + insert + pair status) run in a single D1 batch so
- * the pair never reads as finalized without its gold label (or vice versa).
+ * Finalization is claimed by one atomic pairs-row UPDATE before any label
+ * read or write. Concurrent callers therefore have exactly one winner; a
+ * loser returns `{ goldLabelId: null, alreadyFinalized: true }` without
+ * superseding or inserting anything. The winner's supersede + insert still
+ * runs in one D1 batch.
+ *
+ * The claim and label batch are deliberately separate: for the short window
+ * between them, a reader can observe a finalized pair before its new label.
+ * This is safe for current readers: resolveRoundGrades derives grades from
+ * judgments (not gold_labels), while reuse detection treats a missing label
+ * as fresh judging rather than risking reuse of a stale verdict.
  * `gold_labels.updated_at` has no automatic refresh and is set explicitly.
  */
 export async function finalizePair(
@@ -26,8 +35,13 @@ export async function finalizePair(
   pairId: string,
   grade: number,
   source: "human" | "arbitration" | "human_llm" | "llm",
-): Promise<{ goldLabelId: string }> {
-  // Pairs carry no project_id; resolve it through the owning round.
+): Promise<
+  | { goldLabelId: string; alreadyFinalized: false }
+  | { goldLabelId: null; alreadyFinalized: true }
+> {
+  // Pairs carry no project_id; resolve it through the owning round. This
+  // lookup preserves the unknown-pair error contract, but is not the
+  // concurrency guard: the atomic claim below is the linearization point.
   const rows = await db
     .select({
       pairId: pairs.id,
@@ -41,6 +55,16 @@ export async function finalizePair(
     .where(eq(pairs.id, pairId));
   const pair = rows[0];
   if (!pair) throw new Error("pair not found");
+
+  // Claim pending/rating votes and arbitration submissions through the same
+  // guard. Only the caller that changes the row may write a gold label.
+  const claim = await db
+    .update(pairs)
+    .set({ status: "finalized" })
+    .where(and(eq(pairs.id, pairId), ne(pairs.status, "finalized")));
+  if (claim.meta.changes === 0) {
+    return { goldLabelId: null, alreadyFinalized: true };
+  }
 
   // The snapshot is guaranteed to exist (pairs.snapshot_id is NOT NULL with
   // a FK enforced by import); a miss means data corruption, not a bad id.
@@ -82,11 +106,6 @@ export async function finalizePair(
     active: 1,
     updatedAt: now,
   });
-  const markFinalized = db
-    .update(pairs)
-    .set({ status: "finalized" })
-    .where(eq(pairs.id, pairId));
-
   if (previous) {
     await db.batch([
       db
@@ -94,10 +113,9 @@ export async function finalizePair(
         .set({ active: 0, supersededBy: goldLabelId, updatedAt: now })
         .where(eq(goldLabels.id, previous.id)),
       insertLabel,
-      markFinalized,
     ]);
   } else {
-    await db.batch([insertLabel, markFinalized]);
+    await db.batch([insertLabel]);
   }
-  return { goldLabelId };
+  return { goldLabelId, alreadyFinalized: false };
 }
