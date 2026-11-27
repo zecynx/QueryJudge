@@ -311,6 +311,23 @@ function mockBatch(bodies: LlmMessageBody[]) {
   return { batch, acked, retried };
 }
 
+function dbWithInjectedFailure(shouldFail: (query: string) => boolean): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (query: string) => {
+          if (shouldFail(query)) {
+            throw new Error("D1_ERROR: injected transient failure");
+          }
+          return target.prepare(query);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 function pairMessage(seed: {
   roundId: string;
   pairId: string;
@@ -808,6 +825,50 @@ describe("handleLlmBatch", () => {
     expect(acked).toHaveLength(2);
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
+  });
+
+  it("retries a transient judgment INSERT failure without permanently failing the job", async () => {
+    const seed = await seedPairJob();
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const brokenDb = dbWithInjectedFailure((query) =>
+      /INSERT INTO "judgments"/i.test(query),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+
+    expect(acked).toEqual([]);
+    expect(retried).toEqual([seed.jobId]);
+    expect(calls).toHaveLength(1);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "pending", attempts: 0, error: null });
+    expect(await votesOf(seed.pairId)).toHaveLength(0);
+    expect(await pairStatus(seed.pairId)).toBe("pending");
+    errorSpy.mockRestore();
+  });
+
+  it("retries post-vote resolution failures after preserving the vote and success job", async () => {
+    const seed = await seedPairJob();
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    // This narrow SELECT is resolvePairVotes' initial status read; the
+    // annotation context and job/config lookups use different statements.
+    const brokenDb = dbWithInjectedFailure((query) =>
+      /select "status" from "pairs"/i.test(query),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+
+    expect(acked).toEqual([]);
+    expect(retried).toEqual([seed.jobId]);
+    expect(calls).toHaveLength(1);
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect(await pairStatus(seed.pairId)).toBe("pending");
+    errorSpy.mockRestore();
   });
 
   it("retries (not acks) the message on systemic D1 errors and leaves the job pending", async () => {

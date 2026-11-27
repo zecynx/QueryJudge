@@ -17,8 +17,8 @@
 //      the retry state (no queue redelivery; Task 7's retry endpoint resets
 //      the row). A pending job whose attempts already reached the cap is
 //      permanently failed without another LLM call.
-//   3. Systemic/infrastructure failures (D1 errors inside the bookkeeping —
-//      markJob, resolvePairVotes, syncRoundStatus) escape processMessage and
+//   3. Systemic/infrastructure failures (including D1 errors during context
+//      reads, the judgment INSERT, or bookkeeping) escape processMessage and
 //      are handed back to the queue via message.retry().
 //   4. On success the vote is written with a conditional INSERT … SELECT
 //      (only while the pair is still pending/rating and no llm vote from
@@ -102,6 +102,16 @@ export interface LlmBatch {
 // helpers
 // ---------------------------------------------------------------------------
 
+/** A permanent annotation outcome caused by configuration or missing data.
+ *  D1/driver exceptions deliberately do not use this type: they must escape
+ *  to the queue's retry path rather than being recorded as business failures. */
+class LlmAnnotationBusinessError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LlmAnnotationBusinessError";
+  }
+}
+
 function parseJsonColumn(raw: string | null): unknown {
   if (raw === null) return null;
   try {
@@ -159,7 +169,7 @@ async function annotatePair(
   // A config retired (disabled or deleted) between enqueue and consumption
   // is a business failure, never a crash.
   if (!config || config.enabled !== 1) {
-    throw new Error("llm_config_unavailable");
+    throw new LlmAnnotationBusinessError("llm_config_unavailable");
   }
 
   const ctxRows = await db
@@ -177,7 +187,7 @@ async function annotatePair(
     .where(eq(pairs.id, job.pairId))
     .limit(1);
   const ctx = ctxRows[0];
-  if (!ctx) throw new Error("pair not found");
+  if (!ctx) throw new LlmAnnotationBusinessError("pair not found");
   // The pair was resolved (or invalidated) while the job waited — the vote
   // is moot. Success skip: no LLM call, no vote, no resolution.
   if (ctx.pair.status !== "pending" && ctx.pair.status !== "rating") {
@@ -185,6 +195,11 @@ async function annotatePair(
   }
 
   const levels = parseLevels(ctx.project.gradingConfig);
+  if (levels < 2 || levels > 5) {
+    throw new LlmAnnotationBusinessError(
+      `Unsupported grading levels: ${levels} (expected 2-5)`,
+    );
+  }
   const maxGrade = levels - 1;
   const prompt = renderPrompt(
     config.promptTemplate,
@@ -207,13 +222,13 @@ async function annotatePair(
     // Unreachable through the API (create/patch enforce endpoint), but a
     // hand-edited row must fail as a business error, not a crash.
     if (config.endpoint === null) {
-      throw new Error("llm_config_unavailable");
+      throw new LlmAnnotationBusinessError("llm_config_unavailable");
     }
     let apiKey: string | null = null;
     if (config.apiKey !== null) {
       const key = await loadCredentialKey(env);
       if (!key) {
-        throw new Error("encryption_not_configured");
+        throw new LlmAnnotationBusinessError("encryption_not_configured");
       }
       apiKey = await decryptCredential(key, config.apiKey);
     }
@@ -293,6 +308,13 @@ async function processPairMessage(
   try {
     vote = await annotatePair(db, env, job);
   } catch (error) {
+    if (
+      !(error instanceof LlmError) &&
+      !(error instanceof CredentialError) &&
+      !(error instanceof LlmAnnotationBusinessError)
+    ) {
+      throw error;
+    }
     failure = sanitizedErrorMessage(error);
   }
 
