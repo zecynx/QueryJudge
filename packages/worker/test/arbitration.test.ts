@@ -477,7 +477,6 @@ describe("POST /api/arbitration/:pairId/submit", () => {
         invalidated_pending: 0,
       },
       fetch: null,
-      llm: null,
     });
 
     const served = await nextCase(cookies[arbId], ctx.projectId);
@@ -544,7 +543,6 @@ describe("POST /api/arbitration/:pairId/submit", () => {
         invalidated_pending: 0,
       },
       fetch: null,
-      llm: null,
     });
 
     // No case left; resubmitting a finalized pair is a 409.
@@ -581,7 +579,6 @@ describe("POST /api/arbitration/:pairId/submit", () => {
         invalidated_pending: 0,
       },
       fetch: null,
-      llm: null,
     });
 
     const res = await arbitrate(cookies[arbId], pairId, { grade: 3, reason: "good match" });
@@ -722,7 +719,6 @@ describe("GET /api/rounds/:id/progress", () => {
         invalidated_pending: 0,
       },
       fetch: null,
-      llm: null,
     });
     expect(Number.isInteger(body.percent)).toBe(true);
   });
@@ -753,7 +749,6 @@ describe("GET /api/rounds/:id/progress", () => {
         invalidated_pending: 0,
       },
       fetch: null,
-      llm: null,
     });
   });
 });
