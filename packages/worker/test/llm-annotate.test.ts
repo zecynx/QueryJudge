@@ -30,6 +30,7 @@ import {
   type LlmBatch,
   type LlmMessageBody,
 } from "../src/llm/annotate-consumer";
+import { enqueueLlmJobs } from "../src/llm/enqueue";
 import { makeQualifiedRater } from "./helpers";
 
 declare global {
@@ -866,6 +867,24 @@ describe("handleLlmBatch", () => {
         promptTemplate: "SNAPSHOT-OLD {{query}} {{title}}",
       },
     });
+    // Replace the direct fixture job with one made by the real enqueue path,
+    // using a capturing queue so PATCH happens before any consumption.
+    await db.delete(llmJobs).where(eq(llmJobs.id, seed.jobId));
+    const outbound: LlmMessageBody[] = [];
+    const queue = {
+      sendBatch: async (messages: Iterable<{ body: LlmMessageBody }>) => {
+        for (const message of messages) outbound.push(message.body);
+      },
+    } as unknown as Queue;
+    expect(
+      await enqueueLlmJobs(
+        db,
+        { ...env, LLM_ANNOTATE: queue } as Env,
+        seed.roundId,
+      ),
+    ).toBe(1);
+    expect(outbound).toHaveLength(1);
+    const [enqueuedJob] = await jobsOf(seed.roundId);
     const patched = await api(
       `/api/projects/${seed.projectId}/llm-configs/${seed.configId}`,
       {
@@ -885,13 +904,13 @@ describe("handleLlmBatch", () => {
     });
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
-    await handleLlmBatch(env as Env, mockBatch([pairMessage(seed)]).batch);
+    await handleLlmBatch(env as Env, mockBatch(outbound).batch);
 
     expect(calls).toHaveLength(1);
     expect(calls[0].body.model).toBe("snapshot-old-model");
     expect(calls[0].body.messages[0].content).toContain("SNAPSHOT-OLD");
     expect(calls[0].body.messages[0].content).not.toContain("LIVE-NEW");
-    expect(await jobOf(seed.jobId)).toMatchObject({
+    expect(await jobOf(enqueuedJob.id)).toMatchObject({
       model: "snapshot-old-model",
       promptTemplate: "SNAPSHOT-OLD {{query}} {{title}}",
       promptVersion: 1,
