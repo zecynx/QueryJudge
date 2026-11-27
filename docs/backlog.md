@@ -56,6 +56,32 @@
 - [ ] **[M1]** 唯一约束测试断言精确到消息（`.rejects.toThrow('UNIQUE constraint failed')`）。
 - [ ] **[M4 注意]** shuffle 测试概率性（P(flake)≈2e-6）——可改注入式 RNG。
 
+## M7（LLM 评分员）
+
+已知限制（与 README M7 节同步）：
+
+- [ ] **[M7]** LLM 入队只挂三个钩子时点（import-results / 抓取收尾 / rejudge）：钩子后创建/启用的配置不给存量 pending pair 补票——如需轮次级"补投 LLM"入口，后续版本评估。
+- [ ] **[M7]** 校准失败项无单题重试，只能整轮重跑（失败项记 failed、不计 correct）。
+- [ ] **[M7]** Workers AI 本地 dev 限制：AI 绑定 remote 模式需 `CLOUDFLARE_API_TOKEN`；`wrangler dev --local` 下 `env.AI` 不可用，workers_ai 配置本地以 `not_configured` 失败——本地验证走 openai_compatible。
+- [ ] **[M7]** LLM 票暂无 Kappa / 一致率：QC 双人一致率只算双人 initial；人机 / 双机一致率留待后续。
+- [ ] **[M7]** human_llm 轮 pair 仅 1 人工名额：误领不答即楔住该 pair 人工票（M2 assignment 无过期问题在 hvr=1 下更尖锐；fallback 只管零票 pair，不覆盖"已有 LLM 票 + 人票被占"形态）。
+
+各任务审阅 deferred Minors（终评分诊）：
+
+- [ ] **[M7]** `extractJsonObject` 取 first-`{`→last-`}` 与注释"第一个对象"字面偏差：方向 fail-closed 不写脏票，注释已钉语义（T1 Ruling: park）。
+- [ ] **[M7]** judgments 新列依赖 drizzle positional NULL-padding（schema 序）：下次触 judgments 列时改显式列名（T1）。
+- [ ] **[M7]** llm_configs PATCH 无法清除已存 api_key（单向门，符合 spec 字面）；zod 400 与 test 端点 `invalid_params` 格式不一致（同 search-sources 既有）（T2）。
+- [ ] **[M7]** 迟到第三票会在仲裁选票中多出一条匿名 ballot（M2 既有行为；T3 复审建议后续看选票选择逻辑）。
+- [ ] **[M7]** 未知 queue 名分发已显式二分 + ack-and-log（T5 落地），但无直接测试（T5 deferred）。
+- [ ] **[M7]** rejudge 触发的 LLM 入队非原子（best-effort 语义与全仓一致，记录）（T4）。
+- [ ] **[M7]** annotate/retry 逐行 UPDATE 未分块（同 M6 镜像；job 数 = pair×config，整轮故障时为数千次串行写，可再优化）（T7）。
+- [ ] **[M7]** 在途消费者竞态：fallback 删行后滞留消息 ack 无副作用；"写票以 job 行存在为条件"的更严守卫留待终评分诊（T5/T7）。
+- [ ] **[M7]** `calibration_running` check-then-insert TOCTOU（良性：并发双跑仅多跑一轮校准，PM 触发场景）（T8）。
+- [ ] **[M7]** 校准/入队的分块循环在现有规模未真触发多 chunk（>10 行 insert、>100 消息 sendBatch 路径只有算术保证，无实测）（T8）。
+- [ ] **[M7]** human-first e2e 依赖 miniflare ~1s 队列 flush 时序（测试基建，T5）。
+- [ ] **[M7]** 测试精度：coverage fixture 时间戳可再显式化、五桶 sort 注释可补（T6，测试代码修饰）。
+- [ ] **[M7]** 前端：配置创建后名称框未锁定、判定步加载失败无重试按钮、`configRequired` 文案复用（T9）。
+
 ## 发布前必做（欠账）
 
 - [ ] **真实 Cloudflare 部署冒烟**：SPA deep link、生产 KV 节流续期行为、D1 迁移 --remote、wrangler secret 配置全流程。

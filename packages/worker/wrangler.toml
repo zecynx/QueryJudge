@@ -35,10 +35,12 @@ max_retries = 3
 
 # M7: llm-annotate queue. The judging hooks (rounds import-results, the
 # search-fetch consumer's round finalize, invalidation rejudge) enqueue one
-# { kind: 'pair', ... } message per (pair, llm config) llm_jobs row. The
-# consumer is a no-op ack until Task 5 lands the real annotate consumer;
-# delivery semantics mirror search-fetch (at-least-once, business failures
-# recorded on the job row, systemic errors retried by the queue).
+# { kind: 'pair', ... } message per (pair, llm config) llm_jobs row, and the
+# calibration trigger enqueues one { kind: 'golden', ... } message per
+# active golden task. The consumer in src/llm/annotate-consumer.ts writes
+# the LLM vote / calibration item; delivery semantics mirror search-fetch
+# (at-least-once, business failures recorded on the job/item row, systemic
+# errors retried by the queue).
 [[queues.producers]]
 binding = "LLM_ANNOTATE"
 queue = "llm-annotate"
