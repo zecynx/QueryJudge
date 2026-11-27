@@ -20,7 +20,10 @@ not_found_handling = "single-page-application"
 # M6: search-fetch queue. Round creation (Task 5) produces one message per
 # (round, query); the consumer in src/judging/fetch-consumer.ts fetches
 # results from the round's search source. Delivery is at-least-once — the
-# consumer dedupes via the fetch_jobs row, so retry semantics live there.
+# consumer dedupes via the fetch_jobs row. Business failures are acked
+# (retry state lives on the row); systemic errors are handed back via
+# message.retry(), and jobs stranded past max_retries are rescued by the
+# fetch/retry endpoint's stale-pending sweep.
 [[queues.producers]]
 binding = "SEARCH_FETCH"
 queue = "search-fetch"

@@ -203,7 +203,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次——`{ok:true, count, sample:前3条}` 或 `{ok:false, error:{code, message}}`（两种结果均 HTTP 200）；消息已脱敏，原样透传
 - **凭证加密**：`auth_config: {type: none|header|query, name, value}`——header/query 类型的 value 以 AES-256-GCM 加密后落库（`enc:v1:<base64(iv)>:<base64(ct+tag)>`），主密钥来自 `CREDENTIAL_KEY`（32 字节 hex 64 字符或 base64 44 字符）；**未配置密钥时带凭证的写入 503 `encryption_not_configured`（fail-closed）**。API 响应永远只回脱敏值（`value: "••••"`，连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文，提供新值则重加密；抓取时内存解密——密钥与明文不落 D1、不落日志、不进错误消息
 - **建轮次自动抓取**：`POST /api/projects/:id/rounds` 带 `search_source_id`（可配 `top_n`，默认 20、上限 100）→ 轮次以 `collecting` 状态创建，为项目查询库每条 query 建一行 fetch_jobs 并投递一条队列消息（先行后消息，消费者永远不会看到无 job 行的消息）；查询库为空 409 `no_queries`（否则零 job 零消息的轮次会永远停在 collecting）；collecting 轮次拒绝文件导入与启动（均 409 `round_collecting`），两路数据不混轮
-- **队列拓扑与重试语义**：`search-fetch` 队列（wrangler.toml 声明 producer/consumer，max_batch_size 10、max_retries 3）。消费者逐消息：幂等跳过已决 job（at-least-once 投递不会重复落库）→ 解密凭证 → 连接器抓取 → 落快照与比对对 → 标记 success/failed（attempts+1，错误落 fetch_jobs.error、已脱敏）。**每条消息都 ack**——重试状态在 fetch_jobs 行而非队列重投；单 query 失败只影响自己（部分失败），attempts≥3 永久 failed。**轮次 pending job 清零时**消费者统一跑一次 M3 复用检测并把轮次翻回 `draft`（全部失败也会翻，失败在进度里可见）；`POST /api/rounds/:id/fetch/retry`（collecting/draft 可调用）把 failed job 重置为 pending（attempts 归零、错误清空）并重投消息，轮次随之回到 collecting 直至再清零
+- **队列拓扑与重试语义**：`search-fetch` 队列（wrangler.toml 声明 producer/consumer，max_batch_size 10、max_retries 3）。消费者逐消息：幂等跳过已决 job（at-least-once 投递不会重复落库）→ 解密凭证 → 连接器抓取 → 落快照与比对对 → 标记 success/failed（attempts+1，错误落 fetch_jobs.error、已脱敏）。**消息级（业务）失败 ack**——重试状态在 fetch_jobs 行而非队列重投；单 query 失败只影响自己（部分失败），attempts≥3 永久 failed。**系统性/基础设施异常（如 D1 故障）不 ack、走 `retry()` 队列重投**——瞬时故障由重投覆盖，重投时若 job 已决则仅补跑轮次收尾（复用检测 + 翻 draft），不会重复抓取。**轮次 pending job 清零时**消费者统一跑一次 M3 复用检测并把轮次翻回 `draft`（全部失败也会翻，失败在进度里可见）；`POST /api/rounds/:id/fetch/retry`（collecting/draft 可调用）把 failed job 与**超龄（10 分钟）pending 搁浅 job** 一并重置为 pending（attempts 归零、错误清空）并重投消息，轮次随之回到 collecting 直至再清零
 - **进度可见**：`GET /api/rounds/:id/progress` 新增 `fetch` 块（`total/pending/success/failed`；文件导入轮次恒为 null），复用统计沿用 M3 `reuse` 块——抓取轮次建完即可见 `reused`/`fresh_judged`/`invalidated_pending` 三分类
 - **前端**：搜索源管理页 `/projects/:id/search-sources`（模板预填的建源表单、连接测试、编辑/删除）；建轮次向导可选"搜索源 + Top-N"或沿用文件导入；轮次详情 collecting 期间轮询展示抓取进度（success/failed 计数）并提供失败重试入口
 
@@ -231,7 +231,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - 搜索抓取不翻页：`{{offset}}` 恒 0，只抓 Top-N 一页结果；需要更深召回时调大 `top_n`（上限 100）。
 - 响应映射是最小 JSONPath 子集（`.key` / `[n]` / `[*]` / `['key']`），不支持过滤器、递归下降、并集等完整语法；复杂响应结构需先用文件导入兜底或后续换映射库。
 - fetch job attempts≥3 即永久 failed：无死信队列、无自动告警，需人工 `fetch/retry` 复活（队列消费指标的 Cron 告警属 M8）。
-- retry 端点"先重置 job 行、再投队列消息"两步之间崩溃会让 pending job 无消息可消费、轮次停在 collecting（搁浅窗口，见 docs/backlog.md）；建轮次同理（行先消息后的顺序保证消费者不见空消息，但崩溃仍可能留下未投递的 job）。
+- retry/建轮次"先行后消息"两步之间崩溃（或队列 max_retries 耗尽）会让 pending job 无消息可消费、轮次停在 collecting——**已有救回通道**：`POST /api/rounds/:id/fetch/retry` 会把 updated_at 超过 10 分钟的 pending job 视为搁浅并连同 failed job 一起重置重投（正常消费秒级完成，10 分钟未完成即视为搁浅）；系统性异常（如 D1 故障）则由消费者对消息 `retry()` 走队列重投覆盖。残余窗口仅剩"10 分钟超龄判定前"的等待时间。
 - collecting 轮次与文件导入互斥（import/start 均 409）：想混合两路数据需等抓取完成后另建轮次。
 
 ## 目录结构
