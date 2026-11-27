@@ -30,6 +30,9 @@
 - [ ] **[M6]** 消费者错误分类是按位置而非类型（fetch/persist 块内的瞬时 D1 错误记为 job failed 而非队列重投）——可见可人工恢复，如需更细可重构为类型分类。
 - [ ] **[M6]** 前端：编辑源时认证值占位为空框+提示而非字面 `••••`；collecting 轮询在持续错误态不收敛（连续失败 N 次应 stopPolling）。
 - [ ] **[M6]** fetch_jobs 无 (round_id, status) 索引（当前唯一索引前缀覆盖，数百级 job 无碍）。
+- [ ] **[M7]** retry 的 attempts 0→0 ABA：重置前在途旧消息的陈旧失败簿记可覆盖新代 pending job（M6 fetch 同构）——后果可经再一次 retry 救回；修法：消息携带代次令牌（job.updated_at CAS）或 generation 列。
+- [ ] **[M7]** 在途消费者与 fallback 竞态的残余形态已由 job-pending 写票守卫封闭；如需彻底封死可评估 pair 级决策票记录（deciding judgment IDs on pair，终审建议 3）。
+- [ ] **[M7]** 校准 item 不存实际使用的 snapshot_id（latest 快照漂移后不可复算/审计；跨 run 基准可能漂移）——item 加 snapshot_id 并在明细读取同一快照。
 - [ ] **[M4]** PM membership 不限 projectId 的解释偏宽（被资格门兜住，不泄题）；同用户并发可取重复黄金题（30 天窗口基于结果而非在途）。
 - [x] **[M6]** fetch/retry（及建轮次）"先重置/建行、再投队列消息"两步之间崩溃 → pending job 无消息可消费、轮次搁浅在 collecting——**已修复（M6 终审）**：消费者对系统性异常走 `message.retry()` 队列重投；retry 端点把 updated_at 超龄 10 分钟的 pending job 视为搁浅并连同 failed 一起重置重投。
 - [ ] **[M6]** 凭证密钥轮换无过渡（旧密文随换钥不可解密，test 报 credential_error）——如需轮换，加密钥版本（enc:v2 双密钥窗）或提供批量重录工具。
