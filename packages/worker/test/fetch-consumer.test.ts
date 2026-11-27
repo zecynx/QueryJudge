@@ -2,7 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
 import { encryptCredential } from "../src/crypto/credentials";
 import { createDb, type DrizzleDb } from "../src/db/client";
@@ -575,6 +575,64 @@ describe("handleFetchBatch", () => {
     ]);
     await handleFetchBatch(env as Env, batch);
     expect(acked).toHaveLength(1);
+  });
+
+  it("retries (not acks) the message on systemic D1 errors and leaves the job pending", async () => {
+    const seed = await seedRound({ queryTexts: ["coffee maker"] });
+    const { calls } = stubFetch(() => [{ id: "p1", title: "Coffee Maker 2000" }]);
+    // Simulate a D1 outage: every statement prepare throws.
+    const brokenDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "prepare") {
+          return () => {
+            throw new Error("D1_ERROR: disk I/O error");
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { batch, acked, retried } = mockBatch([
+      { round_id: seed.roundId, query_id: seed.queryIds[0] },
+    ]);
+    await handleFetchBatch({ ...env, DB: brokenDb } as Env, batch);
+
+    // Handed back to the queue — not acked, so redelivery can recover.
+    expect(acked).toEqual([]);
+    expect(retried).toEqual([seed.queryIds[0]]);
+    expect(errorSpy).toHaveBeenCalled();
+    // The job row is untouched: not marked failed, no attempt recorded,
+    // never fetched — the round stays collecting, recoverable by redelivery.
+    const jobs = await jobsOf(seed.roundId);
+    expect(jobs[0]).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      error: null,
+    });
+    expect(calls).toEqual([]);
+    expect(await roundStatus(seed.roundId)).toBe("collecting");
+    errorSpy.mockRestore();
+  });
+
+  it("redelivery of an already-resolved job still releases a round stuck collecting", async () => {
+    // Aftermath of a systemic failure during the first finalize: the job
+    // resolved but the round never flipped. Queue redelivery must finish
+    // the finalize instead of only skipping the fetch.
+    const seed = await seedRound({ queryTexts: ["coffee maker"] });
+    await db
+      .update(fetchJobs)
+      .set({ status: "success", attempts: 1 })
+      .where(eq(fetchJobs.roundId, seed.roundId));
+
+    const { batch, acked, retried } = mockBatch([
+      { round_id: seed.roundId, query_id: seed.queryIds[0] },
+    ]);
+    await handleFetchBatch(env as Env, batch);
+
+    expect(acked).toEqual([seed.queryIds[0]]);
+    expect(retried).toEqual([]);
+    expect(await roundStatus(seed.roundId)).toBe("draft");
   });
 });
 

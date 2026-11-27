@@ -11,10 +11,15 @@
 //   2. Load round + source + query; decrypt the source credential (Task 2);
 //      fetch results through the Task 3 REST connector; persist snapshots/
 //      pairs via persistQueryResults (same semantics as import-results).
-//   3. Success → job status='success', attempts+1. Failure → attempts+1,
-//      status='failed', sanitized error stored. Messages are ACKed in both
-//      cases: the fetch_jobs row IS the retry state (no queue redelivery;
-//      manual retry resets the row).
+//   3. Success → job status='success', attempts+1. Message-level failure →
+//      attempts+1, status='failed', sanitized error stored, and the message
+//      is ACKed: for business failures the fetch_jobs row IS the retry
+//      state (no queue redelivery; manual retry resets the row).
+//      Systemic/infrastructure failures (e.g. D1 errors inside markJob or
+//      finalizeRoundIfComplete) escape processMessage and are instead
+//      handed back to the queue via retry() — redelivery covers transient
+//      outages; jobs still stranded after max_retries are rescued by the
+//      fetch/retry endpoint's stale-pending sweep.
 //   4. After EVERY message, when the round has no pending jobs left, run
 //      detectReuse once and flip status collecting → draft (also when every
 //      job failed — the PM sees the failures via progress.fetch).
@@ -159,14 +164,23 @@ async function markJob(
 /** When the round's fetch jobs are all resolved (pending count 0), run
  *  reuse detection over the newly-created pairs and release the round from
  *  collecting to draft. Safe to call after every message: re-runs before
- *  completion see pending > 0 and return immediately; the status flip only
- *  happens from 'collecting'. */
+ *  completion see pending > 0 and return immediately; on an already-draft
+ *  round (e.g. a redelivered message) it is a cheap no-op. */
 async function finalizeRoundIfComplete(db: Db, roundId: string): Promise<void> {
   const pending = await db
     .select({ n: count() })
     .from(fetchJobs)
     .where(and(eq(fetchJobs.roundId, roundId), eq(fetchJobs.status, "pending")));
   if (pending[0].n > 0) return;
+
+  // detectReuse only has work to do when the round is actually being
+  // released; skip it on redeliveries that arrive after the flip.
+  const roundRows = await db
+    .select({ status: evalRounds.status })
+    .from(evalRounds)
+    .where(eq(evalRounds.id, roundId))
+    .limit(1);
+  if (roundRows[0]?.status !== "collecting") return;
 
   await detectReuse(db, roundId);
   await db
@@ -193,7 +207,14 @@ async function processMessage(
     .limit(1);
   const job = jobRows[0];
   if (!job) return; // unknown job — nothing to do, ack via caller
-  if (job.status !== "pending") return; // idempotent redelivery — skip
+  if (job.status !== "pending") {
+    // Idempotent redelivery — the fetch work is not repeated. The round
+    // finalize IS re-attempted: a systemic failure during the first
+    // finalize (job already resolved, round stuck collecting) is exactly
+    // the scenario queue redelivery must recover.
+    await finalizeRoundIfComplete(db, body.round_id);
+    return;
+  }
 
   // A pending job that already hit the attempt cap (e.g. manually reset by
   // mistake) is permanently failed without another fetch.
@@ -292,9 +313,13 @@ async function processMessage(
 // exported entry points
 // ---------------------------------------------------------------------------
 
-/** Processes one search-fetch batch. Every message is acked — outcomes are
- *  recorded on the fetch_jobs row, so queue-level redelivery is never
- *  needed (retry() is intentionally unused). */
+/** Processes one search-fetch batch. Message-level (business) outcomes are
+ *  recorded on the fetch_jobs row and acked — the job row is the retry
+ *  state. Systemic/infrastructure failures escape processMessage and are
+ *  handed back to the queue via retry(): redelivery covers transient
+ *  outages (e.g. a D1 blip failing a whole batch), and jobs left pending
+ *  after the queue exhausts max_retries are rescued by the fetch/retry
+ *  endpoint's stale-pending sweep. */
 export async function handleFetchBatch(
   env: Env,
   batch: FetchBatch,
@@ -304,10 +329,20 @@ export async function handleFetchBatch(
     try {
       await processMessage(env, db, message.body);
     } catch (error) {
-      // processMessage catches its own failures; this guard only covers
-      // infrastructure-level surprises (e.g. D1 unavailable) and keeps the
-      // batch from aborting on a single message.
+      // processMessage catches its own business failures; anything reaching
+      // this guard is systemic (e.g. D1 unavailable inside markJob or
+      // finalizeRoundIfComplete). Do NOT ack: retry() redelivers the message
+      // so a transient outage cannot strand the round, and the batch
+      // continues with the next message.
       console.error("fetch consumer: message processing failed", error);
+      if (typeof message.retry === "function") {
+        message.retry();
+      } else {
+        // Structural mocks that never expected a retry: fail loudly rather
+        // than silently dropping the message.
+        throw error;
+      }
+      continue;
     }
     message.ack();
   }
