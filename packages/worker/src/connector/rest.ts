@@ -366,100 +366,115 @@ export async function fetchProducts(
   }
 
   // --- fetch with 10s timeout (AbortController works in Workers) ---
+  // The timer stays armed until the response BODY has been read: clearing
+  // it when fetch resolves would only bound time-to-headers and let a
+  // stalled body stream hang the request forever.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  let response: Response;
   try {
-    response = await fetchFn(url, {
-      method: tpl.method,
-      headers,
-      body,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ConnectorError(
-      "fetch_failed",
-      sanitize(`Search request failed: ${reason}`, req.auth.value),
-    );
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        method: tpl.method,
+        headers,
+        body,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ConnectorError(
+        "fetch_failed",
+        sanitize(`Search request failed: ${reason}`, req.auth.value),
+      );
+    }
+
+    if (!response.ok) {
+      throw new ConnectorError(
+        "http_error",
+        `Search endpoint returned HTTP ${response.status}`,
+        response.status,
+      );
+    }
+
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch (error) {
+      // A body-read timeout surfaces as an AbortError from the cancelled
+      // stream — report it as a fetch failure, not a JSON problem.
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new ConnectorError(
+          "fetch_failed",
+          "Search request failed: timed out reading the response body",
+        );
+      }
+      throw new ConnectorError(
+        "invalid_json",
+        "Search endpoint returned a non-JSON response",
+      );
+    }
+
+    // --- response mapping ---
+    try {
+      const items = resolvePath(data, map.items);
+      if (!Array.isArray(items)) {
+        throw new ConnectorError(
+          "mapping_error",
+          `Items path "${map.items}" did not resolve to an array`,
+        );
+      }
+
+      const fields = map.fields;
+      const products: FetchedProduct[] = [];
+      const seen = new Set<string>();
+      let skipped = 0;
+      for (const item of items.slice(0, req.topN)) {
+        const productId = toScalar(resolvePath(item, fields.product_id));
+        if (productId === null || productId === "") {
+          skipped++;
+          continue;
+        }
+        if (seen.has(productId)) continue; // keep first occurrence
+        seen.add(productId);
+
+        let attrs: Record<string, unknown> | null = null;
+        if (fields.attrs) {
+          attrs = {};
+          for (const [name, path] of Object.entries(fields.attrs)) {
+            const value = resolvePath(item, path);
+            attrs[name] = value === undefined ? null : value;
+          }
+        }
+
+        products.push({
+          product_id: productId,
+          title: fields.title ? toScalar(resolvePath(item, fields.title)) : null,
+          category: fields.category
+            ? toScalar(resolvePath(item, fields.category))
+            : null,
+          image_url: fields.image_url
+            ? toScalar(resolvePath(item, fields.image_url))
+            : null,
+          price: fields.price
+            ? toScalar(resolvePath(item, fields.price))
+            : null,
+          attrs,
+          rank: products.length + 1, // rank = deduped array index + 1
+        });
+      }
+      if (skipped > 0) {
+        console.warn(
+          `connector: skipped ${skipped} item(s) with missing/empty product_id`,
+        );
+      }
+      return products;
+    } catch (error) {
+      if (error instanceof ConnectorError) throw error;
+      // Malformed mapping paths throw from resolvePath — report as mapping_error.
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ConnectorError("mapping_error", reason);
+    }
   } finally {
     clearTimeout(timer);
-  }
-
-  if (!response.ok) {
-    throw new ConnectorError(
-      "http_error",
-      `Search endpoint returned HTTP ${response.status}`,
-      response.status,
-    );
-  }
-
-  let data: unknown;
-  try {
-    data = await response.json();
-  } catch {
-    throw new ConnectorError(
-      "invalid_json",
-      "Search endpoint returned a non-JSON response",
-    );
-  }
-
-  // --- response mapping ---
-  try {
-    const items = resolvePath(data, map.items);
-    if (!Array.isArray(items)) {
-      throw new ConnectorError(
-        "mapping_error",
-        `Items path "${map.items}" did not resolve to an array`,
-      );
-    }
-
-    const fields = map.fields;
-    const products: FetchedProduct[] = [];
-    const seen = new Set<string>();
-    let skipped = 0;
-    for (const item of items.slice(0, req.topN)) {
-      const productId = toScalar(resolvePath(item, fields.product_id));
-      if (productId === null || productId === "") {
-        skipped++;
-        continue;
-      }
-      if (seen.has(productId)) continue; // keep first occurrence
-      seen.add(productId);
-
-      let attrs: Record<string, unknown> | null = null;
-      if (fields.attrs) {
-        attrs = {};
-        for (const [name, path] of Object.entries(fields.attrs)) {
-          const value = resolvePath(item, path);
-          attrs[name] = value === undefined ? null : value;
-        }
-      }
-
-      products.push({
-        product_id: productId,
-        title: fields.title ? toScalar(resolvePath(item, fields.title)) : null,
-        category: fields.category
-          ? toScalar(resolvePath(item, fields.category))
-          : null,
-        image_url: fields.image_url
-          ? toScalar(resolvePath(item, fields.image_url))
-          : null,
-        price: fields.price ? toScalar(resolvePath(item, fields.price)) : null,
-        attrs,
-        rank: products.length + 1, // rank = deduped array index + 1
-      });
-    }
-    if (skipped > 0) {
-      console.warn(
-        `connector: skipped ${skipped} item(s) with missing/empty product_id`,
-      );
-    }
-    return products;
-  } catch (error) {
-    if (error instanceof ConnectorError) throw error;
-    // Malformed mapping paths throw from resolvePath — report as mapping_error.
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ConnectorError("mapping_error", reason);
   }
 }

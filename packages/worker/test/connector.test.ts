@@ -481,6 +481,36 @@ describe("fetchProducts error paths", () => {
     }
   });
 
+  it("timeout also covers a stalled response body → ConnectorError fetch_failed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fetchFn } = stubFetch((_url, init) => {
+        // Headers arrive immediately, but the body read never completes on
+        // its own: it only settles when the abort signal fires. With the
+        // old clear-on-headers behavior this promise would hang forever.
+        return {
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise<unknown>((_resolve, reject) => {
+              init.signal?.addEventListener("abort", () =>
+                reject(new DOMException("The operation was aborted.", "AbortError")),
+              );
+            }),
+        } as unknown as Response;
+      });
+      const promise = fetchProducts(fetchFn, baseReq());
+      const assertion = expect(promise).rejects.toMatchObject({
+        name: "ConnectorError",
+        code: "fetch_failed",
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("non-JSON response → ConnectorError invalid_json", async () => {
     const { fetchFn } = stubFetch(
       () => new Response("<html>not json</html>", { status: 200 }),
