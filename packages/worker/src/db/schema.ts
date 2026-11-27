@@ -11,6 +11,11 @@ const createdAt = () =>
     .notNull()
     .default(sql`(unixepoch())`);
 
+const updatedAt = () =>
+  integer("updated_at", { mode: "timestamp" })
+    .notNull()
+    .default(sql`(unixepoch())`);
+
 export const setupState = sqliteTable("setup_state", {
   id: text("id").primaryKey(),
   createdAt: createdAt(),
@@ -78,5 +83,25 @@ export const memberships = sqliteTable(
 );
 
 export type MembershipRole = (typeof memberships.role.enumValues)[number];
+
+// M6: external search source bound to a project. auth_config stores the
+// credential JSON encrypted at rest ("enc:v1:…", see Task 2); request_tpl
+// and response_map are JSON blobs describing the connector's request
+// template and response mapping. eval_rounds.search_source_id (judging
+// domain) points here.
+export const searchSources = sqliteTable("search_sources", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id")
+    .notNull()
+    .references(() => projects.id),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["generic", "elasticsearch", "solr"] }).notNull(),
+  endpoint: text("endpoint").notNull(),
+  authConfig: text("auth_config").notNull(),
+  requestTpl: text("request_tpl").notNull(),
+  responseMap: text("response_map").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
 
 export * from "./schema-judging";

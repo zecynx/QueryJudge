@@ -51,12 +51,19 @@ export const evalRounds = sqliteTable("eval_rounds", {
     .notNull()
     .references(() => projects.id),
   name: text("name").notNull(),
+  // 'collecting' (M6): the round was created against a search source and its
+  // fetch jobs are still running; the consumer flips it to 'draft' when
+  // done. syncRoundStatus deliberately never touches 'collecting' rounds.
+  // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
   status: text("status", {
-    enum: ["draft", "rating", "arbitrating", "done"],
+    enum: ["draft", "rating", "arbitrating", "done", "collecting"],
   })
     .notNull()
     .default("draft"),
   config: text("config").notNull().default("{}"),
+  // Nullable (M6): set for rounds collected from a search source; null for
+  // file-imported rounds.
+  searchSourceId: text("search_source_id").references(() => searchSources.id),
   createdAt: createdAt(),
 });
 
@@ -292,6 +299,31 @@ export const raterQualifications = sqliteTable(
   ],
 );
 
+// M6: one row per (round, query) collecting results from the round's search
+// source. attempts counts consumption failures; attempts >= 3 marks the job
+// permanently failed — TS-level semantics, no DB constraint. Manual retry
+// resets attempts/status.
+export const fetchJobs = sqliteTable(
+  "fetch_jobs",
+  {
+    id: text("id").primaryKey(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => evalRounds.id),
+    queryId: text("query_id")
+      .notNull()
+      .references(() => queries.id),
+    status: text("status", { enum: ["pending", "success", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    error: text("error"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex("fetch_jobs_round_id_query_id_unique").on(t.roundId, t.queryId)],
+);
+
 export const resampleRecords = sqliteTable("resample_records", {
   id: text("id").primaryKey(),
   roundId: text("round_id")
@@ -308,4 +340,4 @@ export const resampleRecords = sqliteTable("resample_records", {
 
 // Referenced in lazy `.references(() => …)` callbacks above; importing from
 // ./schema (which re-exports this file) is safe because access is deferred.
-import { projects, users } from "./schema";
+import { projects, searchSources, users } from "./schema";

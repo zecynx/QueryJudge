@@ -126,6 +126,8 @@ app.post(
       name,
       status: "draft",
       config: "{}",
+      // File-imported round; search-source rounds arrive with M6 Task 5.
+      searchSourceId: null,
       createdAt: new Date(),
     };
     await db.insert(evalRounds).values(round);

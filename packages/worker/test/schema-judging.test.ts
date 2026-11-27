@@ -8,6 +8,7 @@ import {
   arbitrations,
   assignments,
   evalRounds,
+  fetchJobs,
   goldenResults,
   goldenTasks,
   goldLabels,
@@ -18,9 +19,11 @@ import {
   queries,
   raterQualifications,
   resampleRecords,
+  searchSources,
   tenants,
   users,
 } from "../src/db/schema";
+import { syncRoundStatus } from "../src/judging/round-status";
 import type { Env } from "../src/env";
 
 declare global {
@@ -635,5 +638,181 @@ describe("judging schema", () => {
       submittedAt,
     });
     expect(row[0].assignedAt).toBeInstanceOf(Date);
+  });
+
+  it("inserts and reads back a search_sources row", async () => {
+    const { projectId } = await seedScope();
+    const sourceId = crypto.randomUUID();
+    await db.insert(searchSources).values({
+      id: sourceId,
+      projectId,
+      name: "ES prod",
+      type: "elasticsearch",
+      endpoint: "https://es.example.com:9200/products/_search",
+      authConfig: "enc:v1:ciphertext",
+      requestTpl: '{"query":{"match":{"title":"{{q}}"}}}',
+      responseMap: '{"items":"hits.hits","id":"_id","title":"_source.title"}',
+    });
+    const row = await db
+      .select()
+      .from(searchSources)
+      .where(eq(searchSources.id, sourceId));
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({
+      id: sourceId,
+      projectId,
+      name: "ES prod",
+      type: "elasticsearch",
+      endpoint: "https://es.example.com:9200/products/_search",
+      authConfig: "enc:v1:ciphertext",
+      requestTpl: '{"query":{"match":{"title":"{{q}}"}}}',
+      responseMap: '{"items":"hits.hits","id":"_id","title":"_source.title"}',
+    });
+    expect(row[0].createdAt).toBeInstanceOf(Date);
+    expect(row[0].updatedAt).toBeInstanceOf(Date);
+  });
+
+  it("eval_rounds.search_source_id is nullable and accepts a valid FK", async () => {
+    const { projectId } = await seedScope();
+    const plainRoundId = crypto.randomUUID();
+    await db
+      .insert(evalRounds)
+      .values({ id: plainRoundId, projectId, name: "plain" });
+    const plainRow = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, plainRoundId));
+    expect(plainRow[0].searchSourceId).toBeNull();
+
+    const sourceId = crypto.randomUUID();
+    await db.insert(searchSources).values({
+      id: sourceId,
+      projectId,
+      name: "generic",
+      type: "generic",
+      endpoint: "https://api.example.com/search",
+      authConfig: "enc:v1:ciphertext",
+      requestTpl: "{}",
+      responseMap: "{}",
+    });
+    const sourcedRoundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: sourcedRoundId,
+      projectId,
+      name: "sourced",
+      searchSourceId: sourceId,
+    });
+    const sourcedRow = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, sourcedRoundId));
+    expect(sourcedRow[0].searchSourceId).toBe(sourceId);
+  });
+
+  it("inserts and reads back a fetch_jobs row with defaults", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "R",
+      status: "collecting",
+    });
+    const jobId = crypto.randomUUID();
+    await db.insert(fetchJobs).values({ id: jobId, roundId, queryId });
+    const row = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.id, jobId));
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({
+      id: jobId,
+      roundId,
+      queryId,
+      status: "pending",
+      attempts: 0,
+      error: null,
+    });
+    expect(row[0].createdAt).toBeInstanceOf(Date);
+    expect(row[0].updatedAt).toBeInstanceOf(Date);
+
+    // Terminal states round-trip too (consumer writes these in Task 5).
+    await db
+      .update(fetchJobs)
+      .set({ status: "failed", attempts: 3, error: "boom" })
+      .where(eq(fetchJobs.id, jobId));
+    const failed = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.id, jobId));
+    expect(failed[0]).toMatchObject({
+      status: "failed",
+      attempts: 3,
+      error: "boom",
+    });
+  });
+
+  it("enforces unique (round_id, query_id) on fetch_jobs", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const insert = () =>
+      db.insert(fetchJobs).values({
+        id: crypto.randomUUID(),
+        roundId,
+        queryId,
+      });
+    await insert();
+    await expect(insert()).rejects.toThrow();
+  });
+
+  it("accepts 'collecting' as a round status and syncRoundStatus leaves it untouched", async () => {
+    const { projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "R",
+      status: "collecting",
+    });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+      status: "finalized",
+    });
+    // Even with every pair finalized, a collecting round must not be
+    // auto-advanced: the M6 consumer drives collecting→draft explicitly.
+    await syncRoundStatus(db, roundId);
+    const row = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(row[0].status).toBe("collecting");
   });
 });
