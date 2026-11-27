@@ -203,6 +203,11 @@ async function onRetryLlm(): Promise<void> {
   }
 }
 
+function openFallbackDialog(): void {
+  fallbackDialogVisible.value = true;
+  fallbackError.value = "";
+}
+
 /** Human fallback (M7): voteless pairs with permanently failed llm jobs go
  *  back to two-human dispatch and their llm jobs are removed. */
 async function onFallback(): Promise<void> {
@@ -341,7 +346,7 @@ onUnmounted(stopPolling);
             <el-button size="small" type="warning" :loading="retryingLlm" @click="onRetryLlm">
               {{ retryingLlm ? t("page.roundDetail.llm.retrying") : t("page.roundDetail.llm.retry") }}
             </el-button>
-            <el-button size="small" type="danger" @click="fallbackDialogVisible = true">
+            <el-button size="small" type="danger" @click="openFallbackDialog">
               {{ t("page.roundDetail.llm.fallback") }}
             </el-button>
           </div>
