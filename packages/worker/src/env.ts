@@ -1,3 +1,5 @@
+import type { FetchMessageBody } from "./judging/fetch-consumer";
+
 export interface Env {
   DB: D1Database;
   SESSIONS: KVNamespace;
@@ -7,4 +9,9 @@ export interface Env {
   // key for search-source credential encryption. Absent → credential writes
   // fail closed with 503 encryption_not_configured.
   CREDENTIAL_KEY?: string;
+  // M6 queue producer: round creation enqueues one { round_id, query_id }
+  // message per project query; consumed by src/judging/fetch-consumer.ts.
+  // Optional in the type so minimal test envs keep compiling — wrangler.toml
+  // always binds it and the round-creation route 503s when it is missing.
+  SEARCH_FETCH?: Queue<FetchMessageBody>;
 }

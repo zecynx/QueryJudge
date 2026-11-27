@@ -16,3 +16,16 @@ id = "00000000000000000000000000000000"
 binding = "ASSETS"
 directory = "../web/dist"
 not_found_handling = "single-page-application"
+
+# M6: search-fetch queue. Round creation (Task 5) produces one message per
+# (round, query); the consumer in src/judging/fetch-consumer.ts fetches
+# results from the round's search source. Delivery is at-least-once — the
+# consumer dedupes via the fetch_jobs row, so retry semantics live there.
+[[queues.producers]]
+binding = "SEARCH_FETCH"
+queue = "search-fetch"
+
+[[queues.consumers]]
+queue = "search-fetch"
+max_batch_size = 10
+max_retries = 3

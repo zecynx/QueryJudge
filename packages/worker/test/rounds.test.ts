@@ -2,11 +2,12 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   evalRounds,
+  fetchJobs,
   goldLabels,
   judgments,
   memberships,
@@ -14,11 +15,13 @@ import {
   productSnapshots,
   projects,
   queries,
+  searchSources,
   tenants,
   users,
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
 import { finalizePair } from "../src/judging/finalize";
 import { productFingerprint } from "../src/judging/fingerprint";
 
@@ -691,6 +694,7 @@ describe("round progress", () => {
         fresh_judged: 1,
         invalidated_pending: 1,
       },
+      fetch: null,
     });
   });
 
@@ -717,6 +721,7 @@ describe("round progress", () => {
         fresh_judged: 0,
         invalidated_pending: 0,
       },
+      fetch: null,
     });
   });
 });
@@ -962,5 +967,219 @@ describe("round start with every pair already reused", () => {
     expect(await started.json()).toMatchObject({ round: { status: "done" } });
     const stored = await db.select().from(evalRounds).where(eq(evalRounds.id, roundId));
     expect(stored[0].status).toBe("done");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M6: search-source round creation, collecting guards, fetch progress
+// ---------------------------------------------------------------------------
+
+const SEARCH_SOURCE_TPL = {
+  method: "GET",
+  path: "/search",
+  headers: {},
+  query_params: { q: "{{query}}", size: "{{size}}" },
+};
+const SEARCH_SOURCE_MAP = {
+  items: "$.items",
+  fields: { product_id: "$.id", title: "$.title", category: "$.category" },
+};
+
+async function makeSearchSource(pid: string): Promise<string> {
+  const db = createDb(env as Env);
+  const id = crypto.randomUUID();
+  await db.insert(searchSources).values({
+    id,
+    projectId: pid,
+    name: "test-source",
+    type: "generic",
+    endpoint: "https://search.example.com",
+    authConfig: JSON.stringify({ type: "none", name: "", value: "" }),
+    requestTpl: JSON.stringify(SEARCH_SOURCE_TPL),
+    responseMap: JSON.stringify(SEARCH_SOURCE_MAP),
+  });
+  return id;
+}
+
+async function waitFor(
+  cond: () => Promise<boolean>,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cond()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("waitFor timed out");
+}
+
+describe("search-source rounds (M6)", () => {
+  afterEach(() => {
+    setConsumerFetchImpl(null);
+  });
+
+  it("creates a collecting round with per-query fetch jobs and processes them end-to-end via the queue", async () => {
+    const sourceId = await makeSearchSource(projectId);
+    // The real queue binding dispatches to the real consumer; only the
+    // network is stubbed (same seam the search-sources test endpoint uses).
+    setConsumerFetchImpl(async () =>
+      new Response(
+        JSON.stringify({
+          items: [
+            { id: "sq1", title: "Fetched One", category: "kitchen" },
+            { id: "sq2", title: "Fetched Two", category: "kitchen" },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const res = await createRound(adminCookie, {
+      name: "Search Round",
+      search_source_id: sourceId,
+      top_n: 5,
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { round: { id: string; status: string } };
+    expect(body.round.status).toBe("collecting");
+    const roundId = body.round.id;
+
+    const db = createDb(env as Env);
+    // Wait until the queue consumer resolved every job and released the
+    // round from collecting to draft.
+    await waitFor(async () => {
+      const rows = await db
+        .select({ status: evalRounds.status })
+        .from(evalRounds)
+        .where(eq(evalRounds.id, roundId));
+      return rows[0]?.status === "draft";
+    });
+
+    // One fetch job per library query (coffee maker / running shoes /
+    // yoga mat), all delivered and succeeded.
+    const jobs = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.roundId, roundId));
+    expect(jobs).toHaveLength(3);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    }
+
+    // 3 queries × 2 products, same products for every query → 2 shared
+    // snapshots, 6 pairs (same persistence path as import-results).
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, roundId));
+    expect(snapshots).toHaveLength(2);
+    const roundPairs = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.roundId, roundId));
+    expect(roundPairs).toHaveLength(6);
+
+    const progress = await fetchRound(`/${roundId}/progress`, {
+      cookie: adminCookie,
+    });
+    const pbody = (await progress.json()) as Record<string, unknown>;
+    expect(pbody.status).toBe("draft");
+    expect(pbody.fetch).toEqual({ total: 3, pending: 0, success: 3, failed: 0 });
+  });
+
+  it("creates a draft round without a source exactly as before (no fetch jobs, fetch: null)", async () => {
+    const res = await createRound(adminCookie, { name: "Plain Round" });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { round: { id: string; status: string } };
+    expect(body.round.status).toBe("draft");
+
+    const db = createDb(env as Env);
+    const jobs = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.roundId, body.round.id));
+    expect(jobs).toHaveLength(0);
+
+    const progress = await fetchRound(`/${body.round.id}/progress`, {
+      cookie: adminCookie,
+    });
+    expect(((await progress.json()) as { fetch: unknown }).fetch).toBeNull();
+  });
+
+  it("404s when the source is missing or belongs to another project", async () => {
+    const missing = await createRound(adminCookie, {
+      name: "Bad Source",
+      search_source_id: crypto.randomUUID(),
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "not_found" });
+
+    // Source of a different project in the same tenant is still a 404.
+    const other = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "other-project" }),
+    });
+    const otherProjectId = ((await other.json()) as { id: string }).id;
+    const foreignSourceId = await makeSearchSource(otherProjectId);
+    const foreign = await createRound(adminCookie, {
+      name: "Foreign Source",
+      search_source_id: foreignSourceId,
+    });
+    expect(foreign.status).toBe(404);
+  });
+
+  it("validates top_n (1-100)", async () => {
+    const sourceId = await makeSearchSource(projectId);
+    for (const top_n of [0, 101, 1.5, "20"]) {
+      const res = await createRound(adminCookie, {
+        name: "Bad top_n",
+        search_source_id: sourceId,
+        top_n,
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("rejects import-results and start while the round is collecting", async () => {
+    // Directly seed a collecting round with one pending job and NO queue
+    // message, so it deterministically stays collecting.
+    const db = createDb(env as Env);
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "stuck-collecting",
+      status: "collecting",
+      searchSourceId: await makeSearchSource(projectId),
+    });
+    const queryRows = await db
+      .select({ id: queries.id })
+      .from(queries)
+      .where(eq(queries.projectId, projectId))
+      .limit(1);
+    await db.insert(fetchJobs).values({
+      id: crypto.randomUUID(),
+      roundId,
+      queryId: queryRows[0].id,
+    });
+
+    const imported = await importResults(roundId, adminCookie, {
+      format: "csv",
+      content: RESULTS_CSV,
+    });
+    expect(imported.status).toBe(409);
+    expect(await imported.json()).toEqual({ error: "round_collecting" });
+
+    const started = await startRound(roundId, adminCookie);
+    expect(started.status).toBe(409);
+    expect(await started.json()).toEqual({ error: "round_collecting" });
+
+    const progress = await fetchRound(`/${roundId}/progress`, {
+      cookie: adminCookie,
+    });
+    const pbody = (await progress.json()) as Record<string, unknown>;
+    expect(pbody.status).toBe("collecting");
+    expect(pbody.fetch).toEqual({ total: 1, pending: 1, success: 0, failed: 0 });
   });
 });

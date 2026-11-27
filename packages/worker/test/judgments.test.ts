@@ -337,6 +337,7 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
         fresh_judged: 1,
         invalidated_pending: 0,
       },
+      fetch: null,
     });
   });
 

@@ -5,13 +5,15 @@ import { z } from "zod";
 import { createDb } from "../db/client";
 import {
   evalRounds,
+  fetchJobs,
   pairs,
-  productSnapshots,
   projects,
   queries,
+  searchSources,
 } from "../db/schema";
-import { productFingerprint, queryHash } from "../judging/fingerprint";
+import { queryHash } from "../judging/fingerprint";
 import { parseDelimited } from "../judging/parse";
+import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
 import { detectReuse } from "../judging/reuse";
 import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -26,6 +28,14 @@ const MAX_SAMPLES = 20;
 const createSchema = z
   .object({
     name: z.string().min(1).max(200),
+    // M6: create the round against a search source instead of waiting for a
+    // file import. The round starts 'collecting' and one fetch job +
+    // queue message is created per project query; the fetch consumer flips
+    // the round to 'draft' when all jobs resolve.
+    search_source_id: z.string().min(1).optional(),
+    // Results kept per query (connector-side top-N). Only meaningful with
+    // search_source_id; ignored for file-import rounds.
+    top_n: z.number().int().min(1).max(100).default(20),
   })
   .strict();
 
@@ -119,7 +129,65 @@ app.post(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const { name } = c.req.valid("json");
+    const { name, search_source_id, top_n } = c.req.valid("json");
+
+    if (search_source_id !== undefined) {
+      // Cross-project source ids are indistinguishable from missing ones.
+      const sourceRows = await db
+        .select({ id: searchSources.id })
+        .from(searchSources)
+        .where(
+          and(
+            eq(searchSources.id, search_source_id),
+            eq(searchSources.projectId, projectId),
+          ),
+        )
+        .limit(1);
+      if (sourceRows.length === 0) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      const searchFetch = c.env.SEARCH_FETCH;
+      if (!searchFetch) {
+        // wrangler.toml always binds SEARCH_FETCH; only a misconfigured
+        // deployment (or a hand-rolled test env) can land here.
+        return c.json({ error: "queue_not_configured" }, 503);
+      }
+
+      const round: Round = {
+        id: crypto.randomUUID(),
+        projectId,
+        name,
+        status: "collecting",
+        config: JSON.stringify({ top_n }),
+        searchSourceId: search_source_id,
+        createdAt: new Date(),
+      };
+      await db.insert(evalRounds).values(round);
+
+      // The round's query set is the project's full query library (the M2
+      // file-import flow matches import rows against the same library).
+      const queryRows = await db
+        .select({ id: queries.id })
+        .from(queries)
+        .where(eq(queries.projectId, projectId))
+        .orderBy(asc(queries.createdAt), asc(queries.id));
+
+      // Fetch jobs first, then queue messages: a consumer must never see a
+      // message whose job row does not exist yet.
+      for (const q of queryRows) {
+        await db.insert(fetchJobs).values({
+          id: crypto.randomUUID(),
+          roundId: round.id,
+          queryId: q.id,
+        });
+      }
+      for (const q of queryRows) {
+        await searchFetch.send({ round_id: round.id, query_id: q.id });
+      }
+
+      return c.json({ round: serializeRound(round) }, 201);
+    }
+
     const round: Round = {
       id: crypto.randomUUID(),
       projectId,
@@ -204,6 +272,11 @@ app.post(
     if (!found) {
       return c.json({ error: "not_found" }, 404);
     }
+    // A collecting round (M6 search source) is fed exclusively by the
+    // fetch queue — file import and search fetch are mutually exclusive.
+    if (found.round.status === "collecting") {
+      return c.json({ error: "round_collecting" }, 409);
+    }
     if (found.round.status !== "draft") {
       return c.json({ error: "round_not_draft" }, 409);
     }
@@ -230,46 +303,17 @@ app.post(
       .where(eq(queries.projectId, found.round.projectId));
     const queryByHash = new Map(library.map((q) => [q.hash, q.id]));
 
-    // Snapshot and pair unique indexes are per round; preload what is
-    // already there so a second import into the same draft round dedupes
-    // instead of violating constraints.
-    const existingSnapshots = await db
-      .select({ id: productSnapshots.id, productId: productSnapshots.productId })
-      .from(productSnapshots)
-      .where(eq(productSnapshots.roundId, roundId));
-    const snapshotByProduct = new Map(
-      existingSnapshots.map((s) => [s.productId, s.id]),
-    );
-    const existingPairs = await db
-      .select({ queryId: pairs.queryId, productId: pairs.productId })
-      .from(pairs)
-      .where(eq(pairs.roundId, roundId));
-    const seenPairs = new Set(existingPairs.map((p) => `${p.queryId}|${p.productId}`));
-
     const unmatchedQueries = new Set<string>();
     const unmatchedSamples: string[] = [];
     const invalidSamples: RawRow[] = [];
     let invalidRows = 0;
 
-    interface AcceptedRow {
-      queryId: string;
-      productId: string;
-      rank: number;
-      snapshotId: string;
-    }
-    const accepted: AcceptedRow[] = [];
-
-    // Snapshot fields for products that need a FRESH snapshot this import.
-    // Existing snapshots (preloaded or already assigned in this loop) are
-    // never re-inserted — only entries here land in product_snapshots.
-    interface NewSnapshotFields {
-      title: string;
-      category: string;
-      imageUrl: string;
-      price: string;
-      attrs: string | null;
-    }
-    const newSnapshotFields = new Map<string, NewSnapshotFields>();
+    // Group accepted rows per query (insertion order preserved), then hand
+    // each group to the shared persistQueryResults path — the same function
+    // the M6 fetch consumer uses. Snapshot dedupe (per round/product),
+    // first-occurrence-wins pair dedupe, fingerprinting and chunked inserts
+    // all live there, keeping this endpoint's semantics unchanged.
+    const itemsByQuery = new Map<string, PersistItem[]>();
 
     for (const raw of rawRows) {
       const queryText = firstNonEmpty(raw, ["query", "text", "query_text"]).trim();
@@ -301,99 +345,41 @@ app.post(
         continue;
       }
 
-      const pairKey = `${queryId}|${productId}`;
-      if (seenPairs.has(pairKey)) {
-        // Duplicate (query, product_id) row: first occurrence wins, which
-        // also preserves the smallest (first-seen) rank semantics.
-        continue;
-      }
-      seenPairs.add(pairKey);
-
       const category = firstNonEmpty(raw, ["category"]).trim();
       const imageUrl = firstNonEmpty(raw, ["image_url", "imageUrl"]).trim();
       const price = firstNonEmpty(raw, ["price"]); // kept verbatim as text
       const attrsRaw = raw["attrs"] ?? raw["attributes"];
       // Stored verbatim as JSON text (parseDelimited already stringified
-      // JSONL object cells); empty cells become NULL.
-      const attrs =
-        attrsRaw === undefined || attrsRaw === "" ? null : attrsRaw;
+      // JSONL object cells); empty cells become NULL. persistQueryResults
+      // stores string attrs untouched, preserving this exactly.
+      const attrs = attrsRaw === undefined || attrsRaw === "" ? null : attrsRaw;
 
-      let snapshotId = snapshotByProduct.get(productId);
-      if (!snapshotId) {
-        snapshotId = crypto.randomUUID();
-        snapshotByProduct.set(productId, snapshotId);
-        newSnapshotFields.set(productId, {
-          title,
-          category,
-          imageUrl,
-          price,
-          attrs,
-        });
+      let items = itemsByQuery.get(queryId);
+      if (!items) {
+        items = [];
+        itemsByQuery.set(queryId, items);
       }
-
-      accepted.push({ queryId, productId, rank, snapshotId });
+      items.push({
+        product_id: productId,
+        title,
+        category,
+        image_url: imageUrl,
+        price,
+        attrs,
+        rank,
+      });
     }
 
-    // Fingerprints for the freshly-created snapshots only, computed in
-    // parallel (one per new product, not one per accepted row). The product
-    // record carries every supported key — including attrs and product_id —
-    // so a project-configured fingerprintFields (M1 PATCH API) selecting
-    // e.g. attrs or product_id hashes real values instead of "".
-    const fingerprints = new Map(
-      await Promise.all(
-        [...newSnapshotFields].map(
-          async ([productId, fields]) =>
-            [
-              productId,
-              await productFingerprint(fingerprintFields, {
-                title: fields.title,
-                category: fields.category,
-                image_url: fields.imageUrl,
-                price: fields.price,
-                attrs: fields.attrs,
-                product_id: productId,
-              }),
-            ] as const,
-        ),
-      ),
-    );
-
-    // D1/SQLite caps the bound variables of a single statement at 100.
-    // Snapshots carry 10 columns and pairs 7, so 9 rows per chunk keeps
-    // both inserts safely under the cap regardless of which table is
-    // written (10 columns x 10 rows would sit exactly at the limit).
-    const INSERT_CHUNK_SIZE = 9;
-    const newSnapshots = [...newSnapshotFields].map(([productId, fields]) => ({
-      id: snapshotByProduct.get(productId)!,
-      projectId: found.round.projectId,
-      productId,
-      title: fields.title,
-      category: fields.category === "" ? null : fields.category,
-      imageUrl: fields.imageUrl === "" ? null : fields.imageUrl,
-      price: fields.price === "" ? null : fields.price,
-      attrs: fields.attrs,
-      fingerprint: fingerprints.get(productId)!,
-      roundId,
-    }));
-
-    if (accepted.length > 0) {
-      for (let i = 0; i < newSnapshots.length; i += INSERT_CHUNK_SIZE) {
-        await db
-          .insert(productSnapshots)
-          .values(newSnapshots.slice(i, i + INSERT_CHUNK_SIZE));
-      }
-      const pairRows = accepted.map((a) => ({
-        id: crypto.randomUUID(),
-        roundId,
-        queryId: a.queryId,
-        productId: a.productId,
-        snapshotId: a.snapshotId,
-        rank: a.rank,
-        status: "pending" as const,
-      }));
-      for (let i = 0; i < pairRows.length; i += INSERT_CHUNK_SIZE) {
-        await db.insert(pairs).values(pairRows.slice(i, i + INSERT_CHUNK_SIZE));
-      }
+    let pairsCreated = 0;
+    for (const [queryId, items] of itemsByQuery) {
+      const { pairsCreated: n } = await persistQueryResults(
+        db,
+        found.round,
+        { id: queryId },
+        items,
+        fingerprintFields,
+      );
+      pairsCreated += n;
     }
 
     // M3: classify the round's pending pairs against active gold labels
@@ -403,7 +389,7 @@ app.post(
 
     return c.json(
       {
-        pairs_created: accepted.length,
+        pairs_created: pairsCreated,
         queries_unmatched: unmatchedQueries.size,
         unmatched_samples: unmatchedSamples,
         invalid_rows: invalidRows,
@@ -456,6 +442,27 @@ app.get("/rounds/:id/progress", async (c) => {
   const total = rows.length;
   const percent = total === 0 ? 0 : Math.round((counts.finalized / total) * 100);
 
+  // M6: fetch-job tallies for collecting/search-source rounds; null for
+  // file-imported rounds (no fetch_jobs rows at all).
+  const jobRows = await db
+    .select({ status: fetchJobs.status, n: count() })
+    .from(fetchJobs)
+    .where(eq(fetchJobs.roundId, roundId))
+    .groupBy(fetchJobs.status);
+  let fetchStats: {
+    total: number;
+    pending: number;
+    success: number;
+    failed: number;
+  } | null = null;
+  if (jobRows.length > 0) {
+    fetchStats = { total: 0, pending: 0, success: 0, failed: 0 };
+    for (const row of jobRows) {
+      fetchStats[row.status] = row.n;
+      fetchStats.total += row.n;
+    }
+  }
+
   return c.json({
     status: found.round.status,
     // Consumers of the round detail page (e.g. M5's version-compare panel)
@@ -474,6 +481,7 @@ app.get("/rounds/:id/progress", async (c) => {
       fresh_judged: freshJudged,
       invalidated_pending: counts.invalidated,
     },
+    fetch: fetchStats,
   });
 });
 
@@ -488,6 +496,12 @@ app.post(
     const found = await findOwningRound(db, roundId, tenantId);
     if (!found) {
       return c.json({ error: "not_found" }, 404);
+    }
+    // A collecting round (M6) is still being filled by the fetch queue;
+    // it becomes startable once the consumer flips it to draft. Checked
+    // before no_pairs so the caller sees the actionable reason.
+    if (found.round.status === "collecting") {
+      return c.json({ error: "round_collecting" }, 409);
     }
     if (found.round.status !== "draft") {
       return c.json({ error: "round_not_draft" }, 409);

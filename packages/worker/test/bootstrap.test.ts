@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
 import { memberships, tenants, users } from "../src/db/schema";
 import type { Env } from "../src/env";
-import app from "../src/index";
+import { app } from "../src/index";
 
 declare global {
   namespace Cloudflare {

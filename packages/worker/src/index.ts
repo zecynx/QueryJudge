@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
 import { createDb } from "./db/client";
+import {
+  queue as searchFetchQueue,
+  type FetchMessageBody,
+} from "./judging/fetch-consumer";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
@@ -53,4 +57,10 @@ app.route("/api", judgmentsRoutes);
 app.route("/api", examRoutes);
 app.route("/api", arbitrationRoutes);
 
-export default app;
+// M6: the queue consumer for search-fetch lives outside the Hono app —
+// Workers dispatch queue events to the exported `queue` handler.
+export { app };
+export default {
+  fetch: app.fetch,
+  queue: searchFetchQueue.queue,
+} satisfies ExportedHandler<Env, FetchMessageBody>;
