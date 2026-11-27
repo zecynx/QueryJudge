@@ -9,9 +9,11 @@ export type PairVoteResolution = "waiting" | "agreed" | "to_arbitration";
  * Resolves the two ballots that decide a pair. Human and LLM judgments are
  * votes; arbitration, reuse, and resample records are not.
  *
- * Resolved pairs return their existing resolution without any writes so a
- * late submission preserves the submit response contract. Other non-rating
- * pairs remain waiting; replaying cannot finalize or arbitrate them again.
+ * Resolved pairs return their existing resolution so a late submission
+ * preserves the submit response contract. Finalized pairs with agreeing votes
+ * still pass through idempotent finalization: if an interrupted claim left no
+ * active gold label, finalizePair repairs it; otherwise nothing is written.
+ * Other non-rating pairs remain waiting; replaying cannot arbitrate them again.
  */
 export async function resolvePairVotes(
   db: DrizzleDb,
@@ -24,9 +26,9 @@ export async function resolvePairVotes(
     .limit(1);
   const pair = pairRows[0];
   if (!pair) return "waiting";
-  if (pair.status === "finalized") return "agreed";
+  const wasFinalized = pair.status === "finalized";
   if (pair.status === "arbitration") return "to_arbitration";
-  if (pair.status !== "pending" && pair.status !== "rating") {
+  if (!wasFinalized && pair.status !== "pending" && pair.status !== "rating") {
     return "waiting";
   }
 
@@ -42,6 +44,7 @@ export async function resolvePairVotes(
     .limit(2);
 
   if (votes.length < 2) {
+    if (wasFinalized) return "agreed";
     if (pair.status === "pending") {
       await db
         .update(pairs)
@@ -62,6 +65,10 @@ export async function resolvePairVotes(
     await finalizePair(db, pairId, first.grade, source);
     return "agreed";
   }
+
+  // A finalized pair can have disagreeing votes when arbitration supplied
+  // the terminal grade. Its established resolution remains unchanged.
+  if (wasFinalized) return "agreed";
 
   await db
     .update(pairs)

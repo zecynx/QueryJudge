@@ -39,7 +39,10 @@ const productId = "prod-1";
  * key, simulating "the next round re-lists the same product for the same
  * query". Returns the new pair id.
  */
-async function makePair(tag: string): Promise<string> {
+async function makePair(
+  tag: string,
+  pairProductId: string = productId,
+): Promise<string> {
   const roundId = crypto.randomUUID();
   await db
     .insert(evalRounds)
@@ -48,7 +51,7 @@ async function makePair(tag: string): Promise<string> {
   await db.insert(productSnapshots).values({
     id: snapshotId,
     projectId,
-    productId,
+    productId: pairProductId,
     title: "Coffee Maker 2000",
     fingerprint: `fp-${tag}`,
     roundId,
@@ -58,14 +61,22 @@ async function makePair(tag: string): Promise<string> {
     id: pairId,
     roundId,
     queryId,
-    productId,
+    productId: pairProductId,
     snapshotId,
     rank: 1,
   });
   return pairId;
 }
 
-async function activeLabels() {
+async function pairStatus(pairId: string) {
+  const rows = await db
+    .select({ status: pairs.status })
+    .from(pairs)
+    .where(eq(pairs.id, pairId));
+  return rows[0]?.status;
+}
+
+async function activeLabels(labelProductId: string = productId) {
   return db
     .select()
     .from(goldLabels)
@@ -73,10 +84,29 @@ async function activeLabels() {
       and(
         eq(goldLabels.projectId, projectId),
         eq(goldLabels.queryId, queryId),
-        eq(goldLabels.productId, productId),
+        eq(goldLabels.productId, labelProductId),
         eq(goldLabels.active, 1),
       ),
     );
+}
+
+function dbWithInjectedBatchFailure(shouldFail: () => boolean): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return (statements: D1PreparedStatement[]) => {
+          if (shouldFail()) {
+            return Promise.reject(
+              new Error("D1_ERROR: injected gold-label batch failure"),
+            );
+          }
+          return target.batch(statements);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }
 
 beforeAll(async () => {
@@ -289,6 +319,95 @@ describe("finalizePair", () => {
       active: 0,
       supersededBy: winners[0].goldLabelId,
     });
+  });
+
+  it("rolls back a post-claim label failure and finalizes cleanly on retry", async () => {
+    const isolatedProductId = `product-${crypto.randomUUID()}`;
+    const pairId = await makePair("post-claim-failure", isolatedProductId);
+    await db
+      .update(pairs)
+      .set({ status: "rating" })
+      .where(eq(pairs.id, pairId));
+    let failGoldBatch = true;
+    const finalizingDb = createDb({
+      ...env,
+      DB: dbWithInjectedBatchFailure(() => failGoldBatch),
+    } as Env);
+
+    await expect(finalizePair(finalizingDb, pairId, 2, "llm")).rejects.toThrow(
+      "D1_ERROR: injected gold-label batch failure",
+    );
+    expect(await pairStatus(pairId)).toBe("rating");
+    expect(await activeLabels(isolatedProductId)).toHaveLength(0);
+
+    failGoldBatch = false;
+    const retry = await finalizePair(finalizingDb, pairId, 2, "llm");
+
+    expect(retry.alreadyFinalized).toBe(false);
+    expect(retry.goldLabelId).toEqual(expect.any(String));
+    const labels = await activeLabels(isolatedProductId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({
+      id: retry.goldLabelId,
+      grade: 2,
+      source: "llm",
+      version: 1,
+      active: 1,
+    });
+    expect(await pairStatus(pairId)).toBe("finalized");
+  });
+
+  it("repairs an orphaned finalized pair without an active gold label", async () => {
+    const isolatedProductId = `product-${crypto.randomUUID()}`;
+    const pairId = await makePair("orphan-repair", isolatedProductId);
+    await db
+      .update(pairs)
+      .set({ status: "finalized" })
+      .where(eq(pairs.id, pairId));
+
+    const repaired = await finalizePair(db, pairId, 3, "llm");
+
+    expect(repaired.alreadyFinalized).toBe(false);
+    expect(repaired.goldLabelId).toEqual(expect.any(String));
+    expect(await activeLabels(isolatedProductId)).toHaveLength(1);
+
+    await expect(finalizePair(db, pairId, 3, "llm")).resolves.toEqual({
+      goldLabelId: null,
+      alreadyFinalized: true,
+    });
+    expect(await activeLabels(isolatedProductId)).toHaveLength(1);
+  });
+
+  it("allows concurrent orphan repair without duplicate active labels", async () => {
+    const isolatedProductId = `product-${crypto.randomUUID()}`;
+    const pairId = await makePair("concurrent-orphan-repair", isolatedProductId);
+    await db
+      .update(pairs)
+      .set({ status: "finalized" })
+      .where(eq(pairs.id, pairId));
+
+    const results = await Promise.allSettled([
+      finalizePair(db, pairId, 1, "llm"),
+      finalizePair(db, pairId, 1, "llm"),
+    ]);
+
+    const winners = results.flatMap((result) =>
+      result.status === "fulfilled" && result.value.goldLabelId !== null
+        ? [result.value.goldLabelId]
+        : [],
+    );
+    expect(winners).toHaveLength(1);
+    const labels = await activeLabels(isolatedProductId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ id: winners[0], version: 1, active: 1 });
+
+    // A conflicting repair is retried by the queue; the next attempt observes
+    // the repaired label and returns the normal idempotent result.
+    await expect(finalizePair(db, pairId, 1, "llm")).resolves.toEqual({
+      goldLabelId: null,
+      alreadyFinalized: true,
+    });
+    expect(await activeLabels(isolatedProductId)).toHaveLength(1);
   });
 
   it("rejects an unknown pair id", async () => {

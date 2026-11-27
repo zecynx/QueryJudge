@@ -211,6 +211,32 @@ describe("resolvePairVotes", () => {
     expect(await activeLabels(productId)).toHaveLength(1);
   });
 
+  it("repairs an orphaned finalized pair during vote resolution", async () => {
+    const { pairId, productId } = await makePair("rating");
+    await addVote(pairId, "human", 2);
+    await addVote(pairId, "llm", 2);
+    await db
+      .update(pairs)
+      .set({ status: "finalized" })
+      .where(eq(pairs.id, pairId));
+    expect(await activeLabels(productId)).toHaveLength(0);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+
+    expect(await pairStatus(pairId)).toBe("finalized");
+    const labels = await activeLabels(productId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({
+      grade: 2,
+      source: "human_llm",
+      version: 1,
+      active: 1,
+    });
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+    expect(await activeLabels(productId)).toHaveLength(1);
+  });
+
   it("keeps invalidated pairs waiting without resolving their votes", async () => {
     const { pairId, productId } = await makePair("rating");
     await addVote(pairId, "human", 2);
