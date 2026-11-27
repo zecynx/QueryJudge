@@ -19,6 +19,8 @@ import {
   users,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { syncRoundStatus } from "../src/judging/round-status";
+import { resolvePairVotes } from "../src/judging/votes";
 
 declare global {
   namespace Cloudflare {
@@ -379,4 +381,85 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
       .where(eq(evalRounds.id, roundId));
     expect(rows[0].status).toBe("rating");
   });
+
+  it.each([
+    {
+      resolution: "agreed",
+      pairStatus: "finalized",
+      roundStatus: "done",
+      firstGrade: 3,
+      secondGrade: 3,
+      labelCount: 1,
+    },
+    {
+      resolution: "to_arbitration",
+      pairStatus: "arbitration",
+      roundStatus: "arbitrating",
+      firstGrade: 3,
+      secondGrade: 1,
+      labelCount: 0,
+    },
+  ] as const)(
+    "returns $resolution for a late submission after $pairStatus resolution without rewriting the verdict",
+    async ({ resolution, pairStatus, roundStatus, firstGrade, secondGrade, labelCount }) => {
+      const productId = `p-late-${pairStatus}`;
+      const { roundId, pairId, assignmentA, assignmentB } = await makePair(productId, true);
+      await db.insert(judgments).values([
+        {
+          id: crypto.randomUUID(),
+          pairId,
+          assignmentId: assignmentA,
+          source: "human",
+          grade: firstGrade,
+          judgeId: userIdA,
+        },
+        {
+          id: crypto.randomUUID(),
+          pairId,
+          assignmentId: assignmentB,
+          source: "human",
+          grade: secondGrade,
+          judgeId: userIdB,
+        },
+      ]);
+      await expect(resolvePairVotes(db, pairId)).resolves.toBe(resolution);
+      await syncRoundStatus(db, roundId);
+
+      const pairBefore = await pairRow(pairId);
+      expect(pairBefore.status).toBe(pairStatus);
+      const labelKey = and(
+        eq(goldLabels.projectId, projectId),
+        eq(goldLabels.queryId, queryId),
+        eq(goldLabels.productId, productId),
+      );
+      const labelsBefore = await db.select().from(goldLabels).where(labelKey);
+      expect(labelsBefore).toHaveLength(labelCount);
+
+      // Directly construct the delayed third request: both deciding votes
+      // and the pair verdict predate its judgment insert and resolution.
+      const lateRater = await makeUser(`late-${pairStatus}@example.com`, tenantId);
+      const lateAssignment = crypto.randomUUID();
+      await db.insert(assignments).values({
+        id: lateAssignment,
+        pairId,
+        userId: lateRater.userId,
+        seq: 3,
+      });
+
+      const response = await submit(lateRater.cookie, lateAssignment, { grade: 2 });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ result: resolution });
+
+      // A late resolution must not repeat finalizePair (which would create
+      // gold label v2) or rewrite the already-resolved pair.
+      expect(await pairRow(pairId)).toEqual(pairBefore);
+      expect(await db.select().from(goldLabels).where(labelKey)).toEqual(labelsBefore);
+      expect(await judgmentsFor(pairId)).toHaveLength(3);
+
+      // The route repeats syncRoundStatus for terminal responses. Starting
+      // from the already-synced round proves that this repetition is safe.
+      const [round] = await db.select().from(evalRounds).where(eq(evalRounds.id, roundId));
+      expect(round.status).toBe(roundStatus);
+    },
+  );
 });

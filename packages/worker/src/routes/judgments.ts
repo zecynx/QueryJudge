@@ -469,6 +469,8 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     return c.json({ result: "recorded" });
   }
 
+  // Late submissions can repeat a terminal resolution. syncRoundStatus is
+  // an idempotent derivation with conditional writes, so repeating it is safe.
   await syncRoundStatus(db, ctx.roundId);
   return c.json({ result: resolution });
 });

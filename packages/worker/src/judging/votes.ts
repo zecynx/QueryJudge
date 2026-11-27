@@ -9,8 +9,9 @@ export type PairVoteResolution = "waiting" | "agreed" | "to_arbitration";
  * Resolves the two ballots that decide a pair. Human and LLM judgments are
  * votes; arbitration, reuse, and resample records are not.
  *
- * Terminal and otherwise non-rating pairs are left untouched so replaying a
- * submission or queue message cannot finalize or arbitrate them again.
+ * Resolved pairs return their existing resolution without any writes so a
+ * late submission preserves the submit response contract. Other non-rating
+ * pairs remain waiting; replaying cannot finalize or arbitrate them again.
  */
 export async function resolvePairVotes(
   db: DrizzleDb,
@@ -22,7 +23,10 @@ export async function resolvePairVotes(
     .where(eq(pairs.id, pairId))
     .limit(1);
   const pair = pairRows[0];
-  if (!pair || (pair.status !== "pending" && pair.status !== "rating")) {
+  if (!pair) return "waiting";
+  if (pair.status === "finalized") return "agreed";
+  if (pair.status === "arbitration") return "to_arbitration";
+  if (pair.status !== "pending" && pair.status !== "rating") {
     return "waiting";
   }
 

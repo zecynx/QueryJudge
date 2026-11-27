@@ -195,20 +195,31 @@ describe("resolvePairVotes", () => {
     expect(await pairStatus(pairId)).toBe("arbitration");
     expect(await activeLabels(productId)).toHaveLength(0);
 
-    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("to_arbitration");
     expect(await pairStatus(pairId)).toBe("arbitration");
     expect(await activeLabels(productId)).toHaveLength(0);
   });
 
-  it("does not finalize a pair again after it reaches a terminal state", async () => {
+  it("returns the finalized resolution without writing another gold label", async () => {
     const { pairId, productId } = await makePair("rating");
     await addVote(pairId, "human", 2);
     await addVote(pairId, "human", 2);
     await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
 
-    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
     expect(await pairStatus(pairId)).toBe("finalized");
     expect(await activeLabels(productId)).toHaveLength(1);
+  });
+
+  it("keeps invalidated pairs waiting without resolving their votes", async () => {
+    const { pairId, productId } = await makePair("rating");
+    await addVote(pairId, "human", 2);
+    await addVote(pairId, "human", 2);
+    await db.update(pairs).set({ status: "invalidated" }).where(eq(pairs.id, pairId));
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    expect(await pairStatus(pairId)).toBe("invalidated");
+    expect(await activeLabels(productId)).toHaveLength(0);
   });
 
   it("uses only the first two votes if defensive history contains extra rows", async () => {
