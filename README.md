@@ -224,7 +224,7 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 - **判定模式与人力成本**：建轮次时经 `judging: { mode, llm_config_ids }` 选定（创建后不可改；无 judging 的存量轮次按 human 处理，自然等价）——
   - `human`（默认）：每 pair 双人盲评（M2 既有语义）；
   - `human_llm`（恰好 1 个 LLM 配置）：每 pair = 1 LLM 票 + 1 人票（pair 的 `human_votes_required=1`）——**人力成本较双人盲评省 50%**；两票一致即定稿（gold source=`human_llm`），分歧进仲裁；
-  - `llm_panel`（恰好 2 个不同 LLM 配置）：每 pair 两个模型各一票——**一致即自动定稿（gold source=`llm`）、零人力**，分歧进仲裁；两票的 `llm_config_id` 与仲裁记录均落库，"哪个模型被推翻"可在数据层回溯。
+  - `llm_panel`（恰好 2 个不同 LLM 配置）：每 pair 两个模型各一票（正常态 `human_votes_required=0`，不派人工任务）——**一致即自动定稿（gold source=`llm`）、零人力**，分歧进仲裁；两票的 `llm_config_id` 与仲裁记录均落库，"哪个模型被推翻"可在数据层回溯。
   - 配置校验：所有 id 须为本项目 enabled 配置（否则 400 `invalid_llm_config`）。
 - **两票汇合（人机同路径）**：`resolvePairVotes` 对人工提交与 LLM 队列消费者是同一条汇合逻辑——同分按票源定 gold source（human+human=`human`、llm+llm=`llm`、人机混合=`human_llm`）并走既有 `finalizePair` 版本化；异分进仲裁，仲裁终裁覆盖写下一版黄金标签（M2 语义不变）。指标终判解析优先级不变（仲裁 > 复用 > 两票一致）。
 - **LLM 配置管理**：`POST/GET/PATCH/DELETE /api/projects/:id/llm-configs`（写 PM/admin、读登录即可）+ `POST .../:cid/test` 真实试标一次（不落库；`{ok:true, grade, reason}` 或 `{ok:false, error:{code,message}}` 均 HTTP 200，错误消息已脱敏）。两种 provider：
@@ -232,7 +232,7 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
   - `workers_ai`：**零配置**（无需 endpoint/api_key，走 wrangler.toml `[ai]` 绑定）；`model` 填 Workers AI 模型名（如 `@cf/meta/llama-3.1-8b-instruct`）。
   - `api_key` 复用 M6 凭证体系：AES-256-GCM 加密落库（`enc:v1:`），缺 `CREDENTIAL_KEY` 时带 key 写入 503 `encryption_not_configured`（fail-closed）；响应恒脱敏 `••••`（连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文、提供新值重加密（单向门：已存 key 不可清除只能覆盖）；被判定 / llm_jobs / 校准 run / 未完结轮次引用的配置删除 409 `config_in_use`——退休用 `enabled=false`。
   - **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>"}`；解析容忍 markdown fence 与前后散文（取第一个 JSON 对象），grade 非整数/越界/非数字、reason 非字符串一律 `invalid_response`——**不写脏票**。
-- **Prompt 模板与版本留痕**：配置级 `prompt_template`（新建留空用系统默认中文模板）；PATCH 修改模板自动 `prompt_version+1`，改其他字段不动版本；`llm_jobs` 与校准 run 均快照当时的 prompt_version/model——历史票与校准结果可按版本回溯。变量表：
+- **Prompt 模板与版本留痕**：配置级 `prompt_template`（新建留空用系统默认中文模板）；PATCH 修改模板自动 `prompt_version+1`，改其他字段不动版本；`llm_jobs` 与校准 run 均快照当时的 prompt_version/model/prompt_template——历史票与校准结果可按版本回溯，在途消费不受后续 PATCH 影响。变量表：
 
   | 变量 | 内容 |
   | --- | --- |
@@ -241,9 +241,9 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
   | `{{attrs}}` | 商品属性 JSON 串（无属性为 `null`） |
   | `{{grading}}` | 按项目 levels（2–5）生成的中文评分量表（如 4 级："0=无关, 1=边缘相关, 2=相关, 3=完全相关"） |
   | `{{max_grade}}` | levels−1（grade 上限，0 起） |
-- **队列拓扑**：`llm-annotate` 队列（max_batch_size 10、max_retries 3，与 search-fetch 并列；`[ai]` 绑定同文件声明）。三个入队钩子——结果导入（import-results）、搜索抓取轮次收尾、失效确认 rejudge——为轮次每个 pending pair × 每个启用配置建一条 `llm_jobs` 行（快照 prompt_version）+ 一条 `{kind:'pair'}` 消息（**行先于消息**；`(round, pair, config)` 唯一键去重，重复钩子不双投）。消费者语义与 M6 一致：业务失败（LLM 错误 / 配置被禁用或删除 / 凭证缺失 / 数据缺失）attempts+1 记 failed（错误脱敏）并 ack——**job 行即重试状态**；系统性异常（如 D1 故障）`message.retry()` 走队列重投；写票用条件 INSERT（pair 仍在 pending/rating 且该配置尚无票才落），at-least-once 重投不重复出票；出票后与人工提交跑同一汇合。校准消息 `{kind:'golden'}` 同队列消费：每 active 黄金题一项，业务失败记项 failed，全部终态后 run 经守卫 UPDATE 恰好一次翻 done。
-- **retry / fallback（故障语义）**：`POST /api/rounds/:id/annotate/retry` 把 failed 与超龄（10 分钟）pending 的 llm_jobs 重置重投（attempts 归零重计、错误清空；任意轮次状态可调；空集 `{retried:0}` 不报错；队列绑定缺失 503 先于任何重置——不会把 pair 搁浅成永不解决的 pending）。`POST .../annotate/fallback` 对"零票且已有 failed job"的 pair 把 `human_votes_required` 回 2 并删除其全部 llm_jobs（先回 hvr 后删行，崩溃重入可完成降级）：正常双人派单恢复，轮次不因 LLM 故障死锁；已有票的 pair 不动（其 failed job 仍可 retry）；幂等（二次 `{demoted:0}`）。`GET /api/rounds/:id/progress` 新增 `llm: {total,pending,success,failed} | null`（无 job 轮次为 null）。
-- **黄金题校准（选型工作流）**：`POST .../llm-configs/:cid/calibrations` 对项目 active 黄金题库跑一轮（每题一项，快照 model + prompt_version，经同一 LLM 队列消费）；`GET /api/projects/:id/llm-calibrations[/:rid]` 列出各 run 的 total/done/correct/accuracy（run 列表最新在前）与逐题明细（query / 商品 / expected / llm / 对错 / 理由）。工作流：建黄金题库 → 各候选模型各跑一轮 → 对比 accuracy 与错题明细选型 → 再以选中配置建 human_llm / llm_panel 轮次。同配置有 running run 时 409 `calibration_running`（不同配置可并行）；无 active 黄金题 400 `no_golden_tasks`。
+- **队列拓扑**：`llm-annotate` 队列（max_batch_size 10、max_retries 3，与 search-fetch 并列；`[ai]` 绑定同文件声明）。三个入队钩子——结果导入（import-results）、搜索抓取轮次收尾、失效确认 rejudge——为轮次每个 pending pair × 每个启用配置建一条 `llm_jobs` 行（快照 prompt_version/model/prompt_template）+ 一条 `{kind:'pair'}` 消息（**行先于消息**；`(round, pair, config)` 唯一键去重，重复钩子不双投）。消费者语义与 M6 一致：业务失败（LLM 错误 / 配置被禁用或删除 / 凭证缺失 / 数据缺失）attempts+1 记 failed（错误脱敏）并 ack——**job 行即重试状态**；系统性异常（如 D1 故障）`message.retry()` 走队列重投；`MAX_LLM_ATTEMPTS=3` 仅守住被手工重置回 pending 且 attempts 已达上限的行，`annotate/retry` 会先把 attempts 重置为 0，正常重试不受旧次数阻塞；写票用条件 INSERT（pair 仍在 pending/rating、该配置尚无票且对应 job 仍是同代 pending），at-least-once 重投不重复出票；出票后与人工提交跑同一汇合。校准消息 `{kind:'golden'}` 同队列消费：每 active 黄金题一项，业务失败记项 failed，全部终态后 run 经守卫 UPDATE 恰好一次翻 done。
+- **retry / fallback（故障语义）**：`POST /api/rounds/:id/annotate/retry` 把 failed 与超龄（10 分钟）pending 的 llm_jobs 重置重投（attempts 归零重计、错误清空；任意轮次状态可调；空集 `{retried:0}` 不报错；队列绑定缺失 503 先于任何重置——不会把 pair 搁浅成永不解决的 pending）。`POST .../annotate/fallback` 对"总票数不足 2 且已有 failed job"的 pair 按 `现有人票数 + (2 - 总票数)` 重算 `human_votes_required`（零票→2、一票 LLM→1、一票人工→2），保留已有票并按 pair 原子删除其全部 llm_jobs：部分或全部 LLM 故障都有人工完成路径，在途迟到结果不会写出第三票；幂等（二次 `{demoted:0}`）。`GET /api/rounds/:id/progress` 为 PM/admin 提供 `llm: {total,pending,success,failed} | null`（无 job 轮次为 null）；rater/arbitrator 响应不含 judging/llm 元数据。
+- **黄金题校准（选型工作流）**：`POST .../llm-configs/:cid/calibrations` 对项目 active 黄金题库跑一轮（每题一项，快照 model + prompt_template + prompt_version，经同一 LLM 队列消费）；`POST /api/projects/:id/llm-calibrations/:rid/retry` 将 running run 的 failed 与超龄 10 分钟 pending items 重置重投（attempts=0、error=null；done run 409 `run_not_retryable`）；`GET /api/projects/:id/llm-calibrations[/:rid]` 列出各 run 的 total/done/correct/accuracy（run 列表最新在前）与逐题明细（query / 商品 / expected / llm / 对错 / 理由）。工作流：建黄金题库 → 各候选模型各跑一轮 → 对比 accuracy 与错题明细选型 → 再以选中配置建 human_llm / llm_panel 轮次。同配置有 running run 时 409 `calibration_running`（不同配置可并行）；无 active 黄金题 400 `no_golden_tasks`。
 - **覆盖率五桶**：metrics 的 `coverage` 扩为五桶——`reused`（指纹/豁免复用）、`human_agreed`（双评一致）、`human_llm`（人机一致）、`llm`（双机一致）、`arbitration`，五桶之和 = `graded_pairs`；`resample_overturns` 仍为审计行。`gold_labels.source` 相应新增 `human_llm` / `llm` 两值（存量 `human` / `arbitration` 语义不变；`human_agreed` 仅是报表层桶名）。
 - **前端**：项目新增 LLM 配置页（`/projects/:id/llm-configs`：配置 CRUD 与启停、测试对话框、校准发起与 runs 对比列表、错题红标明细弹窗）；建轮次向导新增"判定模式"步（三模式单选、配置下拉互斥、未校准模型提醒、轮次创建后模式锁定）；轮次详情新增 LLM 投票进度块与"重试失败 / 降级为双人"操作（降级有后果确认对话框）；覆盖率条改五桶展示。
 
@@ -275,10 +275,9 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 - retry/建轮次"先行后消息"两步之间崩溃（或队列 max_retries 耗尽）会让 pending job 无消息可消费、轮次停在 collecting——**已有救回通道**：`POST /api/rounds/:id/fetch/retry` 会把 updated_at 超过 10 分钟的 pending job 视为搁浅并连同 failed job 一起重置重投（正常消费秒级完成，10 分钟未完成即视为搁浅）；系统性异常（如 D1 故障）则由消费者对消息 `retry()` 走队列重投覆盖。残余窗口仅剩"10 分钟超龄判定前"的等待时间。
 - collecting 轮次与文件导入互斥（import/start 均 409）：想混合两路数据需等抓取完成后另建轮次。
 - LLM 入队只挂在三个钩子时点（结果导入 / 抓取收尾 / 失效 rejudge）：钩子之后才创建或启用的 LLM 配置不会给存量 pending pair 补票（rejudge 会重新入队），需要时请另建轮次。
-- 校准 run 内失败项无单题重试：失败项记 failed（不计 correct），只能整轮重跑校准。
 - Workers AI 本地 dev 限制（见"部署注意（M7）"）：本地开发与走查请用 `openai_compatible` 配置。
 - LLM 票暂无 Kappa / 一致率统计：QC 面板双人一致率仍只按双人 initial 判定计算；human_llm 的人机一致率、llm_panel 的双机一致率留待后续版本。
-- human_llm 轮次的 pair 只有 1 个人工名额：标注员领取后长期不交会占满该 pair 的人工票（既有"assignment 无过期重派"限制在 hvr=1 下的形态；fallback 只覆盖零票 pair，不管"已有 LLM 票 + 人票被占"）。
+- human_llm 轮次的 pair 只有 1 个人工名额：标注员领取后长期不交会占满该 pair 的人工票（既有"assignment 无过期重派"限制在 hvr=1 下的形态；fallback 不回收已领取但未提交的人工作业）。
 
 ## 目录结构
 
