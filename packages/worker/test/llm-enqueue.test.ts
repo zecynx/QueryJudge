@@ -242,6 +242,8 @@ describe("round judging modes", () => {
         attempts: 0,
         error: null,
         promptVersion: 3,
+        model: "gpt-test",
+        promptTemplate: "tpl",
       });
     }
 

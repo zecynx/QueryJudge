@@ -413,7 +413,7 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
 
 /** POST /:cid/calibrations — starts a golden calibration run for the config
  *  (M7 Task 8, §6.3 model selection): one run row snapshotting the config's
- *  model + prompt_version, one pending item per ACTIVE golden task
+ *  model + prompt_template + prompt_version, one pending item per ACTIVE golden task
  *  (expected_grade snapshot), then one { kind: 'golden' } queue message per
  *  item (rows before messages, the same ordering enqueueLlmJobs uses).
  *  404 unknown/cross-tenant config, 409 llm_disabled for a retired config,
@@ -480,6 +480,7 @@ app.post(
       status: "running",
       promptVersion: config.promptVersion,
       model: config.model,
+      promptTemplate: config.promptTemplate,
       createdAt: now,
       updatedAt: now,
     });

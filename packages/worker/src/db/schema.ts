@@ -139,8 +139,8 @@ export const llmConfigs = sqliteTable(
 
 // M7: one calibration run per (config, trigger) — scores the config against
 // the project's active golden tasks to support model selection (§6.3).
-// model and prompt_version are snapshots so later config edits do not
-// rewrite history.
+// model, prompt_template, and prompt_version are snapshots so later config
+// edits do not rewrite history or change in-flight consumption.
 export const llmCalibrationRuns = sqliteTable("llm_calibration_runs", {
   id: text("id").primaryKey(),
   projectId: text("project_id")
@@ -154,6 +154,8 @@ export const llmCalibrationRuns = sqliteTable("llm_calibration_runs", {
     .default("running"),
   promptVersion: integer("prompt_version").notNull(),
   model: text("model").notNull(),
+  // Nullable for pre-0009 runs; legacy consumption falls back to live config.
+  promptTemplate: text("prompt_template"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

@@ -143,7 +143,12 @@ async function seedGoldenTask(
 async function seedRun(
   projectId: string,
   configId: string,
-  opts: { status?: "running" | "done"; model?: string; createdAt?: Date } = {},
+  opts: {
+    status?: "running" | "done";
+    model?: string;
+    promptTemplate?: string;
+    createdAt?: Date;
+  } = {},
 ): Promise<string> {
   const id = crypto.randomUUID();
   await db.insert(llmCalibrationRuns).values({
@@ -153,6 +158,8 @@ async function seedRun(
     status: opts.status ?? "running",
     promptVersion: 1,
     model: opts.model ?? "gpt-test",
+    promptTemplate:
+      opts.promptTemplate ?? "查询：{{query}} 商品：{{title}} 评分：{{grading}}",
     ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
   });
   return id;
@@ -332,7 +339,11 @@ afterEach(() => {
 describe("golden calibration (real queue)", () => {
   it("runs two configs against the same golden set end-to-end (accuracy 1.0 vs 2/3)", async () => {
     const { projectId, queryId } = await seedProject();
-    const cidA = await makeLlmConfig(projectId, { name: "Model A", model: "model-a" });
+    const cidA = await makeLlmConfig(projectId, {
+      name: "Model A",
+      model: "model-a",
+      promptTemplate: "CALIBRATION-SNAPSHOT {{query}} {{title}}",
+    });
     const cidB = await makeLlmConfig(projectId, { name: "Model B", model: "model-b" });
     const expectedByTitle: Record<string, number> = {};
     for (const [title, grade] of [
@@ -377,11 +388,12 @@ describe("golden calibration (real queue)", () => {
         (await runOf(bodyB.run_id))?.status === "done",
     );
 
-    // The run snapshots the config's model and prompt_version.
+    // The run snapshots the config's model, template, and prompt_version.
     const runA = await runOf(bodyA.run_id);
     expect(runA).toMatchObject({
       llmConfigId: cidA,
       model: "model-a",
+      promptTemplate: "CALIBRATION-SNAPSHOT {{query}} {{title}}",
       promptVersion: 1,
       status: "done",
     });
@@ -834,6 +846,51 @@ describe("golden consumer messages", () => {
       error: "llm_config_unavailable",
     });
     expect((await runOf(runId)).status).toBe("done");
+  });
+
+  it("uses the run's model and prompt snapshots after the live config is patched", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId, {
+      model: "calibration-old-model",
+      promptTemplate: "CALIBRATION-OLD {{query}} {{title}}",
+    });
+    const { taskId } = await seedGoldenTask(projectId, queryId, {
+      grade: 2,
+      title: "Snapshot Widget",
+    });
+    const runId = await seedRun(projectId, cid, {
+      model: "calibration-old-model",
+      promptTemplate: "CALIBRATION-OLD {{query}} {{title}}",
+    });
+    await seedItem(runId, taskId, { expectedGrade: 2 });
+    const patched = await api(
+      `/api/projects/${projectId}/llm-configs/${cid}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          model: "calibration-live-new-model",
+          prompt_template: "CALIBRATION-NEW {{query}} {{title}}",
+        }),
+      },
+    );
+    expect(patched.status).toBe(200);
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    await handleLlmBatch(
+      env as Env,
+      mockBatch([goldenMessage(runId, taskId)]).batch,
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.model).toBe("calibration-old-model");
+    expect(calls[0].body.messages[0].content).toContain("CALIBRATION-OLD");
+    expect(calls[0].body.messages[0].content).not.toContain("CALIBRATION-NEW");
+    expect(await runOf(runId)).toMatchObject({
+      model: "calibration-old-model",
+      promptTemplate: "CALIBRATION-OLD {{query}} {{title}}",
+      promptVersion: 1,
+    });
   });
 
   it("uses the latest product snapshot for the prompt", async () => {

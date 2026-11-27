@@ -7,7 +7,7 @@
 //
 // For a round whose config.judging names LLM configs, one llm_jobs row per
 // (pending pair × config) is created — snapshotting the config's current
-// prompt_version — and one { kind: 'pair', ... } message per job is sent to
+// model, prompt template, and prompt_version — and one message per job goes to
 // the LLM_ANNOTATE queue. Rows are always written before their messages so a
 // consumer never sees a message whose job row does not exist (the same
 // ordering round creation uses for fetch jobs).
@@ -62,11 +62,10 @@ export function parseRoundJudging(config: string): RoundJudging {
   return { mode: "human", llm_config_ids: [] };
 }
 
-// llm_jobs inserts emit 9 bound columns per row (5 provided + status,
+// llm_jobs inserts emit 11 bound columns per row (7 provided + status,
 // attempts, created_at, updated_at defaults inlined by drizzle; error stays
-// NULL): 10 rows × 9 = 90 variables, under D1's 100 cap (same arithmetic as
-// persist-pairs.ts).
-const INSERT_CHUNK_SIZE = 10;
+// NULL): 9 rows × 11 = 99 variables, under D1's 100 cap.
+const INSERT_CHUNK_SIZE = 9;
 // inArray bind cap for the optional pair-id filter (plus round/status binds).
 const PAIR_ID_CHUNK_SIZE = 90;
 // Queue sendBatch accepts at most 100 messages per call.
@@ -175,6 +174,8 @@ export async function enqueueLlmJobs(
     pairId: string;
     llmConfigId: string;
     promptVersion: number;
+    model: string;
+    promptTemplate: string;
   }> = [];
   for (const pair of pendingPairs) {
     for (const config of usable) {
@@ -185,6 +186,8 @@ export async function enqueueLlmJobs(
         pairId: pair.id,
         llmConfigId: config.id,
         promptVersion: config.promptVersion,
+        model: config.model,
+        promptTemplate: config.promptTemplate,
       });
     }
   }

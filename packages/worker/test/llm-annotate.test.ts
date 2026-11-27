@@ -163,6 +163,10 @@ async function seedPairJob(
 }> {
   const { projectId, queryId } = await seedProject();
   const configId = await makeLlmConfig(projectId, opts.config);
+  const [config] = await db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.id, configId));
   const roundId = crypto.randomUUID();
   await db.insert(evalRounds).values({
     id: roundId,
@@ -203,7 +207,9 @@ async function seedPairJob(
     llmConfigId: configId,
     status: opts.jobStatus ?? "pending",
     attempts: opts.jobAttempts ?? 0,
-    promptVersion: 1,
+    promptVersion: config.promptVersion,
+    model: config.model,
+    promptTemplate: config.promptTemplate,
   });
   return { projectId, queryId, roundId, pairId, jobId, configId, productId };
 }
@@ -851,6 +857,45 @@ describe("handleLlmBatch", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].headers["Authorization"]).toBe(`Bearer ${secret}`);
     expect(await votesOf(seed.pairId)).toHaveLength(1);
+  });
+
+  it("uses the job's model and prompt snapshots after the live config is patched", async () => {
+    const seed = await seedPairJob({
+      config: {
+        model: "snapshot-old-model",
+        promptTemplate: "SNAPSHOT-OLD {{query}} {{title}}",
+      },
+    });
+    const patched = await api(
+      `/api/projects/${seed.projectId}/llm-configs/${seed.configId}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          model: "live-new-model",
+          prompt_template: "LIVE-NEW {{query}} {{title}}",
+        }),
+      },
+    );
+    expect(patched.status).toBe(200);
+    expect(await patched.json()).toMatchObject({
+      model: "live-new-model",
+      prompt_template: "LIVE-NEW {{query}} {{title}}",
+      prompt_version: 2,
+    });
+    const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+
+    await handleLlmBatch(env as Env, mockBatch([pairMessage(seed)]).batch);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.model).toBe("snapshot-old-model");
+    expect(calls[0].body.messages[0].content).toContain("SNAPSHOT-OLD");
+    expect(calls[0].body.messages[0].content).not.toContain("LIVE-NEW");
+    expect(await jobOf(seed.jobId)).toMatchObject({
+      model: "snapshot-old-model",
+      promptTemplate: "SNAPSHOT-OLD {{query}} {{title}}",
+      promptVersion: 1,
+    });
   });
 
   it("annotates workers_ai configs through the AI binding", async () => {

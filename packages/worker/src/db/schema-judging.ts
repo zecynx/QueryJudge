@@ -337,8 +337,8 @@ export const fetchJobs = sqliteTable(
 // M7: one row per (round, pair, llm config) annotation vote. attempts counts
 // consumption failures; attempts >= 3 marks the job permanently failed —
 // TS-level semantics, no DB constraint. Manual retry resets attempts/status.
-// prompt_version snapshots the config's template version at enqueue time so
-// later prompt edits do not rewrite in-flight work.
+// model/prompt_template/prompt_version snapshot the config at enqueue time so
+// later model or prompt edits do not rewrite in-flight work.
 export const llmJobs = sqliteTable(
   "llm_jobs",
   {
@@ -358,6 +358,10 @@ export const llmJobs = sqliteTable(
     attempts: integer("attempts").notNull().default(0),
     error: text("error"),
     promptVersion: integer("prompt_version").notNull(),
+    // Nullable for pre-0009 rows: consumers fall back to the live config only
+    // for those legacy jobs. New jobs snapshot the exact model and template.
+    model: text("model"),
+    promptTemplate: text("prompt_template"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

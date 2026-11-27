@@ -185,9 +185,12 @@ async function callProvider(
   config: typeof llmConfigs.$inferSelect,
   prompt: string,
   maxGrade: number,
+  model = config.model,
 ): Promise<{ grade: number; reason: string }> {
+  // model/prompt come from the job/run snapshot. endpoint/api_key/provider
+  // deliberately remain live: credentials are never copied into queued work.
   if (config.provider === "workers_ai") {
-    return annotateWithWorkersAI(env.AI, config.model, prompt, maxGrade);
+    return annotateWithWorkersAI(env.AI, model, prompt, maxGrade);
   }
   // Unreachable through the API (create/patch enforce endpoint), but a
   // hand-edited row must fail as a business error, not a crash.
@@ -203,7 +206,7 @@ async function callProvider(
     apiKey = await decryptCredential(key, config.apiKey);
   }
   return annotateWithOpenAI(
-    { endpoint: config.endpoint, model: config.model, apiKey },
+    { endpoint: config.endpoint, model, apiKey },
     prompt,
     maxGrade,
     fetchImpl,
@@ -261,8 +264,10 @@ async function annotatePair(
     );
   }
   const maxGrade = levels - 1;
+  // 0009 snapshots are nullable only for legacy rows; pre-migration jobs keep
+  // their historical live-config fallback. New jobs always carry both values.
   const prompt = renderPrompt(
-    config.promptTemplate,
+    job.promptTemplate ?? config.promptTemplate,
     buildAnnotateVars({
       query: ctx.query.text,
       product: {
@@ -275,7 +280,13 @@ async function annotatePair(
     }),
   );
 
-  const result = await callProvider(env, config, prompt, maxGrade);
+  const result = await callProvider(
+    env,
+    config,
+    prompt,
+    maxGrade,
+    job.model ?? config.model,
+  );
 
   // Conditional vote insert (idempotent redelivery): the vote lands only
   // while the pair is still pending/rating, no llm vote from this config
@@ -391,6 +402,7 @@ async function annotateGoldenItem(
   db: Db,
   env: Env,
   config: typeof llmConfigs.$inferSelect,
+  run: typeof llmCalibrationRuns.$inferSelect,
   item: typeof llmCalibrationItems.$inferSelect,
 ): Promise<{ grade: number; reason: string }> {
   // A config retired between enqueue and consumption is a business failure
@@ -436,7 +448,8 @@ async function annotateGoldenItem(
     );
   }
   const prompt = renderPrompt(
-    config.promptTemplate,
+    // Null only on pre-0009 runs, which retain live-config compatibility.
+    run.promptTemplate ?? config.promptTemplate,
     buildAnnotateVars({
       query: ctx.queryText,
       product: {
@@ -448,7 +461,7 @@ async function annotateGoldenItem(
       levels,
     }),
   );
-  return callProvider(env, config, prompt, levels - 1);
+  return callProvider(env, config, prompt, levels - 1, run.model);
 }
 
 /** Flips the run to done once no pending items remain. The status guard
@@ -533,7 +546,7 @@ async function processGoldenMessage(
   let result: { grade: number; reason: string } | null = null;
   let failure: string | null = null;
   try {
-    result = await annotateGoldenItem(db, env, config, item);
+    result = await annotateGoldenItem(db, env, config, run, item);
   } catch (error) {
     if (
       !(error instanceof LlmError) &&
