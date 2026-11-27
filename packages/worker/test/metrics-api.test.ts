@@ -95,6 +95,10 @@ let drillP4Id = ""; // dq1 rank4: unfinalized (rating)
 let drillP5Id = ""; // dq1 rank5: pending, no judgments
 let otherRoundPairId = ""; // same query, other round — must never leak
 
+let drillBigRoundId = ""; // 105-pair query: exercises IN-list chunking
+let drillBigQId = "";
+let drillBigLastPairId = ""; // second-chunk pair with judgments + resample
+
 let pmCookie = "";
 let adminCookie = "";
 let raterCookie = "";
@@ -560,6 +564,47 @@ beforeAll(async () => {
   otherRoundPairId = await makePair(drillProjectId, drillOtherRoundId, drillQ1Id, "d-x-p1", 1);
   await addDrillJudgment(otherRoundPairId, "human", 0, { judgeId: ritaId, createdAt: T(1) });
   await addDrillJudgment(otherRoundPairId, "human", 0, { judgeId: rajId, createdAt: T(2) });
+
+  // --- Chunked drill-down fixture (D1 100-bound-variable regression) ------
+  // 105 pairs in one query push both drill-down IN-lists (judgments, and
+  // resample_records + round_id) past D1's ~100 bound-variable cap; without
+  // chunking the endpoint 500s. All pairs are finalized with a human grade
+  // of 2; the rank-105 pair (second chunk) additionally carries a second
+  // judgment (merge must keep ascending order) and an overturned resample
+  // record (merge must mount it).
+  const bigProjectId = await makeProject("metrics-drill-big");
+  drillBigQId = await makeQuery(bigProjectId, "drill big", { frequency: 1 });
+  drillBigRoundId = await makeRound(bigProjectId, "drill-big", "done");
+  const TB = (minute: number) => new Date(Date.UTC(2026, 10, 26, 0, minute));
+  for (let rank = 1; rank <= 105; rank++) {
+    const pairId = await makePair(
+      bigProjectId,
+      drillBigRoundId,
+      drillBigQId,
+      `big-p${rank}`,
+      rank,
+    );
+    await addDrillJudgment(pairId, "human", 2, {
+      judgeId: ritaId,
+      createdAt: TB(rank),
+    });
+    if (rank === 105) {
+      drillBigLastPairId = pairId;
+      await addDrillJudgment(pairId, "human", 2, {
+        judgeId: rajId,
+        createdAt: TB(120),
+      });
+      await db.insert(resampleRecords).values({
+        id: crypto.randomUUID(),
+        roundId: drillBigRoundId,
+        pairId,
+        originalGrade: 1,
+        regrade: 2,
+        overturned: 1,
+        createdAt: TB(130),
+      });
+    }
+  }
 });
 
 describe("GET /api/rounds/:id/metrics", () => {
@@ -1103,5 +1148,39 @@ describe("GET /api/rounds/:id/queries/:queryId/judgments", () => {
 
     const crossTenant = await fetchDrill(drillRoundId, drillQ1Id, outsiderCookie);
     expect(crossTenant.status).toBe(404);
+  });
+
+  it("chunks pair IN-lists past D1's bound-variable cap (105 pairs, one query)", async () => {
+    const res = await fetchDrill(drillBigRoundId, drillBigQId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<DrillBody>();
+
+    // Every pair returned, rank ascending — nothing lost at the chunk seam.
+    expect(body.pairs).toHaveLength(105);
+    expect(body.pairs.map((p) => p.rank)).toEqual(
+      Array.from({ length: 105 }, (_, i) => i + 1),
+    );
+    expect(
+      body.pairs.every(
+        (p) => p.final_grade === 2 && p.final_source === "human_agreed",
+      ),
+    ).toBe(true);
+    expect(body.pairs.every((p) => p.judgments.length >= 1)).toBe(true);
+
+    // A second-chunk pair keeps its judgments (ascending) and resample mount.
+    const last = body.pairs[104];
+    expect(last?.pair_id).toBe(drillBigLastPairId);
+    expect(last?.judgments.map((j) => j.judge_name)).toEqual([
+      "rita@example.com",
+      "raj@example.com",
+    ]);
+    expect(last?.resample).toEqual({
+      original_grade: 1,
+      regrade: 2,
+      overturned: true,
+    });
+
+    // No other pair has a resample record.
+    expect(body.pairs.slice(0, 104).every((p) => p.resample === null)).toBe(true);
   });
 });

@@ -34,6 +34,26 @@ const DEFAULT_KS = [5, 10, 20];
 const GAIN_MODES: readonly GainMode[] = ["exp", "linear"];
 const WEIGHT_MODES: readonly WeightMode[] = ["frequency", "none"];
 
+// Pair-id IN-list chunks stay well under D1's 100-bound-variable cap (the
+// drill-down's resample query adds one round_id bind on top of the ids) —
+// same convention as golden.ts/invalidations.ts.
+const PAIR_ID_CHUNK_SIZE = 90;
+
+/** Runs `query` once per PAIR_ID_CHUNK_SIZE chunk of `pairIds` and returns
+ * the concatenated rows; an empty list runs zero queries. Callers that rely
+ * on SQL ordering must re-sort the merged rows (ORDER BY only holds within
+ * one chunk). */
+async function chunkedByPairIds<Row>(
+  pairIds: string[],
+  query: (chunk: string[]) => Promise<Row[]>,
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let i = 0; i < pairIds.length; i += PAIR_ID_CHUNK_SIZE) {
+    rows.push(...(await query(pairIds.slice(i, i + PAIR_ID_CHUNK_SIZE))));
+  }
+  return rows;
+}
+
 /** Loads a round with its project's grading_config, scoped to the caller's
  * tenant; cross-tenant ids are indistinguishable from missing rows (404),
  * matching qc.ts/rounds.ts. */
@@ -433,27 +453,36 @@ app.get(
     const pairIds = pairRows.map((r) => r.pair.id);
 
     // Same source as the metrics endpoints (Task 1): only finalized pairs
-    // resolve, so anything unfinalized maps to null below.
-    const grades = await resolveRoundGrades(db, roundId);
+    // resolve, so anything unfinalized maps to null below. Skipped entirely
+    // when the query has no pairs in this round.
+    const grades =
+      pairIds.length > 0 ? await resolveRoundGrades(db, roundId) : [];
     const finalByPair = new Map(grades.map((g) => [g.pairId, g]));
 
-    const judgmentRows =
-      pairIds.length > 0
-        ? await db
-            .select({
-              id: judgments.id,
-              pairId: judgments.pairId,
-              source: judgments.source,
-              grade: judgments.grade,
-              reason: judgments.reason,
-              judgeName: users.name,
-              createdAt: judgments.createdAt,
-            })
-            .from(judgments)
-            .leftJoin(users, eq(judgments.judgeId, users.id))
-            .where(inArray(judgments.pairId, pairIds))
-            .orderBy(asc(judgments.createdAt), asc(judgments.id))
-        : [];
+    // Chunked under D1's bound-variable cap; SQL ORDER BY only holds within
+    // a chunk, so the merged rows are re-sorted before grouping per pair
+    // (created_at ascending, id tiebreak — the pre-chunking ordering).
+    const judgmentRows = (
+      await chunkedByPairIds(pairIds, (chunk) =>
+        db
+          .select({
+            id: judgments.id,
+            pairId: judgments.pairId,
+            source: judgments.source,
+            grade: judgments.grade,
+            reason: judgments.reason,
+            judgeName: users.name,
+            createdAt: judgments.createdAt,
+          })
+          .from(judgments)
+          .leftJoin(users, eq(judgments.judgeId, users.id))
+          .where(inArray(judgments.pairId, chunk))
+          .orderBy(asc(judgments.createdAt), asc(judgments.id)),
+      )
+    ).sort((x, y) => {
+      const t = x.createdAt.getTime() - y.createdAt.getTime();
+      return t !== 0 ? t : x.id < y.id ? -1 : x.id > y.id ? 1 : 0;
+    });
     const judgmentsByPair = new Map<string, typeof judgmentRows>();
     for (const row of judgmentRows) {
       const list = judgmentsByPair.get(row.pairId);
@@ -461,20 +490,26 @@ app.get(
       else judgmentsByPair.set(row.pairId, [row]);
     }
 
-    // Latest-first per pair; the first row seen per pair wins.
-    const resampleRows =
-      pairIds.length > 0
-        ? await db
-            .select()
-            .from(resampleRecords)
-            .where(
-              and(
-                eq(resampleRecords.roundId, roundId),
-                inArray(resampleRecords.pairId, pairIds),
-              ),
-            )
-            .orderBy(desc(resampleRecords.createdAt), desc(resampleRecords.id))
-        : [];
+    // Same chunking; the merged rows are re-sorted latest-first so the
+    // first-seen-wins pick below mounts each pair's LATEST record exactly
+    // as the single-query version did.
+    const resampleRows = (
+      await chunkedByPairIds(pairIds, (chunk) =>
+        db
+          .select()
+          .from(resampleRecords)
+          .where(
+            and(
+              eq(resampleRecords.roundId, roundId),
+              inArray(resampleRecords.pairId, chunk),
+            ),
+          )
+          .orderBy(desc(resampleRecords.createdAt), desc(resampleRecords.id)),
+      )
+    ).sort((x, y) => {
+      const t = y.createdAt.getTime() - x.createdAt.getTime();
+      return t !== 0 ? t : y.id < x.id ? -1 : y.id > x.id ? 1 : 0;
+    });
     const latestResample = new Map<string, (typeof resampleRows)[number]>();
     for (const row of resampleRows) {
       if (!latestResample.has(row.pairId)) {
