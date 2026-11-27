@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, eq, exists, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
@@ -9,6 +9,7 @@ import {
   judgments,
   llmConfigs,
   llmJobs,
+  memberships,
   pairs,
   projects,
   queries,
@@ -97,6 +98,7 @@ function serializeRound(
   pairCounts: Record<string, number> = Object.fromEntries(
     PAIR_STATUSES.map((s) => [s, 0]),
   ),
+  includeJudging = true,
 ) {
   return {
     id: row.id,
@@ -105,9 +107,10 @@ function serializeRound(
     status: row.status,
     createdAt: row.createdAt,
     pairCounts,
-    // M7: read back the round's judging mode (human default for pre-M7
-    // rounds whose config carries no judging key).
-    judging: parseRoundJudging(row.config),
+    // PM/admin read back the judging mode (human default for pre-M7 rounds).
+    // For judging roles the key is absent, not null: mode and config ids are
+    // LLM implementation details hidden by the double-blind contract.
+    ...(includeJudging ? { judging: parseRoundJudging(row.config) } : {}),
   };
 }
 
@@ -126,6 +129,28 @@ async function findOwningProject(
     .select({ id: projects.id })
     .from(projects)
     .where(and(eq(projects.id, id), eq(projects.tenantId, tenantId)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Only management roles may see LLM judging configuration/progress. A user
+ * holding both a judging role and PM/admin keeps the management view. */
+async function canSeeLlmRoundMetadata(
+  db: Db,
+  userId: string,
+  tenantId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.tenantId, tenantId),
+        inArray(memberships.role, ["tenant_admin", "project_manager"]),
+        isNull(memberships.projectId),
+      ),
+    )
     .limit(1);
   return rows.length > 0;
 }
@@ -334,8 +359,16 @@ app.get("/projects/:id/rounds", async (c) => {
     }
   }
 
+  const session = c.get("session");
+  const includeJudging = await canSeeLlmRoundMetadata(
+    db,
+    session.userId,
+    session.tenantId,
+  );
   return c.json({
-    rounds: rows.map((r) => serializeRound(r, countsByRound.get(r.id))),
+    rounds: rows.map((r) =>
+      serializeRound(r, countsByRound.get(r.id), includeJudging),
+    ),
     total: rows.length,
   });
 });
@@ -582,13 +615,22 @@ app.get("/rounds/:id/progress", async (c) => {
     }
   }
 
-  // M7: llm-job tallies for rounds with LLM annotation; null for rounds
-  // without any llm_jobs rows (human rounds and pre-M7 rounds).
-  const llmJobRows = await db
-    .select({ status: llmJobs.status, n: count() })
-    .from(llmJobs)
-    .where(eq(llmJobs.roundId, roundId))
-    .groupBy(llmJobs.status);
+  // M7: llm-job tallies are management metadata. Do not even serialize an
+  // `llm: null` key for raters/arbitrators, whose blind round view must not
+  // reveal whether this round uses LLM judges.
+  const session = c.get("session");
+  const includeLlm = await canSeeLlmRoundMetadata(
+    db,
+    session.userId,
+    session.tenantId,
+  );
+  const llmJobRows = includeLlm
+    ? await db
+        .select({ status: llmJobs.status, n: count() })
+        .from(llmJobs)
+        .where(eq(llmJobs.roundId, roundId))
+        .groupBy(llmJobs.status)
+    : [];
   let llmStats: {
     total: number;
     pending: number;
@@ -622,7 +664,7 @@ app.get("/rounds/:id/progress", async (c) => {
       invalidated_pending: counts.invalidated,
     },
     fetch: fetchStats,
-    llm: llmStats,
+    ...(includeLlm ? { llm: llmStats } : {}),
   });
 });
 

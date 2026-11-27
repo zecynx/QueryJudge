@@ -3,18 +3,21 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   evalRounds,
   goldLabels,
   llmConfigs,
   llmJobs,
+  memberships,
   pairs,
   productSnapshots,
   projects,
   queries,
   searchSources,
   users,
+  type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
 import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
@@ -99,6 +102,37 @@ async function makeLlmConfig(
     ...overrides,
   });
   return id;
+}
+
+async function makeCookie(role: MembershipRole): Promise<string> {
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    tenantId,
+    email: `${userId}@example.com`,
+    name: role,
+    passwordHash: "unused",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId,
+    role,
+  });
+  const token = await createSession(env.SESSIONS, { userId, tenantId });
+  return `re_session=${token}`;
+}
+
+function collectKeys(value: unknown, into: Set<string>): void {
+  if (value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectKeys(item, into);
+    return;
+  }
+  for (const [key, nested] of Object.entries(value)) {
+    into.add(key);
+    collectKeys(nested, into);
+  }
 }
 
 function roundPairs(roundId: string) {
@@ -276,6 +310,59 @@ describe("round judging modes", () => {
     };
     const listed = listBody.rounds.find((r) => r.id === roundId);
     expect(listed?.judging).toEqual({ mode: "human", llm_config_ids: [] });
+  });
+
+  it("rater and arbitrator round reads omit judging metadata and llm progress", async () => {
+    const cidA = await makeLlmConfig({ name: "blind-model-a" });
+    const cidB = await makeLlmConfig({ name: "blind-model-b" });
+    const created = await createRound({
+      name: "Blind LLM Round",
+      judging: { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+    });
+    expect(created.status).toBe(201);
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+    expect((await importResults(roundId)).status).toBe(201);
+
+    for (const role of ["rater", "arbitrator"] as const) {
+      const cookie = await makeCookie(role);
+      for (const path of [
+        `/api/projects/${projectId}/rounds`,
+        `/api/rounds/${roundId}/progress`,
+      ]) {
+        const response = await api(path, { cookie });
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        const keys = new Set<string>();
+        collectKeys(body, keys);
+        expect(keys.has("judging")).toBe(false);
+        expect(keys.has("llm_config_ids")).toBe(false);
+        expect(keys.has("llm")).toBe(false);
+      }
+    }
+
+    // Management roles keep the full round DTO and LLM job progress.
+    const pmCookie = await makeCookie("project_manager");
+    const list = await api(`/api/projects/${projectId}/rounds`, {
+      cookie: pmCookie,
+    });
+    const listBody = (await list.json()) as {
+      rounds: Array<{ id: string; judging?: unknown }>;
+    };
+    expect(listBody.rounds.find((round) => round.id === roundId)?.judging).toEqual({
+      mode: "llm_panel",
+      llm_config_ids: [cidA, cidB],
+    });
+    const progress = await api(`/api/rounds/${roundId}/progress`, {
+      cookie: pmCookie,
+    });
+    expect(progress.status).toBe(200);
+    const progressBody = (await progress.json()) as {
+      status: string;
+      total: number;
+      llm?: unknown;
+    };
+    expect(progressBody).toMatchObject({ status: "draft", total: 2 });
+    expect(progressBody.llm).toBeDefined();
   });
 
   it("reused and invalidated pairs get no jobs; only fresh pending pairs do", async () => {
