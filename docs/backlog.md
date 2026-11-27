@@ -25,6 +25,11 @@
 - [ ] **[M5]** 单轮项目无 UI 钻取入口（RoundCompare 排除当前轮、RoundReport 只有类目级表）——需 metrics 响应加 per_query 数组 + 报表 query 级表格（兑现 plan T6 原始设想）。
 - [ ] **[M5]** drill 端点为单 query 解析整轮 grades（千级内无碍，规模增长后给 resolveRoundGrades 加可选 queryId 过滤）。
 - [ ] **[M5]** compare 允许 a==b 自比（退化为全 0 delta，UI 已排除当前轮，可选加 400）。
+- [ ] **[M6]** finalize 经全部队列重投仍失败且 job 已 resolved 的残局：轮次卡 collecting 零 pending/failed，retry 端点救不回——retry 端点对 collecting 且无 retryable job 的轮次补做 finalize 触发（一行改动，M6 最终复审建议）。
+- [ ] **[M6]** 消费者每条消息全量扫轮次快照/pair 做内存去重（O(N²) 读放大）——规模增长后按 product_id 集合定向查询。
+- [ ] **[M6]** 消费者错误分类是按位置而非类型（fetch/persist 块内的瞬时 D1 错误记为 job failed 而非队列重投）——可见可人工恢复，如需更细可重构为类型分类。
+- [ ] **[M6]** 前端：编辑源时认证值占位为空框+提示而非字面 `••••`；collecting 轮询在持续错误态不收敛（连续失败 N 次应 stopPolling）。
+- [ ] **[M6]** fetch_jobs 无 (round_id, status) 索引（当前唯一索引前缀覆盖，数百级 job 无碍）。
 - [ ] **[M4]** PM membership 不限 projectId 的解释偏宽（被资格门兜住，不泄题）；同用户并发可取重复黄金题（30 天窗口基于结果而非在途）。
 - [x] **[M6]** fetch/retry（及建轮次）"先重置/建行、再投队列消息"两步之间崩溃 → pending job 无消息可消费、轮次搁浅在 collecting——**已修复（M6 终审）**：消费者对系统性异常走 `message.retry()` 队列重投；retry 端点把 updated_at 超龄 10 分钟的 pending job 视为搁浅并连同 failed 一起重置重投。
 - [ ] **[M6]** 凭证密钥轮换无过渡（旧密文随换钥不可解密，test 报 credential_error）——如需轮换，加密钥版本（enc:v2 双密钥窗）或提供批量重录工具。
