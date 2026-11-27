@@ -65,8 +65,9 @@ interface MetricsBody {
   coverage: {
     reused: number;
     human_agreed: number;
+    human_llm: number;
+    llm: number;
     arbitration: number;
-    llm_confirmed: number;
     resample_overturns: number;
   };
 }
@@ -78,6 +79,7 @@ let mainRoundId = "";
 let partialRoundId = "";
 let emptyRoundId = "";
 let wideRoundId = ""; // levels=6 project
+let llmMixRoundId = ""; // one finalized pair per coverage bucket (M7)
 
 let cmpRoundAId = "";
 let cmpRoundBId = "";
@@ -213,7 +215,7 @@ async function makePair(
 
 async function addJudgment(
   pairId: string,
-  source: "human" | "arbitration" | "reused" | "resample",
+  source: "human" | "arbitration" | "reused" | "resample" | "llm",
   grade: number,
 ): Promise<void> {
   await db.insert(judgments).values({
@@ -410,6 +412,27 @@ beforeAll(async () => {
 
   // --- Empty round: no pairs at all ---------------------------------------
   emptyRoundId = await makeRound(projectId, "empty", "draft");
+
+  // --- LLM-mix round (M7): one finalized pair per coverage bucket ---------
+  // Grades by rank: [2, 3, 3, 2, 2]; every grade >= default threshold 2, so
+  // precision@5 = mrr@5 = 1 regardless of which vote source supplied it.
+  const q4 = await makeQuery(projectId, "llm mix query", { frequency: 2 });
+  llmMixRoundId = await makeRound(projectId, "llm-mix", "done");
+  const mp1 = await makePair(projectId, llmMixRoundId, q4, "m-l-p1", 1);
+  await addJudgment(mp1, "reused", 2);
+  const mp2 = await makePair(projectId, llmMixRoundId, q4, "m-l-p2", 2);
+  await addJudgment(mp2, "human", 3);
+  await addJudgment(mp2, "human", 3);
+  const mp3 = await makePair(projectId, llmMixRoundId, q4, "m-l-p3", 3);
+  await addJudgment(mp3, "human", 3);
+  await addJudgment(mp3, "llm", 3);
+  const mp4 = await makePair(projectId, llmMixRoundId, q4, "m-l-p4", 4);
+  await addJudgment(mp4, "llm", 2);
+  await addJudgment(mp4, "llm", 2);
+  const mp5 = await makePair(projectId, llmMixRoundId, q4, "m-l-p5", 5);
+  await addJudgment(mp5, "human", 1);
+  await addJudgment(mp5, "llm", 3);
+  await addJudgment(mp5, "arbitration", 2);
 
   // --- Wide-scale project: levels=6 -> default threshold max(1,6-2)=4 -----
   const wideProjectId = await makeProject("metrics-wide", { levels: 6 });
@@ -681,8 +704,9 @@ describe("GET /api/rounds/:id/metrics", () => {
     expect(body.coverage).toEqual({
       reused: 2,
       human_agreed: 3,
+      human_llm: 0,
+      llm: 0,
       arbitration: 1,
-      llm_confirmed: 0,
       resample_overturns: 2,
     });
   });
@@ -799,8 +823,9 @@ describe("GET /api/rounds/:id/metrics", () => {
     expect(body.coverage).toEqual({
       reused: 0,
       human_agreed: 1,
+      human_llm: 0,
+      llm: 0,
       arbitration: 0,
-      llm_confirmed: 0,
       resample_overturns: 0,
     });
     // q3 has no category/queryType: no buckets are created.
@@ -825,10 +850,31 @@ describe("GET /api/rounds/:id/metrics", () => {
     expect(body.coverage).toEqual({
       reused: 0,
       human_agreed: 0,
+      human_llm: 0,
+      llm: 0,
       arbitration: 0,
-      llm_confirmed: 0,
       resample_overturns: 0,
     });
+  });
+
+  it("splits coverage into five buckets by vote composition (M7)", async () => {
+    const res = await fetchMetrics(llmMixRoundId, pmCookie, "?k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.graded_pairs).toBe(5);
+    expect(body.total_pairs).toBe(5);
+    expect(body.coverage).toEqual({
+      reused: 1,
+      human_agreed: 1,
+      human_llm: 1,
+      llm: 1,
+      arbitration: 1,
+      resample_overturns: 0,
+    });
+    // Grades by rank [2, 3, 3, 2, 2] resolve regardless of vote source:
+    // every pair is relevant at threshold 2 and rank 1 is relevant.
+    expect(body.overall.precision["5"]).toBeCloseTo(1, 10);
+    expect(body.overall.mrr["5"]).toBeCloseTo(1, 10);
   });
 });
 

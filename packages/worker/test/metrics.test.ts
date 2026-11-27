@@ -348,3 +348,136 @@ describe("resolveRoundGrades", () => {
     expect(overall.ndcg[4]).toBeCloseTo(0.9747850083413906, 10);
   });
 });
+
+describe("resolveRoundGrades — LLM vote composition (M7)", () => {
+  let db: DrizzleDb;
+  let projectId = "";
+  let roundId = "";
+  let queryId = "";
+  const pairIds: Record<string, string> = {};
+
+  async function addPair(
+    productId: string,
+    rank: number,
+    status: "pending" | "rating" | "finalized",
+  ): Promise<string> {
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId,
+      title: `Product ${productId}`,
+      fingerprint: `fp-${productId}`,
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId,
+      snapshotId,
+      rank,
+      status,
+    });
+    return pairId;
+  }
+
+  async function addJudgment(
+    pairId: string,
+    source: "human" | "arbitration" | "reused" | "resample" | "llm",
+    gradeValue: number,
+    createdAt?: Date,
+  ): Promise<void> {
+    await db.insert(judgments).values({
+      id: crypto.randomUUID(),
+      pairId,
+      source,
+      grade: gradeValue,
+      ...(createdAt ? { createdAt } : {}),
+    });
+  }
+
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+    db = createDb(env);
+
+    const tenantId = crypto.randomUUID();
+    await db.insert(tenants).values({ id: tenantId, name: "LLM Metrics Tenant" });
+    projectId = crypto.randomUUID();
+    await db.insert(projects).values({
+      id: projectId,
+      tenantId,
+      name: "llm-metrics-project",
+    });
+    queryId = crypto.randomUUID();
+    await db.insert(queries).values({
+      id: queryId,
+      projectId,
+      text: "llm metrics query",
+      hash: `hash-${projectId}`,
+    });
+    roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "llm-metrics-round",
+      status: "done",
+    });
+
+    // One finalized pair per coverage bucket.
+    // reused: automatic label reuse.
+    pairIds.reused = await addPair("prod-reused", 1, "finalized");
+    await addJudgment(pairIds.reused, "reused", 2);
+
+    // human_agreed: dual human agreement.
+    pairIds.humanAgreed = await addPair("prod-human", 2, "finalized");
+    await addJudgment(pairIds.humanAgreed, "human", 3);
+    await addJudgment(pairIds.humanAgreed, "human", 3);
+
+    // human_llm: one human + one llm vote agreeing on 3 (llm vote is latest).
+    pairIds.humanLlm = await addPair("prod-human-llm", 3, "finalized");
+    await addJudgment(pairIds.humanLlm, "human", 3, new Date(2024, 0, 1));
+    await addJudgment(pairIds.humanLlm, "llm", 3, new Date(2024, 0, 2));
+
+    // llm: two agreeing llm votes.
+    pairIds.llm = await addPair("prod-llm", 4, "finalized");
+    await addJudgment(pairIds.llm, "llm", 2, new Date(2024, 0, 1));
+    await addJudgment(pairIds.llm, "llm", 2, new Date(2024, 0, 2));
+
+    // arbitration: disagreeing human/llm votes settled by arbitration.
+    pairIds.arbitration = await addPair("prod-arb", 5, "finalized");
+    await addJudgment(pairIds.arbitration, "human", 1);
+    await addJudgment(pairIds.arbitration, "llm", 3);
+    await addJudgment(pairIds.arbitration, "arbitration", 2);
+  });
+
+  it("derives the pair source from the vote composition", async () => {
+    const grades = await resolveRoundGrades(db, roundId);
+    const byPair = new Map(grades.map((g) => [g.pairId, g]));
+
+    expect(byPair.get(pairIds.reused)).toMatchObject({
+      grade: 2,
+      source: "reused",
+    });
+    expect(byPair.get(pairIds.humanAgreed)).toMatchObject({
+      grade: 3,
+      source: "human_agreed",
+    });
+    // Grade resolution is source-agnostic: human 3 + llm 3 -> grade 3 even
+    // though the latest vote is the llm one.
+    expect(byPair.get(pairIds.humanLlm)).toMatchObject({
+      grade: 3,
+      source: "human_llm",
+    });
+    expect(byPair.get(pairIds.llm)).toMatchObject({
+      grade: 2,
+      source: "llm",
+    });
+    expect(byPair.get(pairIds.arbitration)).toMatchObject({
+      grade: 2,
+      source: "arbitration",
+    });
+    expect(grades).toHaveLength(5);
+  });
+});

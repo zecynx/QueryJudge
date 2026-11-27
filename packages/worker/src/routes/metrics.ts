@@ -122,9 +122,9 @@ function invalidParams(c: { json: (body: unknown, status: number) => Response },
  *   query metadata (text/category/queryType/frequency) is read from the
  *   queries table for exactly the graded queries. A k with no contributing
  *   query (empty round) aggregates to null.
- * - coverage buckets the same finalized pairs by finalization source (the
- *   union of the three buckets equals graded_pairs), plus llm_confirmed
- *   (always 0 — no LLM judge yet) and resample_overturns (this round's
+ * - coverage buckets the same finalized pairs by vote composition (reused /
+ *   human_agreed / human_llm / llm / arbitration — the union of the five
+ *   buckets equals graded_pairs), plus resample_overturns (this round's
  *   resample_records with overturned=1).
  * - total_pairs counts every pair of the round, finalized or not, so a
  *   partial round shows graded_pairs < total_pairs.
@@ -208,8 +208,9 @@ app.get(
     const coverage = {
       reused: 0,
       human_agreed: 0,
+      human_llm: 0,
+      llm: 0,
       arbitration: 0,
-      llm_confirmed: 0,
       resample_overturns: 0,
     };
     for (const g of grades) {

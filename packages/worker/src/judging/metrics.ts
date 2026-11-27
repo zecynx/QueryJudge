@@ -9,8 +9,11 @@ import { judgments, pairs } from "../db/schema";
  *
  * - `resolveRoundGrades` reads a round's finalized pairs and resolves each
  *   pair's final grade from its judgments by priority
- *   arbitration (latest by created_at, id tiebreak) > reused > human
- *   (`source='resample'` is audit-only and never participates).
+ *   arbitration (latest by created_at, id tiebreak) > reused > human/llm
+ *   votes (source='resample' is audit-only and never participates). The
+ *   pair's source bucket is derived from its vote composition: arbitration,
+ *   reused, human_agreed (human votes only), human_llm (human + llm), llm
+ *   (llm votes only).
  * - Pure functions (`dcg`/`ndcg`/`precisionAtK`/`mrrAtK`/`computeMetrics`)
  *   turn those grades into NDCG@k / Precision@k / MRR@k per query and
  *   weighted aggregates overall and per category/queryType bucket.
@@ -39,7 +42,7 @@ export interface PairGrade {
   queryId: string;
   rank: number;
   grade: number;
-  source: "human_agreed" | "arbitration" | "reused";
+  source: "human_agreed" | "arbitration" | "reused" | "human_llm" | "llm";
 }
 
 export interface QueryMeta {
@@ -140,9 +143,8 @@ export function mrrAtK(
 
 interface JudgmentRow {
   id: string;
-  // 'llm' (M7) is part of the column enum but does not participate in grade
-  // resolution yet — the filters below ignore it (LLM-aware resolution
-  // lands with the coverage task).
+  // 'llm' (M7) votes participate in grade resolution alongside 'human'
+  // votes; 'resample' is filtered out by the query below.
   source: "human" | "arbitration" | "reused" | "resample" | "llm";
   grade: number;
   createdAt: Date;
@@ -156,9 +158,13 @@ function byRecency(a: JudgmentRow, b: JudgmentRow): number {
 
 /**
  * Resolves the final grade of every finalized pair in a round. Priority per
- * pair: latest arbitration judgment > reused > human (dual-rating agreement
- * yields equal grades, so any one wins). Resample judgments are audit-only;
- * pairs left with no participating judgment are skipped.
+ * pair: latest arbitration judgment > reused > human/llm votes (dual-rating
+ * agreement yields equal grades, so any one wins). Resample judgments are
+ * audit-only; pairs left with no participating judgment are skipped.
+ *
+ * The source bucket reflects the finalized pair's vote composition:
+ * arbitration > reused when either record exists, then human_llm (human +
+ * llm votes), llm (llm votes only), human_agreed (human votes only).
  */
 export async function resolveRoundGrades(
   db: DrizzleDb,
@@ -207,17 +213,27 @@ export async function resolveRoundGrades(
     const reused = entry.judgments
       .filter((j) => j.source === "reused")
       .sort(byRecency)[0];
-    const human = entry.judgments
-      .filter((j) => j.source === "human")
-      .sort(byRecency)[0];
-    const final = arbitration ?? reused ?? human;
+    const votes = entry.judgments
+      .filter((j) => j.source === "human" || j.source === "llm")
+      .sort(byRecency);
+    const final = arbitration ?? reused ?? votes[0];
     if (!final) continue;
+    const hasHuman = votes.some((j) => j.source === "human");
+    const hasLlm = votes.some((j) => j.source === "llm");
     grades.push({
       pairId,
       queryId: entry.queryId,
       rank: entry.rank,
       grade: final.grade,
-      source: arbitration ? "arbitration" : reused ? "reused" : "human_agreed",
+      source: arbitration
+        ? "arbitration"
+        : reused
+          ? "reused"
+          : hasHuman && hasLlm
+            ? "human_llm"
+            : hasLlm
+              ? "llm"
+              : "human_agreed",
     });
   }
 
