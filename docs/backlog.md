@@ -20,6 +20,11 @@
 - [ ] **[M4]** 迁移 0006 后存量 golden_results（round_id 为 null）不计入任何轮次 QC——无回填，历史计数重置（最终评审确认的取舍）。
 - [ ] **[M4]** resampleRatio=0 仍抽 1 对（"至少 1 对"字面语义使 0 不能表示关闭）；任务最少计数为全局口径（非项目内）。
 - [ ] **[M4]** 并发 exam/start 可重复出题（占位行/唯一约束可堵）；exam submit 三步写入可合 batch；崩溃致"幻影错题"（补考可恢复，不锁死）。
+- [ ] **[M5]** 翻案/失效处置后轮次报表与对比面板不自动刷新（QcPanel/InvalidationQueue 的 emit 只刷新 progress）——两面板监听同一事件或 :key 绑 progress nonce。
+- [ ] **[M5]** metrics partial 提示"尚未完成"措辞对 done 但含失效 pair 的轮次不准确——改中性措辞"按已定稿 X/Y 对计算"。
+- [ ] **[M5]** 单轮项目无 UI 钻取入口（RoundCompare 排除当前轮、RoundReport 只有类目级表）——需 metrics 响应加 per_query 数组 + 报表 query 级表格（兑现 plan T6 原始设想）。
+- [ ] **[M5]** drill 端点为单 query 解析整轮 grades（千级内无碍，规模增长后给 resolveRoundGrades 加可选 queryId 过滤）。
+- [ ] **[M5]** compare 允许 a==b 自比（退化为全 0 delta，UI 已排除当前轮，可选加 400）。
 - [ ] **[M4]** PM membership 不限 projectId 的解释偏宽（被资格门兜住，不泄题）；同用户并发可取重复黄金题（30 天窗口基于结果而非在途）。
 
 ## 性能/规模
