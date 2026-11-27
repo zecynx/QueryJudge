@@ -155,11 +155,20 @@ async function markJob(
   status: "success" | "failed",
   attempts: number,
   error: string | null,
+  expectedAttempts: number,
 ): Promise<void> {
   await db
     .update(llmJobs)
     .set({ status, attempts, error, updatedAt: new Date() })
-    .where(eq(llmJobs.id, jobId));
+    // Do not let an in-flight message overwrite a retry's fresh generation.
+    // Fallback deletion likewise makes this a no-op.
+    .where(
+      and(
+        eq(llmJobs.id, jobId),
+        eq(llmJobs.status, "pending"),
+        eq(llmJobs.attempts, expectedAttempts),
+      ),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -269,9 +278,11 @@ async function annotatePair(
   const result = await callProvider(env, config, prompt, maxGrade);
 
   // Conditional vote insert (idempotent redelivery): the vote lands only
-  // while the pair is still pending/rating and no llm vote from this config
-  // exists. The guard observes the same pre-transition state as the insert,
-  // so a redelivery or a pair resolved mid-flight writes nothing.
+  // while the pair is still pending/rating, no llm vote from this config
+  // exists, and the SAME pending job generation is still live. Fallback
+  // deletes jobs; retry resets failed attempts to zero. Either action makes
+  // this in-flight provider result ineligible, so it cannot add a late vote.
+  // The guard observes the same pre-transition state as the insert.
   // Column list is explicit (id, pair_id, assignment_id, source, grade,
   // reason, judge_id, llm_config_id, created_at) — llm votes carry no
   // assignment/judge.
@@ -283,6 +294,12 @@ async function annotatePair(
       AND NOT EXISTS (
         SELECT 1 FROM "judgments"
         WHERE pair_id = ${job.pairId} AND source = 'llm' AND llm_config_id = ${job.llmConfigId}
+      )
+      AND EXISTS (
+        SELECT 1 FROM "llm_jobs"
+        WHERE id = ${job.id} AND pair_id = ${job.pairId}
+          AND round_id = ${job.roundId} AND llm_config_id = ${job.llmConfigId}
+          AND status = 'pending' AND attempts = ${job.attempts}
       )
   `);
   return result;
@@ -323,6 +340,7 @@ async function processPairMessage(
       "failed",
       job.attempts,
       `LLM annotation attempts exhausted (${MAX_LLM_ATTEMPTS})`,
+      job.attempts,
     );
     return;
   }
@@ -350,13 +368,13 @@ async function processPairMessage(
   // resolvePairVotes / syncRoundStatus) escape to the caller, which hands
   // the message back to the queue via retry().
   if (failure !== null) {
-    await markJob(db, job.id, "failed", attempts, failure);
+    await markJob(db, job.id, "failed", attempts, failure, job.attempts);
     return;
   }
   // The job is marked success BEFORE the resolution runs: if the resolution
   // then fails systemically, redelivery sees a success job and re-attempts
   // only the (idempotent) resolution — never a second LLM call.
-  await markJob(db, job.id, "success", attempts, null);
+  await markJob(db, job.id, "success", attempts, null, job.attempts);
   if (vote === null) return; // pair already resolved — nothing to converge
   const resolution = await resolvePairVotes(db, job.pairId);
   if (resolution !== "waiting") {

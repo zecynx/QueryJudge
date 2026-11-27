@@ -217,7 +217,7 @@ describe("round judging modes", () => {
     expect(await roundJobs(roundId)).toHaveLength(2);
   });
 
-  it("llm_panel: import persists hvr=2 and enqueues one job per pair per config", async () => {
+  it("llm_panel: import persists hvr=0 and enqueues one job per pair per config", async () => {
     const cidA = await makeLlmConfig({ name: "model-a" });
     const cidB = await makeLlmConfig({ name: "model-b", promptVersion: 2 });
     const res = await createRound({
@@ -234,7 +234,7 @@ describe("round judging modes", () => {
     expect(roundPairRows).toHaveLength(2);
     for (const pair of roundPairRows) {
       expect(pair.status).toBe("pending");
-      expect(pair.humanVotesRequired).toBe(2);
+      expect(pair.humanVotesRequired).toBe(0);
     }
 
     const jobs = await roundJobs(roundId);

@@ -302,10 +302,11 @@ async function processMessage(
       topN,
     });
 
-    // M7: the round's judging mode decides how many human votes each new
-    // pair needs (human_llm → 1, human/llm_panel → 2).
+    // M7: human=2, human_llm=1, llm_panel=0. Panel pairs must not be
+    // dispatched to humans unless annotate/fallback explicitly demotes them.
+    const judgingMode = parseRoundJudging(round.round.config).mode;
     const humanVotesRequired =
-      parseRoundJudging(round.round.config).mode === "human_llm" ? 1 : 2;
+      judgingMode === "llm_panel" ? 0 : judgingMode === "human_llm" ? 1 : 2;
     await persistQueryResults(
       db,
       round.round,

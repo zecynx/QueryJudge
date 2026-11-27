@@ -69,7 +69,7 @@ const INSERT_CHUNK_SIZE = 9;
  * product snapshots + pending pairs. Returns how many pairs were created
  * (0 is legitimate: a query may fetch zero usable products).
  * humanVotesRequired is the round judging mode's human-vote count (M7:
- * 1 for human_llm, 2 for human/llm_panel) stamped on every created pair.
+ * 0 for llm_panel, 1 for human_llm, 2 for human) stamped on every new pair.
  */
 export async function persistQueryResults(
   db: Db,

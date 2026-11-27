@@ -57,7 +57,10 @@ async function loadVoteJudgments(db: Db, pairId: string) {
     .where(
       and(eq(judgments.pairId, pairId), inArray(judgments.source, ["human", "llm"])),
     )
-    .orderBy(asc(judgments.createdAt));
+    // Defensive histories can contain a late third vote; arbitration always
+    // sees exactly the first two ballots that resolved the pair.
+    .orderBy(asc(judgments.createdAt), asc(judgments.id))
+    .limit(2);
 }
 
 /** Fisher–Yates shuffle; the A/B order is deliberately NOT persisted, so

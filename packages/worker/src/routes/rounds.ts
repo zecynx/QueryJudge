@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, eq, exists, inArray, lt, notExists, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, inArray, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
@@ -50,11 +50,6 @@ const STALE_PENDING_MINUTES = 10;
 /** Queue sendBatch accepts at most 100 messages per call (same cap as
  *  enqueue.ts) — a round-wide LLM outage can fail more jobs than that. */
 const RETRY_SEND_CHUNK_SIZE = 100;
-
-/** inArray bind cap for the fallback demote statements (plus the SET bind):
- *  90 ids + 1 stays under D1's 100-variable limit (same arithmetic as
- *  enqueue.ts). */
-const DEMOTE_CHUNK_SIZE = 90;
 
 // M7: per-round judging mode. Absent → the human default, so M1-M6 clients
 // and rounds are naturally equivalent. Semantic validation (id counts per
@@ -482,10 +477,11 @@ app.post(
       });
     }
 
-    // M7: the round's judging mode decides how many human votes each new
-    // pair needs (human_llm → 1, human/llm_panel → 2).
+    // M7: human=2, human_llm=1, llm_panel=0. A panel pair is decided by its
+    // two LLM jobs; fallback raises this value only when human work is needed.
+    const judgingMode = parseRoundJudging(found.round.config).mode;
     const humanVotesRequired =
-      parseRoundJudging(found.round.config).mode === "human_llm" ? 1 : 2;
+      judgingMode === "llm_panel" ? 0 : judgingMode === "human_llm" ? 1 : 2;
     let pairsCreated = 0;
     for (const [queryId, items] of itemsByQuery) {
       const { pairsCreated: n } = await persistQueryResults(
@@ -792,17 +788,43 @@ app.post(
   },
 );
 
-/** M7: human fallback for pairs the LLM will never annotate — the escape
- *  hatch that keeps a round from deadlocking on LLM failure. Targets pairs
- *  still awaiting votes (status pending/rating) with ZERO votes (no human
- *  and no llm judgments) and at least one permanently failed llm_job:
- *  human_votes_required returns to 2 (normal two-human dispatch resumes)
- *  and ALL the pair's llm_jobs are deleted (pending and failed alike — a
- *  deleted row can never receive a duplicate vote from a stranded message;
- *  re-annotation, if the PM wants it, is a fresh retry decision on a new
- *  round). Pairs that already carry a vote are never touched: their failed
- *  jobs stay retryable via annotate/retry. Idempotent — a second call finds
- *  no failed jobs on voteless pairs and returns { demoted: 0 }. */
+const TOTAL_PAIR_VOTES = sql`(SELECT COUNT(*) FROM "judgments" WHERE "judgments"."pair_id" = "pairs"."id" AND "judgments"."source" IN ('human', 'llm'))`;
+const HUMAN_PAIR_VOTES = sql`(SELECT COUNT(*) FROM "judgments" WHERE "judgments"."pair_id" = "pairs"."id" AND "judgments"."source" = 'human')`;
+
+/** Conditions are repeated inside each write, not trusted from the initial
+ * candidate read: a newly arrived second vote or a disappeared failed job
+ * makes both the demotion and its job deletion no-ops. */
+function fallbackPairConditions(db: Db, roundId: string, pairId?: string) {
+  return [
+    ...(pairId === undefined ? [] : [eq(pairs.id, pairId)]),
+    eq(pairs.roundId, roundId),
+    inArray(pairs.status, ["pending", "rating"] as const),
+    lt(TOTAL_PAIR_VOTES, 2),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(llmJobs)
+        .where(
+          and(
+            eq(llmJobs.pairId, pairs.id),
+            eq(llmJobs.roundId, roundId),
+            eq(llmJobs.status, "failed"),
+          ),
+        ),
+    ),
+  ];
+}
+
+/** M7: human fallback for pairs the LLM will never finish — the escape hatch
+ *  that keeps a round from deadlocking on partial or total LLM failure.
+ *  Eligible pairs are pending/rating, have fewer than two human/LLM votes,
+ *  and have a failed job. hvr becomes existing-human-votes + missing-votes:
+ *  zero votes → 2, one LLM vote → 1, one human vote → 2. Existing votes are
+ *  preserved. Each pair's hvr UPDATE and deletion of ALL its LLM jobs run in
+ *  one D1 batch, with the eligibility guards repeated on both statements.
+ *  Thus an in-flight consumer either writes before the atomic demotion (and
+ *  changes the vote-count guard) or after it (and fails its pending-job
+ *  insert guard); it cannot slip a late ballot between the two writes. */
 app.post(
   "/rounds/:id/annotate/fallback",
   requireRole("tenant_admin", "project_manager"),
@@ -819,54 +841,37 @@ app.post(
     const candidates = await db
       .select({ id: pairs.id })
       .from(pairs)
-      .where(
-        and(
-          eq(pairs.roundId, roundId),
-          inArray(pairs.status, ["pending", "rating"]),
-          notExists(
-            db
-              .select({ one: sql`1` })
-              .from(judgments)
-              .where(
-                and(
-                  eq(judgments.pairId, pairs.id),
-                  inArray(judgments.source, ["human", "llm"]),
-                ),
-              ),
-          ),
-          exists(
-            db
-              .select({ one: sql`1` })
-              .from(llmJobs)
-              .where(
-                and(
-                  eq(llmJobs.pairId, pairs.id),
-                  eq(llmJobs.roundId, roundId),
-                  eq(llmJobs.status, "failed"),
-                ),
-              ),
-          ),
-        ),
+      .where(and(...fallbackPairConditions(db, roundId)));
+    let demoted = 0;
+    for (const candidate of candidates) {
+      const conditions = fallbackPairConditions(db, roundId, candidate.id);
+      const pairStillEligible = exists(
+        db
+          .select({ one: sql`1` })
+          .from(pairs)
+          .where(and(...fallbackPairConditions(db, roundId, candidate.id))),
       );
-    if (candidates.length === 0) {
-      return c.json({ demoted: 0 });
+      const [updated] = await db.batch([
+        db
+          .update(pairs)
+          .set({
+            humanVotesRequired: sql`(${HUMAN_PAIR_VOTES}) + (2 - (${TOTAL_PAIR_VOTES}))`,
+          })
+          .where(and(...conditions)),
+        db
+          .delete(llmJobs)
+          .where(
+            and(
+              eq(llmJobs.roundId, roundId),
+              eq(llmJobs.pairId, candidate.id),
+              pairStillEligible,
+            ),
+          ),
+      ]);
+      demoted += updated.meta.changes;
     }
 
-    // hvr FIRST, then delete the jobs: a crash between the two leaves the
-    // chunk's pairs with their failed jobs, so a repeated fallback simply
-    // finishes the demotion. The reverse order could strand a voteless pair
-    // at hvr=1 with no jobs — dispatchable only once, unable to ever reach
-    // the two votes finalization requires.
-    for (let i = 0; i < candidates.length; i += DEMOTE_CHUNK_SIZE) {
-      const ids = candidates.slice(i, i + DEMOTE_CHUNK_SIZE).map((p) => p.id);
-      await db
-        .update(pairs)
-        .set({ humanVotesRequired: 2 })
-        .where(inArray(pairs.id, ids));
-      await db.delete(llmJobs).where(inArray(llmJobs.pairId, ids));
-    }
-
-    return c.json({ demoted: candidates.length });
+    return c.json({ demoted });
   },
 );
 

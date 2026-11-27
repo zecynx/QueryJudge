@@ -386,6 +386,35 @@ describe("GET /api/projects/:id/arbitration/next", () => {
     expect(keys.has("llm_config_id")).toBe(false);
   });
 
+  it("limits arbitration ballots to the first two votes when defensive history has a third", async () => {
+    const ctx = await makeProject("Third Ballot Project");
+    const { pairId } = await disputePair(
+      "p-third-ballot",
+      undefined,
+      [userIdA, userIdB],
+      ctx,
+    );
+    await db.insert(judgments).values({
+      id: crypto.randomUUID(),
+      pairId,
+      source: "llm",
+      grade: 2,
+      reason: "late third ballot",
+      createdAt: new Date(Date.now() + 60_000),
+    });
+
+    const res = await nextCase(cookies[arbId], ctx.projectId);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      case: { judgments: Array<{ grade: number; reason: string | null }> };
+    };
+    expect(body.case.judgments).toHaveLength(2);
+    expect(body.case.judgments.map((j) => j.grade).sort()).toEqual([1, 3]);
+    expect(body.case.judgments.some((j) => j.reason === "late third ballot")).toBe(
+      false,
+    );
+  });
+
   it("returns { case: null } when nothing needs arbitration", async () => {
     const ctx = await makeProject("Quiet Project");
     const res = await nextCase(cookies[arbId], ctx.projectId);
