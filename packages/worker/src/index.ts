@@ -15,6 +15,9 @@ import qcRoutes from "./routes/qc";
 import queriesRoutes from "./routes/queries";
 import resampleRoutes from "./routes/resample";
 import roundsRoutes from "./routes/rounds";
+import searchSourcesRoutes, {
+  templatesApp as searchSourceTemplatesRoutes,
+} from "./routes/search-sources";
 import tasksRoutes from "./routes/tasks";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -38,6 +41,8 @@ app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
 app.route("/api/projects/:id/queries", queriesRoutes);
 app.route("/api/projects/:id/golden-tasks", goldenRoutes);
+app.route("/api/search-source-templates", searchSourceTemplatesRoutes);
+app.route("/api/projects/:id/search-sources", searchSourcesRoutes);
 app.route("/api", roundsRoutes);
 app.route("/api", qcRoutes);
 app.route("/api", metricsRoutes);
