@@ -14,9 +14,9 @@ import {
   resampleRecords,
 } from "../db/schema";
 import { checkBreaker, parseQcConfig } from "../judging/breaker";
-import { finalizePair } from "../judging/finalize";
 import { parseLevels, reasonRequired, validateGrade } from "../judging/grading";
 import { syncRoundStatus } from "../judging/round-status";
+import { resolvePairVotes } from "../judging/votes";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -464,28 +464,13 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     judgeId: userId,
   });
 
-  const human = await db
-    .select({ grade: judgments.grade })
-    .from(judgments)
-    .where(and(eq(judgments.pairId, ctx.pairId), eq(judgments.source, "human")));
-
-  if (human.length === 1) {
-    await db
-      .update(pairs)
-      .set({ status: "rating" })
-      .where(and(eq(pairs.id, ctx.pairId), eq(pairs.status, "pending")));
+  const resolution = await resolvePairVotes(db, ctx.pairId);
+  if (resolution === "waiting") {
     return c.json({ result: "recorded" });
   }
 
-  if (human.every((j) => j.grade === grade)) {
-    await finalizePair(db, ctx.pairId, grade, "human");
-    await syncRoundStatus(db, ctx.roundId);
-    return c.json({ result: "agreed" });
-  }
-
-  await db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId));
   await syncRoundStatus(db, ctx.roundId);
-  return c.json({ result: "to_arbitration" });
+  return c.json({ result: resolution });
 });
 
 export default app;

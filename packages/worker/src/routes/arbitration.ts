@@ -43,9 +43,9 @@ async function loadPairContext(db: Db, pairId: string, tenantId: string) {
   return rows[0] ?? null;
 }
 
-/** The pair's initial (human) judgments, oldest first. A pair only reaches
+/** The pair's initial human/LLM votes, oldest first. A pair only reaches
  * `arbitration` after both exist and disagree. */
-async function loadHumanJudgments(db: Db, pairId: string) {
+async function loadVoteJudgments(db: Db, pairId: string) {
   return db
     .select({
       assignmentId: judgments.assignmentId,
@@ -54,7 +54,9 @@ async function loadHumanJudgments(db: Db, pairId: string) {
       reason: judgments.reason,
     })
     .from(judgments)
-    .where(and(eq(judgments.pairId, pairId), eq(judgments.source, "human")))
+    .where(
+      and(eq(judgments.pairId, pairId), inArray(judgments.source, ["human", "llm"])),
+    )
     .orderBy(asc(judgments.createdAt));
 }
 
@@ -155,9 +157,9 @@ app.get(
       return c.json({ case: null });
     }
 
-    const human = await loadHumanJudgments(db, pairId);
+    const votes = await loadVoteJudgments(db, pairId);
     const labels = ["A", "B"] as const;
-    const blind = shuffled(human).map((j, i) => ({
+    const blind = shuffled(votes).map((j, i) => ({
       label: labels[i] ?? labels[labels.length - 1],
       grade: j.grade,
       reason: j.reason,
@@ -198,7 +200,7 @@ app.post(
       return c.json({ error: "not_arbitration" }, 409);
     }
 
-    const human = await loadHumanJudgments(db, pairId);
+    const votes = await loadVoteJudgments(db, pairId);
     // Self-arbitration guard (M2, extended in M4): every participant —
     // initial judges and resample judges alike — is barred from ruling on
     // the pair.
@@ -235,7 +237,7 @@ app.post(
       return c.json({ error: "reason_required" }, 400);
     }
 
-    const overruled = human
+    const overruled = votes
       .map((j) => j.assignmentId)
       .filter((id): id is string => id !== null);
 

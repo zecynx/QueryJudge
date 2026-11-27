@@ -25,7 +25,7 @@ export async function finalizePair(
   db: DrizzleDb,
   pairId: string,
   grade: number,
-  source: "human" | "arbitration",
+  source: "human" | "arbitration" | "human_llm" | "llm",
 ): Promise<{ goldLabelId: string }> {
   // Pairs carry no project_id; resolve it through the owning round.
   const rows = await db

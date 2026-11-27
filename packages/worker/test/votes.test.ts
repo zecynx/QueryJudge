@@ -1,0 +1,226 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { applyD1Migrations, env } from "cloudflare:test";
+import { and, eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createDb, type DrizzleDb } from "../src/db/client";
+import {
+  assignments,
+  evalRounds,
+  goldLabels,
+  judgments,
+  llmConfigs,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  tenants,
+  users,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+import { resolvePairVotes } from "../src/judging/votes";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+let db: DrizzleDb;
+let tenantId = "";
+let projectId = "";
+let queryId = "";
+let llmConfigId = "";
+
+async function makePair(status: "pending" | "rating" = "pending") {
+  const roundId = crypto.randomUUID();
+  await db.insert(evalRounds).values({
+    id: roundId,
+    projectId,
+    name: `round-${roundId}`,
+    status: "rating",
+  });
+  const productId = `product-${crypto.randomUUID()}`;
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId,
+    productId,
+    title: "Vote Product",
+    fingerprint: `fp-${productId}`,
+    roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId,
+    queryId,
+    productId,
+    snapshotId,
+    rank: 1,
+    status,
+  });
+  return { pairId, productId };
+}
+
+async function addVote(
+  pairId: string,
+  source: "human" | "llm",
+  grade: number,
+  createdAt?: Date,
+) {
+  let assignmentId: string | null = null;
+  let judgeId: string | null = null;
+  if (source === "human") {
+    judgeId = crypto.randomUUID();
+    await db.insert(users).values({
+      id: judgeId,
+      tenantId,
+      email: `${judgeId}@example.com`,
+      name: "Human Judge",
+      passwordHash: "unused",
+    });
+    assignmentId = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: assignmentId,
+      pairId,
+      userId: judgeId,
+      seq: 1,
+    });
+  }
+  await db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId,
+    assignmentId,
+    source,
+    grade,
+    reason: `${source} vote`,
+    judgeId,
+    llmConfigId: source === "llm" ? llmConfigId : null,
+    ...(createdAt ? { createdAt } : {}),
+  });
+}
+
+async function pairStatus(pairId: string) {
+  const rows = await db
+    .select({ status: pairs.status })
+    .from(pairs)
+    .where(eq(pairs.id, pairId));
+  return rows[0]?.status;
+}
+
+async function activeLabels(productId: string) {
+  return db
+    .select()
+    .from(goldLabels)
+    .where(
+      and(
+        eq(goldLabels.projectId, projectId),
+        eq(goldLabels.queryId, queryId),
+        eq(goldLabels.productId, productId),
+        eq(goldLabels.active, 1),
+      ),
+    );
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  db = createDb(env as Env);
+  tenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: tenantId, name: "Votes Tenant" });
+  projectId = crypto.randomUUID();
+  await db.insert(projects).values({ id: projectId, tenantId, name: "Votes Project" });
+  queryId = crypto.randomUUID();
+  await db.insert(queries).values({
+    id: queryId,
+    projectId,
+    text: "vote query",
+    hash: "vote-query-hash",
+  });
+  llmConfigId = crypto.randomUUID();
+  await db.insert(llmConfigs).values({
+    id: llmConfigId,
+    projectId,
+    name: "Vote LLM",
+    provider: "workers_ai",
+    model: "vote-model",
+    promptTemplate: "vote",
+  });
+});
+
+describe("resolvePairVotes", () => {
+  it("waits after one vote and moves a pending pair to rating", async () => {
+    const { pairId, productId } = await makePair();
+    await addVote(pairId, "human", 2);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    expect(await pairStatus(pairId)).toBe("rating");
+    expect(await activeLabels(productId)).toHaveLength(0);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    expect(await pairStatus(pairId)).toBe("rating");
+  });
+
+  it.each([
+    { sources: ["human", "human"], goldSource: "human" },
+    { sources: ["human", "llm"], goldSource: "human_llm" },
+    { sources: ["llm", "llm"], goldSource: "llm" },
+  ] as const)(
+    "finalizes agreeing $sources votes with gold source $goldSource",
+    async ({ sources, goldSource }) => {
+      const { pairId, productId } = await makePair("rating");
+      await addVote(pairId, sources[0], 3);
+      await addVote(pairId, sources[1], 3);
+
+      await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+      expect(await pairStatus(pairId)).toBe("finalized");
+      const labels = await activeLabels(productId);
+      expect(labels).toHaveLength(1);
+      expect(labels[0]).toMatchObject({ grade: 3, source: goldSource });
+    },
+  );
+
+  it("sends disagreeing human votes to arbitration without writing a gold label", async () => {
+    const { pairId, productId } = await makePair("rating");
+    await addVote(pairId, "human", 1);
+    await addVote(pairId, "human", 3);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("to_arbitration");
+    expect(await pairStatus(pairId)).toBe("arbitration");
+    expect(await activeLabels(productId)).toHaveLength(0);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    expect(await pairStatus(pairId)).toBe("arbitration");
+    expect(await activeLabels(productId)).toHaveLength(0);
+  });
+
+  it("does not finalize a pair again after it reaches a terminal state", async () => {
+    const { pairId, productId } = await makePair("rating");
+    await addVote(pairId, "human", 2);
+    await addVote(pairId, "human", 2);
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+    expect(await pairStatus(pairId)).toBe("finalized");
+    expect(await activeLabels(productId)).toHaveLength(1);
+  });
+
+  it("uses only the first two votes if defensive history contains extra rows", async () => {
+    const { pairId, productId } = await makePair("rating");
+    await addVote(pairId, "human", 3, new Date("2026-01-01T00:00:00Z"));
+    await addVote(pairId, "human", 3, new Date("2026-01-01T00:00:01Z"));
+    await addVote(pairId, "llm", 1, new Date("2026-01-01T00:00:02Z"));
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+    expect(await pairStatus(pairId)).toBe("finalized");
+    const labels = await activeLabels(productId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, source: "human" });
+  });
+});

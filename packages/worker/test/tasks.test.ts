@@ -356,6 +356,46 @@ describe("GET /api/projects/:id/tasks/next", () => {
     expect(rows.every((r) => r.status === "assigned")).toBe(true);
   });
 
+  it("dispatches only one human assignment when a pair requires one human vote", async () => {
+    const isolatedProject = await createProject("One Human Vote Project");
+    const a = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "one-vote-a@example.com",
+      tenantId,
+      projectId: isolatedProject,
+    });
+    const b = await makeQualifiedRater(db, env.SESSIONS, {
+      email: "one-vote-b@example.com",
+      tenantId,
+      projectId: isolatedProject,
+    });
+    const roundId = await createStartedRound(
+      "One Human Vote Round",
+      ["one-human-vote-product"],
+      isolatedProject,
+    );
+    const [pairId] = await pairIdsInDispatchOrder(roundId);
+    await db.update(pairs).set({ humanVotesRequired: 1 }).where(eq(pairs.id, pairId));
+
+    // Concurrent claims exercise both candidate selection and the atomic
+    // INSERT guard: exactly one rater may claim the pair.
+    const responses = await Promise.all([
+      fetchNext(a.cookie, isolatedProject),
+      fetchNext(b.cookie, isolatedProject),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const bodies = (await Promise.all(responses.map((r) => r.json()))) as TaskBody[];
+    const tasks = bodies.flatMap((body) => (body.task ? [body.task] : []));
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].pair.id).toBe(pairId);
+
+    const rows = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.pairId, pairId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: "initial", seq: 1, status: "assigned" });
+  });
+
   it("headerless concurrent GETs never double-claim the same pair", async () => {
     await createStartedRound("Race Round", ["pr1", "pr2"]);
     const { userId, cookie } = await makeQualifiedRater(db, env.SESSIONS, {

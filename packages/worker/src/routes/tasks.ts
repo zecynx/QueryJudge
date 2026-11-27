@@ -29,12 +29,6 @@ type Db = ReturnType<typeof createDb>;
  * the cost. */
 const MAX_CLAIM_ATTEMPTS = 5;
 
-/** Pair eligibility for double-blind dispatch: each pair is judged by at
- * most two distinct users. Enforced atomically by the conditional INSERT in
- * claimTask (single statement: insert only when COUNT < 2), so concurrent
- * claims cannot push a pair past the cap. */
-const MAX_ASSIGNMENTS_PER_PAIR = 2;
-
 const PAIR_STATUSES = ["pending", "rating"] as const;
 
 function isPairUserUniqueConflict(err: unknown): boolean {
@@ -61,7 +55,7 @@ interface Candidate {
 
 /** First eligible pair of a project's rating rounds, in ascending pair id
  * order. Eligible: round status 'rating', pair status pending/rating, fewer
- * than two assignments in total, and none from this user. */
+ * assignments than its required human votes, and none from this user. */
 async function pickCandidate(
   db: Db,
   projectId: string,
@@ -91,7 +85,7 @@ async function pickCandidate(
       ),
     )
     .groupBy(pairs.id)
-    .having(sql`count(${assignments.id}) < ${MAX_ASSIGNMENTS_PER_PAIR}`)
+    .having(sql`count(${assignments.id}) < ${pairs.humanVotesRequired}`)
     .orderBy(asc(pairs.id))
     .limit(1);
   return rows.length > 0 ? { pairId: rows[0].pairId, roundId: rows[0].roundId } : null;
@@ -306,10 +300,10 @@ type TaskBody = {
 };
 
 /** Atomically claim one assignment on the given pair. The INSERT is a single
- * conditional statement: it only takes effect while the pair has fewer than
- * two assignments, and derives seq from COUNT(*) + 1 in the same statement,
- * so concurrent claims can neither overflow the cap nor duplicate seq.
- * Returns the affected-row count (0 = pair already full). */
+ * conditional statement: it only takes effect while the pair has fewer
+ * assignments than its required human votes, and derives seq from COUNT(*) + 1
+ * in the same statement, so concurrent claims can neither overflow the cap nor
+ * duplicate seq. Returns the affected-row count (0 = pair already full). */
 async function insertClaim(
   db: Db,
   assignmentId: string,
@@ -321,7 +315,8 @@ async function insertClaim(
     SELECT ${assignmentId}, ${pairId}, ${userId}, 'initial',
       (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) + 1,
       'assigned', unixepoch()
-    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) < ${MAX_ASSIGNMENTS_PER_PAIR}
+    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) <
+      (SELECT "human_votes_required" FROM "pairs" WHERE "id" = ${pairId})
   `);
   return result.meta.changes;
 }

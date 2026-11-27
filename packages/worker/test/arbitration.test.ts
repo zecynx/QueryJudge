@@ -335,6 +335,57 @@ describe("GET /api/projects/:id/arbitration/next", () => {
     expect(orders.has("A:1,B:3")).toBe(true);
   });
 
+  it("includes LLM votes in the anonymous A/B ballots", async () => {
+    const ctx = await makeProject("LLM Arbitration Project");
+    const { pairId, assignment1 } = await makePair(
+      "p-llm-arbitration",
+      undefined,
+      [userIdA, userIdB],
+      ctx,
+    );
+    await db.insert(judgments).values({
+      id: crypto.randomUUID(),
+      pairId,
+      assignmentId: assignment1,
+      source: "human",
+      grade: 1,
+      reason: "human reason",
+      judgeId: userIdA,
+    });
+    await db.insert(judgments).values({
+      id: crypto.randomUUID(),
+      pairId,
+      source: "llm",
+      grade: 3,
+      reason: "llm reason",
+      judgeId: null,
+    });
+    await db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, pairId));
+
+    const res = await nextCase(cookies[arbId], ctx.projectId);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      case: {
+        pair_id: string;
+        judgments: { label: string; grade: number; reason: string | null }[];
+      };
+    };
+    expect(body.case.pair_id).toBe(pairId);
+    expect(body.case.judgments).toHaveLength(2);
+    expect(body.case.judgments.map((j) => j.label).sort()).toEqual(["A", "B"]);
+    expect(body.case.judgments.map((j) => j.grade).sort()).toEqual([1, 3]);
+    expect(body.case.judgments.map((j) => j.reason).sort()).toEqual([
+      "human reason",
+      "llm reason",
+    ]);
+
+    const keys = new Set<string>();
+    collectKeys(body.case, keys);
+    expect(keys.has("source")).toBe(false);
+    expect(keys.has("llmConfigId")).toBe(false);
+    expect(keys.has("llm_config_id")).toBe(false);
+  });
+
   it("returns { case: null } when nothing needs arbitration", async () => {
     const ctx = await makeProject("Quiet Project");
     const res = await nextCase(cookies[arbId], ctx.projectId);
