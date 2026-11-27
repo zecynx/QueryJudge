@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ConnectorError,
   fetchProducts,
+  renderPathTemplate,
   renderTemplate,
   requestTplSchema,
   resolvePath,
@@ -87,6 +88,20 @@ describe("renderTemplate", () => {
 
   it("does not trim whitespace inside braces — `{{ q }}` is a distinct name", () => {
     expect(renderTemplate("{{ q }}", { q: "x" })).toBe("{{ q }}");
+  });
+});
+
+describe("renderPathTemplate", () => {
+  it("URL-encodes variable values but leaves literal template text as-is", () => {
+    expect(
+      renderPathTemplate("/idx/{{query}}/_search", { query: "a?b#c d" }),
+    ).toBe("/idx/a%3Fb%23c%20d/_search");
+  });
+
+  it("leaves unknown placeholders untouched", () => {
+    expect(renderPathTemplate("/{{query}}/{{unknown}}", { query: "x y" })).toBe(
+      "/x%20y/{{unknown}}",
+    );
   });
 });
 
@@ -192,6 +207,21 @@ describe("requestTplSchema / responseMapSchema", () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it("rejects syntactically malformed mapping paths at validation time", () => {
+    expect(
+      responseMapSchema.safeParse({
+        items: "$.a[abc]",
+        fields: { product_id: "$.id" },
+      }).success,
+    ).toBe(false);
+    expect(
+      responseMapSchema.safeParse({
+        items: "$.hits.hits",
+        fields: { product_id: "$._id", attrs: { t: "$._source.title" } },
+      }).success,
+    ).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -227,29 +257,73 @@ describe("fetchProducts request assembly", () => {
     expect(calls[0].init.body).toBeUndefined();
   });
 
-  it("POST: renders body with {{query}}/{{size}}/{{offset}} and defaults content-type to JSON", async () => {
+  it("GET: URL-encodes path variables so a query with ? # space cannot break the URL", async () => {
     const { fetchFn, calls } = stubFetch(() => jsonResponse({ items: [] }));
     await fetchProducts(
       fetchFn,
       baseReq({
-        queryText: 'phone "pro"',
+        queryText: "a?b#c d",
+        requestTpl: {
+          method: "GET",
+          path: "/idx/{{query}}/_search",
+          headers: {},
+          query_params: { q: "{{query}}" },
+          body: null,
+        },
+      }),
+    );
+    const url = new URL(calls[0].url);
+    expect(url.pathname).toBe("/idx/a%3Fb%23c%20d/_search");
+    // The real query string starts at the single `?` after the path; params
+    // are appended with `?` (not `&` glued onto a fake in-path query).
+    expect(calls[0].url.split("?")).toHaveLength(2);
+    expect(url.searchParams.get("q")).toBe("a?b#c d");
+  });
+
+  it("POST: {{query_json}} produces valid JSON for quotes/backslashes/newlines and defaults content-type to JSON", async () => {
+    const { fetchFn, calls } = stubFetch(() => jsonResponse({ items: [] }));
+    const queryText = 'phone "pro" \\ max\n500';
+    await fetchProducts(
+      fetchFn,
+      baseReq({
+        queryText,
         topN: 15,
         requestTpl: {
           method: "POST",
           path: "/_search",
           headers: {},
           query_params: {},
-          body: '{"q":"{{query}}","size":{{size}},"from":{{offset}}}',
+          body: '{"q":"{{query_json}}","size":{{size}},"from":{{offset}}}',
         },
       }),
     );
     expect(calls[0].init.method).toBe("POST");
-    // Template values are substituted raw — the query text is not re-encoded.
-    expect(calls[0].init.body).toBe(
-      '{"q":"phone "pro"","size":15,"from":0}',
-    );
+    const parsed = JSON.parse(calls[0].init.body as string) as {
+      q: string;
+      size: number;
+      from: number;
+    };
+    expect(parsed).toEqual({ q: queryText, size: 15, from: 0 });
     const headers = calls[0].init.headers as Record<string, string>;
     expect(headers["Content-Type"]).toBe("application/json");
+  });
+
+  it("POST: {{query}} in the body is still substituted raw (back-compat; may break JSON)", async () => {
+    const { fetchFn, calls } = stubFetch(() => jsonResponse({ items: [] }));
+    await fetchProducts(
+      fetchFn,
+      baseReq({
+        queryText: "phone & tablet",
+        requestTpl: {
+          method: "POST",
+          path: "",
+          headers: {},
+          query_params: {},
+          body: "q={{query}}",
+        },
+      }),
+    );
+    expect(calls[0].init.body).toBe("q=phone & tablet");
   });
 
   it("POST: renders header values and does not override an explicit content-type", async () => {
@@ -359,6 +433,29 @@ describe("fetchProducts error paths", () => {
     ).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "fetch_failed" });
     expect((err as ConnectorError).message).not.toContain("sekret-token");
+  });
+
+  it("fetch_failed redacts raw, %20-encoded and +-encoded forms of a special-char credential", async () => {
+    const secret = "key with space&100%中文";
+    const formEncoded = new URLSearchParams({ "": secret })
+      .toString()
+      .slice(1); // space → `+`
+    const { fetchFn } = stubFetch((url) => {
+      // Simulate a client echoing every form the secret can take in a URL:
+      // the assembled URL (URLSearchParams `+` form), a %20-encoded URL and
+      // the raw header value.
+      throw new Error(`failed: ${url} | ${encodeURIComponent(secret)} | ${secret}`);
+    });
+    const err = await fetchProducts(
+      fetchFn,
+      baseReq({ auth: { type: "query", name: "api_key", value: secret } }),
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "fetch_failed" });
+    const message = (err as ConnectorError).message;
+    expect(message).not.toContain(secret);
+    expect(message).not.toContain(encodeURIComponent(secret));
+    expect(message).not.toContain(formEncoded);
+    expect(message).toContain("[redacted]");
   });
 
   it("times out after 10s → ConnectorError fetch_failed", async () => {
@@ -551,7 +648,7 @@ describe("fetchProducts with ES / Solr shaped payloads", () => {
       path: "/products/_search",
       headers: {},
       query_params: {},
-      body: '{"query":{"match":{"title":"{{query}}"}},"size":{{size}}}',
+      body: '{"query":{"match":{"title":"{{query_json}}"}},"size":{{size}}}',
     },
     responseMap: {
       items: "$.hits.hits",

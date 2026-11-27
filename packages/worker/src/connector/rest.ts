@@ -2,7 +2,8 @@
 //
 // Turns any search HTTP endpoint that follows the template conventions into
 // FetchedProduct[]. Three layers:
-//   1. renderTemplate — `{{var}}` substitution for request templates.
+//   1. renderTemplate / renderPathTemplate — `{{var}}` substitution for
+//      request templates (raw values / URL-path-encoded values).
 //   2. resolvePath    — minimal JSONPath subset for response mapping.
 //   3. fetchProducts  — URL/header/body assembly, 10s-timeout fetch, and
 //      response mapping (dedupe by product_id, rank = deduped index + 1).
@@ -40,15 +41,29 @@ export class ConnectorError extends Error {
 
 // Mapping paths must use the JSONPath subset below and therefore start with
 // `$`. Enforcing it here catches config mistakes at CRUD time instead of at
-// fetch time.
+// fetch time. The refine reuses parsePath (function declaration, hoisted) so
+// syntactically malformed paths are rejected at validation time too.
 const jsonPathSchema = z
   .string()
   .min(1)
-  .regex(/^\$/, "path must start with '$'");
+  .regex(/^\$/, "path must start with '$'")
+  .refine(
+    (path) => {
+      try {
+        parsePath(path);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: "malformed mapping path" },
+  );
 
 export const requestTplSchema = z.object({
   method: z.enum(["GET", "POST"]),
-  // URL path appended to the endpoint; may contain {{query}}.
+  // URL path appended to the endpoint; may contain {{query}} — variable
+  // values are encodeURIComponent'd at render time (renderPathTemplate), so a
+  // `?`/`#`/` ` in the query cannot break out of the path segment.
   path: z.string().default(""),
   // Header values may contain {{query}}.
   headers: z.record(z.string(), z.string()).default({}),
@@ -56,6 +71,8 @@ export const requestTplSchema = z.object({
   // assembly time via URLSearchParams.
   query_params: z.record(z.string(), z.string()).default({}),
   // Body template (POST only; ignored for GET). May contain the same vars.
+  // For JSON bodies use {{query_json}} — raw {{query}} containing `"` or `\`
+  // produces invalid JSON.
   body: z.string().nullable().default(null),
 });
 
@@ -82,6 +99,18 @@ export type ResponseMap = z.infer<typeof responseMapSchema>;
 
 const PLACEHOLDER_RE = /\{\{([^{}]+)\}\}/g;
 
+function render(
+  tpl: string,
+  vars: Record<string, string>,
+  encode: (value: string) => string,
+): string {
+  return tpl.replace(PLACEHOLDER_RE, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name)
+      ? encode(vars[name])
+      : match,
+  );
+}
+
 /**
  * Replaces `{{name}}` placeholders with vars[name]. Exact match — the name is
  * NOT trimmed (`{{ q }}` looks up a variable literally named " q "), and
@@ -92,9 +121,21 @@ export function renderTemplate(
   tpl: string,
   vars: Record<string, string>,
 ): string {
-  return tpl.replace(PLACEHOLDER_RE, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? vars[name] : match,
-  );
+  return render(tpl, vars, (value) => value);
+}
+
+/**
+ * renderTemplate for URL paths: variable values are encodeURIComponent'd so
+ * reserved characters (`?`, `#`, `&`, space, ...) in the query text stay
+ * inside the path segment and cannot open a fake query string or fragment.
+ * Literal template text is left as-is (template authors keep full control of
+ * the static path shape).
+ */
+export function renderPathTemplate(
+  tpl: string,
+  vars: Record<string, string>,
+): string {
+  return render(tpl, vars, encodeURIComponent);
 }
 
 // ---------------------------------------------------------------------------
@@ -211,12 +252,25 @@ export interface FetchedProduct {
 
 const FETCH_TIMEOUT_MS = 10_000;
 
+/** application/x-www-form-urlencoded encoding (what URLSearchParams emits):
+ *  like encodeURIComponent except space → `+` and a different allowlist. */
+function formEncode(value: string): string {
+  return new URLSearchParams({ "": value }).toString().slice(1);
+}
+
 /** Scrubs the credential out of third-party error messages before they are
  *  surfaced (a failing fetch may echo the request URL, which for
- *  auth.type='query' contains the secret). */
+ *  auth.type='query' contains the secret). Covers every form the secret can
+ *  take inside a URL: the raw text, encodeURIComponent output (space → %20)
+ *  and URLSearchParams/form output (space → +) — replacing only the raw form
+ *  would leak reversibly-encoded credentials. */
 function sanitize(message: string, secret: string): string {
   if (secret === "") return message;
-  return message.split(secret).join("[redacted]");
+  let out = message;
+  for (const form of new Set([secret, encodeURIComponent(secret), formEncode(secret)])) {
+    if (form !== "") out = out.split(form).join("[redacted]");
+  }
+  return out;
 }
 
 /**
@@ -260,17 +314,28 @@ export async function fetchProducts(
   const tpl = tplResult.data;
   const map = mapResult.data;
 
-  // {{query}} is substituted raw everywhere: query_params values are encoded
-  // once by URLSearchParams at assembly time, and path/body need the literal
-  // text (pre-encoding here would double-encode params and corrupt bodies).
+  // Template vars:
+  //   {{query}}      raw query text. Safe in query_params (URLSearchParams
+  //                  encodes once at assembly) and headers. In a JSON body it
+  //                  can produce invalid JSON (`"`, `\`) — prefer
+  //                  {{query_json}} there; raw form kept for back-compat.
+  //   {{query_json}} JSON-string-escaped query text WITHOUT the surrounding
+  //                  quotes (JSON.stringify minus the outer `"`), for JSON
+  //                  body templates: {"q":"{{query_json}}"} is always valid.
+  //   {{size}} / {{offset}} — numeric strings.
+  // Path templates are rendered separately via renderPathTemplate, which
+  // encodes values — pre-encoding here would double-encode query_params.
   const vars = {
     query: req.queryText,
+    query_json: JSON.stringify(req.queryText).slice(1, -1),
     size: String(req.topN),
     offset: "0", // M6 does not paginate
   };
 
   // --- URL assembly ---
-  const base = `${req.endpoint}${renderTemplate(tpl.path, vars)}`;
+  // Encoded path values keep `?`/`#` out of the path, so the `?`-detection
+  // below only sees a real query string (endpoint's own or none).
+  const base = `${req.endpoint}${renderPathTemplate(tpl.path, vars)}`;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(tpl.query_params)) {
     params.append(key, renderTemplate(value, vars));
