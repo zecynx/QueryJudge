@@ -41,6 +41,21 @@ export type PersistItem = Omit<FetchedProduct, "attrs"> & {
   attrs: Record<string, unknown> | string | null;
 };
 
+/** Field source for a product's snapshot, captured independently of the
+ *  per-query item groups. import-results groups rows by query but must keep
+ *  the M2 single-pass semantics where a product's snapshot fields come from
+ *  its first occurrence in FILE order — which may sit in a later-processed
+ *  query group. The import endpoint records the first accepted row per
+ *  product_id and passes the map here; the fetch consumer (one query at a
+ *  time, items already in fetch order) does not need it. */
+export interface SnapshotSeed {
+  title: string;
+  category: string | null;
+  image_url: string | null;
+  price: string | null;
+  attrs: Record<string, unknown> | string | null;
+}
+
 // Snapshots carry 10 columns and pairs 7, so 9 rows per chunk keeps both
 // inserts under D1's 100-bound-variable cap regardless of table.
 const INSERT_CHUNK_SIZE = 9;
@@ -56,6 +71,7 @@ export async function persistQueryResults(
   query: QueryRef,
   items: PersistItem[],
   fingerprintFields: string[],
+  snapshotSeeds?: ReadonlyMap<string, SnapshotSeed>,
 ): Promise<{ pairsCreated: number }> {
   const existingSnapshots = await db
     .select({ id: productSnapshots.id, productId: productSnapshots.productId })
@@ -100,21 +116,26 @@ export async function persistQueryResults(
     if (!snapshotId) {
       snapshotId = crypto.randomUUID();
       snapshotByProduct.set(productId, snapshotId);
+      // A caller-supplied seed (import-results' file-order first occurrence)
+      // wins over this group-local item's fields so snapshot creation is
+      // row-order equivalent to the pre-grouping single-pass scan.
+      const seed = snapshotSeeds?.get(productId);
+      const attrsSource = seed === undefined ? item.attrs : seed.attrs;
       newSnapshots.set(productId, {
         id: snapshotId,
         productId,
         // A fetched product without a title cannot satisfy
         // product_snapshots.title NOT NULL — keep the insert safe.
-        title: item.title ?? "",
-        category: item.category,
-        imageUrl: item.image_url,
-        price: item.price,
+        title: seed?.title ?? item.title ?? "",
+        category: seed === undefined ? item.category : seed.category,
+        imageUrl: seed === undefined ? item.image_url : seed.image_url,
+        price: seed === undefined ? item.price : seed.price,
         attrs:
-          item.attrs === null
+          attrsSource === null
             ? null
-            : typeof item.attrs === "string"
-              ? item.attrs
-              : JSON.stringify(item.attrs),
+            : typeof attrsSource === "string"
+              ? attrsSource
+              : JSON.stringify(attrsSource),
       });
     }
     accepted.push({ productId, rank: item.rank, snapshotId });

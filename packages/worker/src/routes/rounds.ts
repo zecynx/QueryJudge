@@ -13,7 +13,11 @@ import {
 } from "../db/schema";
 import { queryHash } from "../judging/fingerprint";
 import { parseDelimited } from "../judging/parse";
-import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
+import {
+  persistQueryResults,
+  type PersistItem,
+  type SnapshotSeed,
+} from "../judging/persist-pairs";
 import { detectReuse } from "../judging/reuse";
 import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -153,6 +157,23 @@ app.post(
         return c.json({ error: "queue_not_configured" }, 503);
       }
 
+      // The round's query set is the project's full query library (the M2
+      // file-import flow matches import rows against the same library).
+      const queryRows = await db
+        .select({ id: queries.id })
+        .from(queries)
+        .where(eq(queries.projectId, projectId))
+        .orderBy(asc(queries.createdAt), asc(queries.id));
+
+      // An empty library would deadlock the round: zero jobs and zero
+      // messages means finalizeRoundIfComplete never runs, so the round
+      // would stay 'collecting' forever with import/start both 409ing.
+      // Reject before any round/job row or queue message exists (same
+      // style as start's no_pairs).
+      if (queryRows.length === 0) {
+        return c.json({ error: "no_queries" }, 409);
+      }
+
       const round: Round = {
         id: crypto.randomUUID(),
         projectId,
@@ -163,14 +184,6 @@ app.post(
         createdAt: new Date(),
       };
       await db.insert(evalRounds).values(round);
-
-      // The round's query set is the project's full query library (the M2
-      // file-import flow matches import rows against the same library).
-      const queryRows = await db
-        .select({ id: queries.id })
-        .from(queries)
-        .where(eq(queries.projectId, projectId))
-        .orderBy(asc(queries.createdAt), asc(queries.id));
 
       // Fetch jobs first, then queue messages: a consumer must never see a
       // message whose job row does not exist yet.
@@ -314,6 +327,11 @@ app.post(
     // first-occurrence-wins pair dedupe, fingerprinting and chunked inserts
     // all live there, keeping this endpoint's semantics unchanged.
     const itemsByQuery = new Map<string, PersistItem[]>();
+    // Grouping must not change which row seeds a product's snapshot: the
+    // pre-grouping single-pass scan took the fields of the product's first
+    // occurrence in FILE order, which can live in a later-processed query
+    // group. Record that first accepted row per product and pass it along.
+    const snapshotSeeds = new Map<string, SnapshotSeed>();
 
     for (const raw of rawRows) {
       const queryText = firstNonEmpty(raw, ["query", "text", "query_text"]).trim();
@@ -354,6 +372,15 @@ app.post(
       // stores string attrs untouched, preserving this exactly.
       const attrs = attrsRaw === undefined || attrsRaw === "" ? null : attrsRaw;
 
+      if (!snapshotSeeds.has(productId)) {
+        snapshotSeeds.set(productId, {
+          title,
+          category,
+          image_url: imageUrl,
+          price,
+          attrs,
+        });
+      }
       let items = itemsByQuery.get(queryId);
       if (!items) {
         items = [];
@@ -378,6 +405,7 @@ app.post(
         { id: queryId },
         items,
         fingerprintFields,
+        snapshotSeeds,
       );
       pairsCreated += n;
     }

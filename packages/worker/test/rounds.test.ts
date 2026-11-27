@@ -441,6 +441,59 @@ describe("results import", () => {
     }
   });
 
+  it("seeds a cross-query product's snapshot from its first row in file order", async () => {
+    const created = await createRound(adminCookie, { name: "File Order Snapshot Round" });
+    const id = ((await created.json()) as { round: { id: string } }).round.id;
+
+    // Product "fo-shared" first appears under "running shoes" (row 2), but
+    // the "coffee maker" group is processed first (row 1). The M2
+    // single-pass scan seeded the snapshot from row 2; query grouping must
+    // preserve that exactly.
+    const res = await importResults(id, adminCookie, {
+      format: "jsonl",
+      content: [
+        '{"query":"coffee maker","product_id":"fo-a","title":"Product A","rank":1}',
+        '{"query":"running shoes","product_id":"fo-shared","title":"Title From Row Two","category":"cat-row-two","rank":1}',
+        '{"query":"coffee maker","product_id":"fo-shared","title":"Title From Row Three","category":"cat-row-three","rank":2}',
+      ].join("\n"),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ pairs_created: 3 });
+
+    const db = createDb(env as Env);
+    const snapshots = await db
+      .select()
+      .from(productSnapshots)
+      .where(eq(productSnapshots.roundId, id));
+    expect(snapshots).toHaveLength(2);
+    const shared = snapshots.find((s) => s.productId === "fo-shared")!;
+    expect(shared).toMatchObject({
+      title: "Title From Row Two",
+      category: "cat-row-two",
+    });
+
+    // The fingerprint is computed from the same file-order-first fields.
+    const expectedFingerprint = await productFingerprint(
+      ["title", "category", "image_url", "price"],
+      {
+        title: "Title From Row Two",
+        category: "cat-row-two",
+        image_url: "",
+        price: "",
+      },
+    );
+    expect(shared.fingerprint).toBe(expectedFingerprint);
+
+    // Both cross-query pairs link the single shared snapshot.
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, id));
+    expect(roundPairs).toHaveLength(3);
+    const sharedPairs = roundPairs.filter((p) => p.productId === "fo-shared");
+    expect(sharedPairs).toHaveLength(2);
+    for (const pair of sharedPairs) {
+      expect(pair.snapshotId).toBe(shared.id);
+    }
+  });
+
   it("honors a non-default fingerprintFields config (e.g. title + attrs)", async () => {
     // Project configured (M1 PATCH API) to fingerprint title + attrs only.
     const created = await SELF.fetch(`${BASE}/api/projects`, {
@@ -1127,6 +1180,40 @@ describe("search-source rounds (M6)", () => {
       search_source_id: foreignSourceId,
     });
     expect(foreign.status).toBe(404);
+  });
+
+  it("rejects a search-source round when the project has no queries (409 no_queries)", async () => {
+    // A source on a project with an empty query library would create zero
+    // jobs and zero messages, leaving the round collecting forever.
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "queryless-project" }),
+    });
+    expect(created.status).toBe(201);
+    const emptyProjectId = ((await created.json()) as { id: string }).id;
+    const sourceId = await makeSearchSource(emptyProjectId);
+
+    const db = createDb(env as Env);
+    const jobsBefore = await db.select({ id: fetchJobs.id }).from(fetchJobs);
+
+    const res = await SELF.fetch(`${BASE}/api/projects/${emptyProjectId}/rounds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "No Queries", search_source_id: sourceId }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "no_queries" });
+
+    // Nothing was persisted: no round row and no fetch jobs (queue messages
+    // are only sent after job rows exist, so none were dispatched either).
+    const rounds = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.projectId, emptyProjectId));
+    expect(rounds).toHaveLength(0);
+    const jobsAfter = await db.select({ id: fetchJobs.id }).from(fetchJobs);
+    expect(jobsAfter).toHaveLength(jobsBefore.length);
   });
 
   it("validates top_n (1-100)", async () => {
