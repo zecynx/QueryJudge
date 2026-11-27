@@ -906,6 +906,7 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
       percent: 0,
       reuse: { reused: 0, fresh_judged: 0, invalidated_pending: 0 },
       fetch: null,
+      llm: null,
     });
 
     // Self-arbitration guard: c re-graded this pair, so c can neither see

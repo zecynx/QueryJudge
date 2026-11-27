@@ -18,6 +18,7 @@ import {
   productSnapshots,
   projects,
   queries,
+  tenants,
   users,
   type MembershipRole,
 } from "../src/db/schema";
@@ -29,6 +30,7 @@ import {
   type LlmBatch,
   type LlmMessageBody,
 } from "../src/llm/annotate-consumer";
+import { makeQualifiedRater } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -206,13 +208,58 @@ async function seedPairJob(
   return { projectId, queryId, roundId, pairId, jobId, configId, productId };
 }
 
+/** Adds one more pair + pending llm_job row to an existing seeded round. No
+ *  queue message is sent — the job exists only as a row, which is exactly
+ *  the stranded-sendBatch shape the stale-pending sweep must rescue. */
+async function addPairJob(seed: {
+  projectId: string;
+  queryId: string;
+  roundId: string;
+  configId: string;
+}): Promise<{ pairId: string; jobId: string }> {
+  const productId = `dp-${crypto.randomUUID()}`;
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId: seed.projectId,
+    productId,
+    title: "Extra Product",
+    category: "kitchen",
+    fingerprint: `fp-${productId}`,
+    roundId: seed.roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId: seed.roundId,
+    queryId: seed.queryId,
+    productId,
+    snapshotId,
+    rank: 2,
+    status: "pending",
+    humanVotesRequired: 1,
+  });
+  const jobId = crypto.randomUUID();
+  await db.insert(llmJobs).values({
+    id: jobId,
+    roundId: seed.roundId,
+    pairId,
+    llmConfigId: seed.configId,
+    status: "pending",
+    attempts: 0,
+    promptVersion: 1,
+  });
+  return { pairId, jobId };
+}
+
 async function makeCookie(
   role: MembershipRole,
+  forTenant: string = tenantId,
 ): Promise<{ cookie: string; userId: string }> {
   const userId = crypto.randomUUID();
   await db.insert(users).values({
     id: userId,
-    tenantId,
+    tenantId: forTenant,
     email: `${userId}@example.com`,
     name: "U",
     passwordHash: "unused",
@@ -220,10 +267,10 @@ async function makeCookie(
   await db.insert(memberships).values({
     id: crypto.randomUUID(),
     userId,
-    tenantId,
+    tenantId: forTenant,
     role,
   });
-  const token = await createSession(env.SESSIONS, { userId, tenantId });
+  const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
   return { cookie: `re_session=${token}`, userId };
 }
 
@@ -899,5 +946,388 @@ describe("handleLlmBatch", () => {
     expect(job).toMatchObject({ status: "pending", attempts: 0, error: null });
     expect(calls).toEqual([]);
     errorSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/rounds/:id/annotate/retry (M7 Task 7)
+// ---------------------------------------------------------------------------
+
+describe("POST /api/rounds/:id/annotate/retry", () => {
+  it("retries a failed job end-to-end while the round is rating", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["rt1-p1", "Product R1"]],
+    );
+    const started = await api(`/api/rounds/${roundId}/start`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(started.status).toBe(200);
+
+    // The real queue consumer permanently records the business failure.
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 1 && jobs[0].status === "failed";
+    });
+
+    // The provider recovers; the PM retries — allowed in any round status.
+    stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const res = await api(`/api/rounds/${roundId}/annotate/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 1 });
+
+    await waitFor(async () => (await jobsOf(roundId))[0]?.status === "success");
+    const job = (await jobsOf(roundId))[0];
+    // attempts restarted at 0, then one successful annotation.
+    expect(job).toMatchObject({ status: "success", attempts: 1, error: null });
+    const [pair] = await roundPairs(roundId);
+    expect(pair.status).toBe("rating");
+    const votes = await votesOf(pair.id);
+    expect(votes).toHaveLength(1);
+    expect(votes[0]).toMatchObject({
+      source: "llm",
+      grade: 2,
+      llmConfigId: cid,
+    });
+  });
+
+  it("rescues a stale pending job (stranded sendBatch) and leaves fresh pending jobs untouched", async () => {
+    const seed = await seedPairJob();
+    const extra = await addPairJob(seed);
+    // T4 Minor ② shape: the job row exists but its queue message never
+    // arrived (the enqueue sendBatch stranded) — pending with an updated_at
+    // older than the staleness window.
+    await db
+      .update(llmJobs)
+      .set({ updatedAt: new Date(Date.now() - 11 * 60_000) })
+      .where(eq(llmJobs.id, seed.jobId));
+
+    stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
+    const res = await api(`/api/rounds/${seed.roundId}/annotate/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 1 });
+
+    // The redispatched message is consumed for real (miniflare queue).
+    await waitFor(async () => (await jobOf(seed.jobId)).status === "success");
+    const rescued = await jobOf(seed.jobId);
+    expect(rescued).toMatchObject({ status: "success", attempts: 1, error: null });
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+
+    // The fresh pending job was NOT reset or redispatched.
+    const fresh = await jobOf(extra.jobId);
+    expect(fresh).toMatchObject({ status: "pending", attempts: 0, error: null });
+    expect(await votesOf(extra.pairId)).toHaveLength(0);
+  });
+
+  it("returns { retried: 0 } without touching jobs when nothing is retryable", async () => {
+    const seed = await seedPairJob(); // fresh pending job, no queue message
+    const res = await api(`/api/rounds/${seed.roundId}/annotate/retry`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 0 });
+
+    const job = await jobOf(seed.jobId);
+    expect(job).toMatchObject({ status: "pending", attempts: 0, error: null });
+  });
+
+  it("forbids raters (403) and hides cross-tenant rounds (404)", async () => {
+    const seed = await seedPairJob();
+    const rater = await makeCookie("rater");
+    for (const path of ["annotate/retry", "annotate/fallback"]) {
+      const forbidden = await api(`/api/rounds/${seed.roundId}/${path}`, {
+        method: "POST",
+        cookie: rater.cookie,
+      });
+      expect(forbidden.status).toBe(403);
+      expect(await forbidden.json()).toEqual({ error: "forbidden" });
+    }
+
+    const otherTenantId = crypto.randomUUID();
+    await db.insert(tenants).values({ id: otherTenantId, name: "Other" });
+    const outsider = await makeCookie("tenant_admin", otherTenantId);
+    for (const path of ["annotate/retry", "annotate/fallback"]) {
+      const missing = await api(`/api/rounds/${seed.roundId}/${path}`, {
+        method: "POST",
+        cookie: outsider.cookie,
+      });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toEqual({ error: "not_found" });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/rounds/:id/annotate/fallback (M7 Task 7)
+// ---------------------------------------------------------------------------
+
+describe("POST /api/rounds/:id/annotate/fallback", () => {
+  it("demotes permanently-failed pairs to two-human voting and restores dispatch", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [
+        ["fb1-p1", "Product F1"],
+        ["fb1-p2", "Product F2"],
+      ],
+    );
+    const started = await api(`/api/rounds/${roundId}/start`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(started.status).toBe(200);
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 2 && jobs.every((j) => j.status === "failed");
+    });
+
+    const res = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ demoted: 2 });
+
+    const roundPairRows = await roundPairs(roundId);
+    expect(roundPairRows).toHaveLength(2);
+    for (const pair of roundPairRows) {
+      expect(pair.humanVotesRequired).toBe(2);
+    }
+    // All llm jobs of the demoted pairs are gone (no duplicate vote dispatch).
+    expect(await jobsOf(roundId)).toHaveLength(0);
+
+    // Dispatch restored: two raters independently claim the SAME pair.
+    const rater1 = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `fb1-a-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+    const rater2 = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `fb1-b-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+    const first = await api(`/api/projects/${projectId}/tasks/next`, {
+      cookie: rater1.cookie,
+    });
+    expect(first.status).toBe(200);
+    const firstTask = ((await first.json()) as {
+      task: { assignment_id: string; pair: { id: string } } | null;
+    }).task;
+    expect(firstTask).not.toBeNull();
+    const second = await api(`/api/projects/${projectId}/tasks/next`, {
+      cookie: rater2.cookie,
+    });
+    expect(second.status).toBe(200);
+    const secondTask = ((await second.json()) as {
+      task: { assignment_id: string; pair: { id: string } } | null;
+    }).task;
+    expect(secondTask).not.toBeNull();
+    expect(secondTask!.pair.id).toBe(firstTask!.pair.id);
+    const claims = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.pairId, firstTask!.pair.id));
+    expect(claims).toHaveLength(2);
+
+    // Idempotent: a second fallback demotes nothing.
+    const again = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ demoted: 0 });
+  });
+
+  it("does not demote a pair that already has a human vote", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["fb2-p1", "Product F3"]],
+    );
+    const [pair] = await roundPairs(roundId);
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 1 && jobs[0].status === "failed";
+    });
+
+    // The human vote landed first (recorded; the llm vote never will).
+    const rater = await makeCookie("rater");
+    const assignmentId = await seedAssignment(pair.id, rater.userId);
+    const submit = await api(`/api/tasks/${assignmentId}/submit`, {
+      method: "POST",
+      cookie: rater.cookie,
+      body: JSON.stringify({ grade: 2 }),
+    });
+    expect(submit.status).toBe(200);
+    expect(await submit.json()).toEqual({ result: "recorded" });
+    expect(await pairStatus(pair.id)).toBe("rating");
+
+    const res = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ demoted: 0 });
+
+    // Untouched: hvr stays 1 and the failed job row is kept (retryable).
+    const after = await roundPairs(roundId);
+    expect(after[0].humanVotesRequired).toBe(1);
+    expect(await jobsOf(roundId)).toHaveLength(1);
+  });
+
+  it("demotes an llm_panel pair when both config jobs failed", async () => {
+    const { projectId } = await seedProject();
+    const cidA = await makeLlmConfig(projectId, { name: "model-a", model: "model-a" });
+    const cidB = await makeLlmConfig(projectId, { name: "model-b", model: "model-b" });
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+      [["fb3-p1", "Product F4"]],
+    );
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 2 && jobs.every((j) => j.status === "failed");
+    });
+
+    const res = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ demoted: 1 });
+
+    const [pair] = await roundPairs(roundId);
+    expect(pair.humanVotesRequired).toBe(2);
+    expect(await jobsOf(roundId)).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// tasks/next with human_votes_required = 1 (T4 Minor ③)
+// ---------------------------------------------------------------------------
+
+describe("tasks/next dispatch with human_votes_required=1", () => {
+  it("human_llm pair: one claim fills the pair — no second dispatch, then the agreeing submit finalizes", async () => {
+    const { projectId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "human_llm", llm_config_ids: [cid] },
+      [["hvr1-p1", "Product H1"]],
+    );
+    const started = await api(`/api/rounds/${roundId}/start`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(started.status).toBe(200);
+    const [pair] = await roundPairs(roundId);
+    expect(pair.humanVotesRequired).toBe(1);
+    // The llm vote is in; the pair waits for its single human vote.
+    await waitFor(async () => (await pairStatus(pair.id)) === "rating");
+
+    const rater1 = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `hvr1-a-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+    const rater2 = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `hvr1-b-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+
+    const first = await api(`/api/projects/${projectId}/tasks/next`, {
+      cookie: rater1.cookie,
+    });
+    expect(first.status).toBe(200);
+    const firstTask = ((await first.json()) as {
+      task: { assignment_id: string; pair: { id: string } } | null;
+    }).task;
+    expect(firstTask?.pair.id).toBe(pair.id);
+
+    // hvr=1: the single claim already fills the pair — a second rater gets
+    // nothing even though the pair is still in rating.
+    const second = await api(`/api/projects/${projectId}/tasks/next`, {
+      cookie: rater2.cookie,
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ task: null });
+
+    // The claimed rater submits the agreeing vote → finalized human_llm.
+    const submit = await api(`/api/tasks/${firstTask!.assignment_id}/submit`, {
+      method: "POST",
+      cookie: rater1.cookie,
+      body: JSON.stringify({ grade: 3 }),
+    });
+    expect(submit.status).toBe(200);
+    expect(await submit.json()).toEqual({ result: "agreed" });
+    expect(await pairStatus(pair.id)).toBe("finalized");
+    const claims = await db
+      .select()
+      .from(assignments)
+      .where(eq(assignments.pairId, pair.id));
+    expect(claims).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/rounds/:id/progress — llm stats (M7 Task 7)
+// ---------------------------------------------------------------------------
+
+describe("GET /api/rounds/:id/progress — llm stats", () => {
+  it("reports llm job tallies, and null for a round without llm jobs", async () => {
+    const seed = await seedPairJob();
+    const second = await addPairJob(seed);
+    const third = await addPairJob(seed);
+    await db
+      .update(llmJobs)
+      .set({ status: "success", attempts: 1 })
+      .where(eq(llmJobs.id, seed.jobId));
+    await db
+      .update(llmJobs)
+      .set({ status: "failed", attempts: 3, error: "boom" })
+      .where(eq(llmJobs.id, second.jobId));
+    // third stays pending.
+
+    const res = await api(`/api/rounds/${seed.roundId}/progress`, {
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { llm: unknown };
+    expect(body.llm).toEqual({ total: 3, pending: 1, success: 1, failed: 1 });
+
+    // A human round never enqueues llm jobs → null (not zeroes).
+    const { projectId } = await seedProject();
+    const humanRoundId = await createRoundWithImport(
+      projectId,
+      { mode: "human", llm_config_ids: [] },
+      [["pg1-p1", "Product P1"]],
+    );
+    const res2 = await api(`/api/rounds/${humanRoundId}/progress`, {
+      cookie: adminCookie,
+    });
+    expect(res2.status).toBe(200);
+    expect(((await res2.json()) as { llm: unknown }).llm).toBeNull();
   });
 });

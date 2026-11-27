@@ -748,6 +748,7 @@ describe("round progress", () => {
         invalidated_pending: 1,
       },
       fetch: null,
+      llm: null,
     });
   });
 
@@ -775,6 +776,7 @@ describe("round progress", () => {
         invalidated_pending: 0,
       },
       fetch: null,
+      llm: null,
     });
   });
 });

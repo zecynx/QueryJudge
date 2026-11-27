@@ -1,12 +1,14 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, eq, inArray, lt, or } from "drizzle-orm";
+import { and, asc, count, eq, exists, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { createDb } from "../db/client";
 import {
   evalRounds,
   fetchJobs,
+  judgments,
   llmConfigs,
+  llmJobs,
   pairs,
   projects,
   queries,
@@ -44,6 +46,15 @@ const MAX_SAMPLES = 20;
  *  job that left pending in the meantime, and snapshot/pair persistence
  *  dedupes on conflict. */
 const STALE_PENDING_MINUTES = 10;
+
+/** Queue sendBatch accepts at most 100 messages per call (same cap as
+ *  enqueue.ts) — a round-wide LLM outage can fail more jobs than that. */
+const RETRY_SEND_CHUNK_SIZE = 100;
+
+/** inArray bind cap for the fallback demote statements (plus the SET bind):
+ *  90 ids + 1 stays under D1's 100-variable limit (same arithmetic as
+ *  enqueue.ts). */
+const DEMOTE_CHUNK_SIZE = 90;
 
 // M7: per-round judging mode. Absent → the human default, so M1-M6 clients
 // and rounds are naturally equivalent. Semantic validation (id counts per
@@ -575,6 +586,27 @@ app.get("/rounds/:id/progress", async (c) => {
     }
   }
 
+  // M7: llm-job tallies for rounds with LLM annotation; null for rounds
+  // without any llm_jobs rows (human rounds and pre-M7 rounds).
+  const llmJobRows = await db
+    .select({ status: llmJobs.status, n: count() })
+    .from(llmJobs)
+    .where(eq(llmJobs.roundId, roundId))
+    .groupBy(llmJobs.status);
+  let llmStats: {
+    total: number;
+    pending: number;
+    success: number;
+    failed: number;
+  } | null = null;
+  if (llmJobRows.length > 0) {
+    llmStats = { total: 0, pending: 0, success: 0, failed: 0 };
+    for (const row of llmJobRows) {
+      llmStats[row.status] = row.n;
+      llmStats.total += row.n;
+    }
+  }
+
   return c.json({
     status: found.round.status,
     // Consumers of the round detail page (e.g. M5's version-compare panel)
@@ -594,6 +626,7 @@ app.get("/rounds/:id/progress", async (c) => {
       invalidated_pending: counts.invalidated,
     },
     fetch: fetchStats,
+    llm: llmStats,
   });
 });
 
@@ -673,6 +706,167 @@ app.post(
     );
 
     return c.json({ retried: retryable.length });
+  },
+);
+
+/** M7: manual retry of llm annotation jobs that will never resolve on their
+ *  own — the exact analog of fetch/retry above: failed jobs, plus pending
+ *  jobs stranded past STALE_PENDING_MINUTES (their queue message was never
+ *  sent — e.g. the enqueue sendBatch crashed mid-dispatch — or the queue
+ *  exhausted max_retries on systemic errors). Each is reset to pending
+ *  (attempts/error cleared, so the MAX_LLM_ATTEMPTS cap restarts) and
+ *  redispatched with one queue message per job. Callable in ANY round
+ *  status: leftover failures during rating are rescuable too, and the
+ *  consumer's pair-status guard makes a retry on an already-resolved pair a
+ *  harmless success-skip. */
+app.post(
+  "/rounds/:id/annotate/retry",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const staleBefore = new Date(Date.now() - STALE_PENDING_MINUTES * 60_000);
+    const retryable = await db
+      .select({
+        id: llmJobs.id,
+        pairId: llmJobs.pairId,
+        llmConfigId: llmJobs.llmConfigId,
+      })
+      .from(llmJobs)
+      .where(
+        and(
+          eq(llmJobs.roundId, roundId),
+          or(
+            eq(llmJobs.status, "failed"),
+            and(
+              eq(llmJobs.status, "pending"),
+              lt(llmJobs.updatedAt, staleBefore),
+            ),
+          ),
+        ),
+      );
+    // Nothing to do: no dispatch, no error.
+    if (retryable.length === 0) {
+      return c.json({ retried: 0 });
+    }
+
+    // Checked BEFORE any reset: resetting jobs without a queue to dispatch
+    // them would strand the pairs with pending jobs that never resolve.
+    const llmAnnotate = c.env.LLM_ANNOTATE;
+    if (!llmAnnotate) {
+      return c.json({ error: "queue_not_configured" }, 503);
+    }
+
+    // Reset rows first, then send messages: a consumer must never see a
+    // message whose job row is not pending yet (same ordering as enqueue —
+    // the llm_jobs row is the retry state). For stale-pending jobs the
+    // status write is a no-op; the attempts/error clear and the fresh
+    // updated_at are what un-strand them.
+    for (const job of retryable) {
+      await db
+        .update(llmJobs)
+        .set({ status: "pending", attempts: 0, error: null, updatedAt: new Date() })
+        .where(eq(llmJobs.id, job.id));
+    }
+    const messages = retryable.map((job) => ({
+      body: {
+        kind: "pair" as const,
+        round_id: roundId,
+        pair_id: job.pairId,
+        llm_config_id: job.llmConfigId,
+        job_id: job.id,
+      },
+    }));
+    for (let i = 0; i < messages.length; i += RETRY_SEND_CHUNK_SIZE) {
+      await llmAnnotate.sendBatch(messages.slice(i, i + RETRY_SEND_CHUNK_SIZE));
+    }
+
+    return c.json({ retried: retryable.length });
+  },
+);
+
+/** M7: human fallback for pairs the LLM will never annotate — the escape
+ *  hatch that keeps a round from deadlocking on LLM failure. Targets pairs
+ *  still awaiting votes (status pending/rating) with ZERO votes (no human
+ *  and no llm judgments) and at least one permanently failed llm_job:
+ *  human_votes_required returns to 2 (normal two-human dispatch resumes)
+ *  and ALL the pair's llm_jobs are deleted (pending and failed alike — a
+ *  deleted row can never receive a duplicate vote from a stranded message;
+ *  re-annotation, if the PM wants it, is a fresh retry decision on a new
+ *  round). Pairs that already carry a vote are never touched: their failed
+ *  jobs stay retryable via annotate/retry. Idempotent — a second call finds
+ *  no failed jobs on voteless pairs and returns { demoted: 0 }. */
+app.post(
+  "/rounds/:id/annotate/fallback",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const roundId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const candidates = await db
+      .select({ id: pairs.id })
+      .from(pairs)
+      .where(
+        and(
+          eq(pairs.roundId, roundId),
+          inArray(pairs.status, ["pending", "rating"]),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(judgments)
+              .where(
+                and(
+                  eq(judgments.pairId, pairs.id),
+                  inArray(judgments.source, ["human", "llm"]),
+                ),
+              ),
+          ),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(llmJobs)
+              .where(
+                and(
+                  eq(llmJobs.pairId, pairs.id),
+                  eq(llmJobs.roundId, roundId),
+                  eq(llmJobs.status, "failed"),
+                ),
+              ),
+          ),
+        ),
+      );
+    if (candidates.length === 0) {
+      return c.json({ demoted: 0 });
+    }
+
+    // hvr FIRST, then delete the jobs: a crash between the two leaves the
+    // chunk's pairs with their failed jobs, so a repeated fallback simply
+    // finishes the demotion. The reverse order could strand a voteless pair
+    // at hvr=1 with no jobs — dispatchable only once, unable to ever reach
+    // the two votes finalization requires.
+    for (let i = 0; i < candidates.length; i += DEMOTE_CHUNK_SIZE) {
+      const ids = candidates.slice(i, i + DEMOTE_CHUNK_SIZE).map((p) => p.id);
+      await db
+        .update(pairs)
+        .set({ humanVotesRequired: 2 })
+        .where(inArray(pairs.id, ids));
+      await db.delete(llmJobs).where(inArray(llmJobs.pairId, ids));
+    }
+
+    return c.json({ demoted: candidates.length });
   },
 );
 

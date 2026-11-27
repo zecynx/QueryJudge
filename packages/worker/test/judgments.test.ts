@@ -340,6 +340,7 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
         invalidated_pending: 0,
       },
       fetch: null,
+      llm: null,
     });
   });
 
