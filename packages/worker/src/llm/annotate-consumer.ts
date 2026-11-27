@@ -26,13 +26,22 @@
 //      resolvePairVotes + syncRoundStatus run — the same convergence the
 //      human submit path uses.
 //
-// Golden messages `{ kind: 'golden', run_id, golden_task_id }` are
-// acknowledged and skipped until Task 8 implements calibration; unknown
-// kinds are acked with a warning. API keys never reach the error column:
-// LlmError messages are credential-sanitized by the provider, and
-// credential/decryption failures are replaced with fixed strings.
+// Golden messages `{ kind: 'golden', run_id, golden_task_id }` (Task 8)
+// score one calibration item: the golden task's query text plus the
+// project's LATEST product snapshot feed the same provider path as pairs
+// (decrypt / dual provider / error classification). A terminal item is
+// acked without a second LLM call — but the (idempotent) run finalization
+// is re-attempted so a crash between the item write and the run update
+// cannot strand the run in 'running'. Business failures (LLM errors,
+// disabled config, missing snapshot/task) mark the item failed with
+// attempts+1; the run flips to done once no pending items remain (guarded
+// UPDATE — concurrent finalizers are no-ops). Unknown messages and
+// messages whose run/config row is gone (only reachable by hand-deletion —
+// the API blocks both) are acked with a warning. API keys never reach the
+// error column: LlmError messages are credential-sanitized by the provider,
+// and credential/decryption failures are replaced with fixed strings.
 
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import {
   CredentialError,
   decryptCredential,
@@ -41,6 +50,9 @@ import {
 import { createDb } from "../db/client";
 import {
   evalRounds,
+  goldenTasks,
+  llmCalibrationItems,
+  llmCalibrationRuns,
   llmConfigs,
   llmJobs,
   pairs,
@@ -84,9 +96,13 @@ export function setLlmFetchImpl(impl: typeof fetch | null): void {
 // at import time; index.ts passes the real MessageBatch through)
 // ---------------------------------------------------------------------------
 
-export type LlmMessageBody =
-  | LlmPairMessageBody
-  | { kind: "golden"; run_id: string; golden_task_id: string };
+export interface LlmGoldenMessageBody {
+  kind: "golden";
+  run_id: string;
+  golden_task_id: string;
+}
+
+export type LlmMessageBody = LlmPairMessageBody | LlmGoldenMessageBody;
 
 export interface LlmMessage {
   readonly body: LlmMessageBody;
@@ -149,6 +165,41 @@ async function markJob(
 // ---------------------------------------------------------------------------
 // message processing
 // ---------------------------------------------------------------------------
+
+/** Shared provider dispatch for both message kinds: workers_ai runs against
+ *  the AI binding; openai_compatible decrypts the stored api key in memory
+ *  first (encryption_not_configured when the master key is missing). Throws
+ *  business errors (LlmError / CredentialError /
+ *  LlmAnnotationBusinessError) — callers record them on the job/item row. */
+async function callProvider(
+  env: Env,
+  config: typeof llmConfigs.$inferSelect,
+  prompt: string,
+  maxGrade: number,
+): Promise<{ grade: number; reason: string }> {
+  if (config.provider === "workers_ai") {
+    return annotateWithWorkersAI(env.AI, config.model, prompt, maxGrade);
+  }
+  // Unreachable through the API (create/patch enforce endpoint), but a
+  // hand-edited row must fail as a business error, not a crash.
+  if (config.endpoint === null) {
+    throw new LlmAnnotationBusinessError("llm_config_unavailable");
+  }
+  let apiKey: string | null = null;
+  if (config.apiKey !== null) {
+    const key = await loadCredentialKey(env);
+    if (!key) {
+      throw new LlmAnnotationBusinessError("encryption_not_configured");
+    }
+    apiKey = await decryptCredential(key, config.apiKey);
+  }
+  return annotateWithOpenAI(
+    { endpoint: config.endpoint, model: config.model, apiKey },
+    prompt,
+    maxGrade,
+    fetchImpl,
+  );
+}
 
 /** Runs the annotation for one job: loads the config and pair context,
  *  renders the prompt, calls the provider, and writes the vote with a
@@ -215,30 +266,7 @@ async function annotatePair(
     }),
   );
 
-  let result: { grade: number; reason: string };
-  if (config.provider === "workers_ai") {
-    result = await annotateWithWorkersAI(env.AI, config.model, prompt, maxGrade);
-  } else {
-    // Unreachable through the API (create/patch enforce endpoint), but a
-    // hand-edited row must fail as a business error, not a crash.
-    if (config.endpoint === null) {
-      throw new LlmAnnotationBusinessError("llm_config_unavailable");
-    }
-    let apiKey: string | null = null;
-    if (config.apiKey !== null) {
-      const key = await loadCredentialKey(env);
-      if (!key) {
-        throw new LlmAnnotationBusinessError("encryption_not_configured");
-      }
-      apiKey = await decryptCredential(key, config.apiKey);
-    }
-    result = await annotateWithOpenAI(
-      { endpoint: config.endpoint, model: config.model, apiKey },
-      prompt,
-      maxGrade,
-      fetchImpl,
-    );
-  }
+  const result = await callProvider(env, config, prompt, maxGrade);
 
   // Conditional vote insert (idempotent redelivery): the vote lands only
   // while the pair is still pending/rating and no llm vote from this config
@@ -336,6 +364,193 @@ async function processPairMessage(
   }
 }
 
+/** Runs one calibration item: loads the golden task context (query text,
+ *  project grading levels) and the project's LATEST product snapshot for the
+ *  task's product, renders the config's prompt and calls the provider.
+ *  Returns the model's answer. Throws business errors (recorded on the item
+ *  row by the caller). */
+async function annotateGoldenItem(
+  db: Db,
+  env: Env,
+  config: typeof llmConfigs.$inferSelect,
+  item: typeof llmCalibrationItems.$inferSelect,
+): Promise<{ grade: number; reason: string }> {
+  // A config retired between enqueue and consumption is a business failure
+  // (same semantics as the pair branch), never a crash.
+  if (config.enabled !== 1) {
+    throw new LlmAnnotationBusinessError("llm_config_unavailable");
+  }
+
+  const ctxRows = await db
+    .select({
+      task: goldenTasks,
+      queryText: queries.text,
+      gradingConfig: projects.gradingConfig,
+    })
+    .from(goldenTasks)
+    .innerJoin(queries, eq(goldenTasks.queryId, queries.id))
+    .innerJoin(projects, eq(goldenTasks.projectId, projects.id))
+    .where(eq(goldenTasks.id, item.goldenTaskId))
+    .limit(1);
+  const ctx = ctxRows[0];
+  if (!ctx) throw new LlmAnnotationBusinessError("golden_task_not_found");
+
+  // Latest snapshot for (project, product) — the same captured_at/id
+  // ordering rule golden.ts uses for the bank list.
+  const snapshotRows = await db
+    .select()
+    .from(productSnapshots)
+    .where(
+      and(
+        eq(productSnapshots.projectId, ctx.task.projectId),
+        eq(productSnapshots.productId, ctx.task.productId),
+      ),
+    )
+    .orderBy(desc(productSnapshots.capturedAt), desc(productSnapshots.id))
+    .limit(1);
+  const snapshot = snapshotRows[0];
+  if (!snapshot) throw new LlmAnnotationBusinessError("snapshot_not_found");
+
+  const levels = parseLevels(ctx.gradingConfig);
+  if (levels < 2 || levels > 5) {
+    throw new LlmAnnotationBusinessError(
+      `Unsupported grading levels: ${levels} (expected 2-5)`,
+    );
+  }
+  const prompt = renderPrompt(
+    config.promptTemplate,
+    buildAnnotateVars({
+      query: ctx.queryText,
+      product: {
+        title: snapshot.title,
+        category: snapshot.category,
+        price: snapshot.price,
+        attrs: parseJsonColumn(snapshot.attrs),
+      },
+      levels,
+    }),
+  );
+  return callProvider(env, config, prompt, levels - 1);
+}
+
+/** Flips the run to done once no pending items remain. The status guard
+ *  makes the update idempotent: redelivered messages and concurrent batch
+ *  items re-running this check are no-ops. */
+async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
+  const pending = await db
+    .select({ id: llmCalibrationItems.id })
+    .from(llmCalibrationItems)
+    .where(
+      and(
+        eq(llmCalibrationItems.runId, runId),
+        eq(llmCalibrationItems.status, "pending"),
+      ),
+    )
+    .limit(1);
+  if (pending.length > 0) return;
+  await db
+    .update(llmCalibrationRuns)
+    .set({ status: "done", updatedAt: new Date() })
+    .where(
+      and(
+        eq(llmCalibrationRuns.id, runId),
+        eq(llmCalibrationRuns.status, "running"),
+      ),
+    );
+}
+
+async function processGoldenMessage(
+  env: Env,
+  db: Db,
+  body: LlmGoldenMessageBody,
+): Promise<void> {
+  const itemRows = await db
+    .select()
+    .from(llmCalibrationItems)
+    .where(
+      and(
+        eq(llmCalibrationItems.runId, body.run_id),
+        eq(llmCalibrationItems.goldenTaskId, body.golden_task_id),
+      ),
+    )
+    .limit(1);
+  const item = itemRows[0];
+  if (!item) return; // unknown item — nothing to do, ack via caller
+  if (item.status !== "pending") {
+    // Idempotent redelivery — the item outcome stands, no second LLM call.
+    // Re-attempt the (idempotent) run finalization: a systemic failure
+    // between the item write and the run update is exactly the scenario
+    // queue redelivery must recover, and a stranded 'running' run would
+    // block the config's next calibration (409 calibration_running).
+    await finalizeRunIfComplete(db, item.runId);
+    return;
+  }
+
+  const runRows = await db
+    .select()
+    .from(llmCalibrationRuns)
+    .where(eq(llmCalibrationRuns.id, item.runId))
+    .limit(1);
+  const run = runRows[0];
+  if (!run) {
+    console.warn(
+      `llm consumer: calibration run ${item.runId} missing; skipping item ${item.id}`,
+    );
+    return;
+  }
+  const configRows = await db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.id, run.llmConfigId))
+    .limit(1);
+  const config = configRows[0];
+  if (!config) {
+    console.warn(
+      `llm consumer: config ${run.llmConfigId} for run ${run.id} missing; skipping item ${item.id}`,
+    );
+    return;
+  }
+
+  const attempts = item.attempts + 1;
+  let result: { grade: number; reason: string } | null = null;
+  let failure: string | null = null;
+  try {
+    result = await annotateGoldenItem(db, env, config, item);
+  } catch (error) {
+    if (
+      !(error instanceof LlmError) &&
+      !(error instanceof CredentialError) &&
+      !(error instanceof LlmAnnotationBusinessError)
+    ) {
+      throw error;
+    }
+    failure = sanitizedErrorMessage(error);
+  }
+
+  // Bookkeeping. Systemic failures here escape to the caller, which hands
+  // the message back to the queue via retry().
+  if (failure !== null) {
+    await db
+      .update(llmCalibrationItems)
+      .set({ status: "failed", attempts, error: failure, updatedAt: new Date() })
+      .where(eq(llmCalibrationItems.id, item.id));
+  } else if (result !== null) {
+    await db
+      .update(llmCalibrationItems)
+      .set({
+        status: "done",
+        attempts,
+        llmGrade: result.grade,
+        correct: result.grade === item.expectedGrade ? 1 : 0,
+        reason: result.reason,
+        error: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(llmCalibrationItems.id, item.id));
+  }
+  await finalizeRunIfComplete(db, item.runId);
+}
+
 async function processMessage(
   env: Env,
   db: Db,
@@ -347,7 +562,7 @@ async function processMessage(
     return;
   }
   if (kind === "golden") {
-    // Task 8 implements calibration items; until then acknowledge and skip.
+    await processGoldenMessage(env, db, body as LlmGoldenMessageBody);
     return;
   }
   console.warn("llm consumer: unknown message kind", kind);

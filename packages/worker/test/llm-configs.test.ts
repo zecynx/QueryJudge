@@ -9,6 +9,7 @@ import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   evalRounds,
   judgments,
+  llmCalibrationRuns,
   llmConfigs,
   llmJobs,
   memberships,
@@ -741,6 +742,25 @@ describe("llm config CRUD", () => {
   it("returns 409 config_in_use while an llm_job references the config", async () => {
     const cid = await createConfigId();
     await seedLlmJob(cid);
+    const res = await api(`${configsPath()}/${cid}`, {
+      method: "DELETE",
+      cookie: pmCookie,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "config_in_use" });
+    expect(await storedRow(cid)).toBeDefined();
+  });
+
+  it("returns 409 config_in_use while a calibration run references the config", async () => {
+    const cid = await createConfigId();
+    await db.insert(llmCalibrationRuns).values({
+      id: crypto.randomUUID(),
+      projectId,
+      llmConfigId: cid,
+      status: "done",
+      promptVersion: 1,
+      model: "gpt-4o-mini",
+    });
     const res = await api(`${configsPath()}/${cid}`, {
       method: "DELETE",
       cookie: pmCookie,

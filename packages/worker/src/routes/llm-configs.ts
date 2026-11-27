@@ -28,7 +28,10 @@ import {
 import { createDb } from "../db/client";
 import {
   evalRounds,
+  goldenTasks,
   judgments,
+  llmCalibrationItems,
+  llmCalibrationRuns,
   llmConfigs,
   llmJobs,
   projects,
@@ -200,6 +203,14 @@ const testSchema = z
       .strict(),
   })
   .strict();
+
+// llm_calibration_items inserts emit 8 bound columns per row (4 provided +
+// status, attempts, created_at, updated_at defaults inlined by drizzle;
+// llm_grade/correct/reason/error stay NULL): 10 rows × 8 = 80 variables,
+// under D1's 100 cap (same arithmetic as llm/enqueue.ts).
+const CALIBRATION_INSERT_CHUNK_SIZE = 10;
+// Queue sendBatch accepts at most 100 messages per call.
+const CALIBRATION_SEND_CHUNK_SIZE = 100;
 
 // ---------------------------------------------------------------------------
 // routes (mounted at /api/projects/:id/llm-configs)
@@ -375,6 +386,17 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
     return c.json({ error: "config_in_use" }, 409);
   }
 
+  // Calibration runs pin the config as well (M7 Task 8): run history feeds
+  // the model comparison, so a referenced config can only be disabled.
+  const calibrationRefs = await db
+    .select({ id: llmCalibrationRuns.id })
+    .from(llmCalibrationRuns)
+    .where(eq(llmCalibrationRuns.llmConfigId, cid))
+    .limit(1);
+  if (calibrationRefs.length > 0) {
+    return c.json({ error: "config_in_use" }, 409);
+  }
+
   const rounds = await db
     .select({ id: evalRounds.id, config: evalRounds.config })
     .from(evalRounds)
@@ -388,6 +410,102 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
   await db.delete(llmConfigs).where(eq(llmConfigs.id, cid));
   return c.body(null, 204);
 });
+
+/** POST /:cid/calibrations — starts a golden calibration run for the config
+ *  (M7 Task 8, §6.3 model selection): one run row snapshotting the config's
+ *  model + prompt_version, one pending item per ACTIVE golden task
+ *  (expected_grade snapshot), then one { kind: 'golden' } queue message per
+ *  item (rows before messages, the same ordering enqueueLlmJobs uses).
+ *  404 unknown/cross-tenant config, 409 llm_disabled for a retired config,
+ *  409 calibration_running while another run of THIS config is still running
+ *  (the running-check is per config — different configs may calibrate in
+ *  parallel), 400 no_golden_tasks when the project has no active golden
+ *  tasks, and 503 queue_not_configured when the LLM_ANNOTATE binding is
+ *  missing — checked before any row is written so a missing queue never
+ *  strands a running run. */
+app.post(
+  "/:cid/calibrations",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const cid = c.req.param("cid") ?? "";
+    const tenantId = c.get("tenantId");
+
+    if (!(await findOwningProject(db, projectId, tenantId))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const config = await findConfig(db, cid, projectId);
+    if (!config) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (config.enabled !== 1) {
+      return c.json({ error: "llm_disabled" }, 409);
+    }
+
+    const running = await db
+      .select({ id: llmCalibrationRuns.id })
+      .from(llmCalibrationRuns)
+      .where(
+        and(
+          eq(llmCalibrationRuns.llmConfigId, cid),
+          eq(llmCalibrationRuns.status, "running"),
+        ),
+      )
+      .limit(1);
+    if (running.length > 0) {
+      return c.json({ error: "calibration_running" }, 409);
+    }
+
+    const tasks = await db
+      .select()
+      .from(goldenTasks)
+      .where(and(eq(goldenTasks.projectId, projectId), eq(goldenTasks.active, 1)))
+      .orderBy(asc(goldenTasks.createdAt), asc(goldenTasks.id));
+    if (tasks.length === 0) {
+      return c.json({ error: "no_golden_tasks" }, 400);
+    }
+
+    const queue = c.env.LLM_ANNOTATE;
+    if (!queue) {
+      return c.json({ error: "queue_not_configured" }, 503);
+    }
+
+    const now = new Date();
+    const runId = crypto.randomUUID();
+    await db.insert(llmCalibrationRuns).values({
+      id: runId,
+      projectId,
+      llmConfigId: cid,
+      status: "running",
+      promptVersion: config.promptVersion,
+      model: config.model,
+      createdAt: now,
+      updatedAt: now,
+    });
+    for (let i = 0; i < tasks.length; i += CALIBRATION_INSERT_CHUNK_SIZE) {
+      await db.insert(llmCalibrationItems).values(
+        tasks.slice(i, i + CALIBRATION_INSERT_CHUNK_SIZE).map((task) => ({
+          id: crypto.randomUUID(),
+          runId,
+          goldenTaskId: task.id,
+          expectedGrade: task.grade,
+        })),
+      );
+    }
+    const messages = tasks.map((task) => ({
+      body: {
+        kind: "golden" as const,
+        run_id: runId,
+        golden_task_id: task.id,
+      },
+    }));
+    for (let i = 0; i < messages.length; i += CALIBRATION_SEND_CHUNK_SIZE) {
+      await queue.sendBatch(messages.slice(i, i + CALIBRATION_SEND_CHUNK_SIZE));
+    }
+    return c.json({ run_id: runId, total: tasks.length }, 201);
+  },
+);
 
 /** POST /:cid/test — body `{ query_text, product: { title, category?,
  *  price?, attrs? } }`. Renders the config's prompt template with the
