@@ -79,6 +79,13 @@ let partialRoundId = "";
 let emptyRoundId = "";
 let wideRoundId = ""; // levels=6 project
 
+let cmpRoundAId = "";
+let cmpRoundBId = "";
+let cmpQ1Id = ""; // in both rounds, improves
+let cmpQ2Id = ""; // in both rounds, declines
+let cmpQOnlyAId = ""; // only in round A
+let cmpQOnlyBId = ""; // only in round B
+
 let pmCookie = "";
 let adminCookie = "";
 let raterCookie = "";
@@ -203,6 +210,31 @@ function fetchMetrics(
   });
 }
 
+function fetchCompare(
+  a: string,
+  b: string,
+  cookie?: string,
+  query = "",
+): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/rounds/${a}/compare/${b}${query}`, {
+    headers: cookie ? { cookie } : {},
+  });
+}
+
+interface CompareBody {
+  a: { round_id: string; name: string; overall_ndcg_at_k: number | null };
+  b: { round_id: string; name: string; overall_ndcg_at_k: number | null };
+  k: number;
+  shared_queries: number;
+  per_query: Array<{
+    query_id: string;
+    query_text: string;
+    a: number | null;
+    b: number | null;
+    delta: number | null;
+  }>;
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   db = createDb(env as Env);
@@ -301,6 +333,41 @@ beforeAll(async () => {
   const wp1 = await makePair(wideProjectId, wideRoundId, wq, "w-p1", 1);
   await addJudgment(wp1, "human", 3);
   await addJudgment(wp1, "human", 3);
+
+  // --- Comparison fixture: two rounds in one project ----------------------
+  // Hand-computed (exp gain, levels=4; ≤2 pairs/query so k≥2 slices all):
+  //   cmpQ1 A [0,3] NDCG = 4.416508275000202/7       = 0.6309297535714574
+  //   cmpQ1 B [3,3] NDCG                             = 1
+  //   cmpQ2 A [3,3] NDCG                             = 1
+  //   cmpQ2 B [1,3] NDCG = 5.416508275000202/7.630929753571457
+  //                                                    = 0.7098097413968655
+  //   cmpQOnlyA A [2] NDCG = 1;  cmpQOnlyB B [3] NDCG = 1
+  //   overall A (freq 10:1:1) = 8.309297535714574/12 = 0.6924414613095478
+  //   overall B (freq 10:1:1) = 11.709809741396866/12 = 0.9758174784497388
+  const cmpProjectId = await makeProject("metrics-compare");
+  cmpQ1Id = await makeQuery(cmpProjectId, "compare alpha", { frequency: 10 });
+  cmpQ2Id = await makeQuery(cmpProjectId, "compare beta", { frequency: 1 });
+  cmpQOnlyAId = await makeQuery(cmpProjectId, "compare only-a", { frequency: 1 });
+  cmpQOnlyBId = await makeQuery(cmpProjectId, "compare only-b", { frequency: 1 });
+  cmpRoundAId = await makeRound(cmpProjectId, "cmp-a", "done");
+  cmpRoundBId = await makeRound(cmpProjectId, "cmp-b", "done");
+
+  const cmpGrades: Array<[string, string, string, number[]]> = [
+    // [roundId, queryId, product prefix, grades by rank]
+    [cmpRoundAId, cmpQ1Id, "ca-q1", [0, 3]],
+    [cmpRoundBId, cmpQ1Id, "cb-q1", [3, 3]],
+    [cmpRoundAId, cmpQ2Id, "ca-q2", [3, 3]],
+    [cmpRoundBId, cmpQ2Id, "cb-q2", [1, 3]],
+    [cmpRoundAId, cmpQOnlyAId, "ca-qa", [2]],
+    [cmpRoundBId, cmpQOnlyBId, "cb-qb", [3]],
+  ];
+  for (const [roundId, queryId, prefix, grades] of cmpGrades) {
+    for (const [i, grade] of grades.entries()) {
+      const pairId = await makePair(cmpProjectId, roundId, queryId, `${prefix}-p${i + 1}`, i + 1);
+      await addJudgment(pairId, "human", grade);
+      await addJudgment(pairId, "human", grade);
+    }
+  }
 });
 
 describe("GET /api/rounds/:id/metrics", () => {
@@ -525,5 +592,128 @@ describe("GET /api/rounds/:id/metrics", () => {
       llm_confirmed: 0,
       resample_overturns: 0,
     });
+  });
+});
+
+describe("GET /api/rounds/:a/compare/:b", () => {
+  it("compares two rounds of the same project with union per-query deltas", async () => {
+    const res = await fetchCompare(cmpRoundAId, cmpRoundBId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<CompareBody>();
+
+    expect(Object.keys(body).sort()).toEqual(
+      ["a", "b", "k", "shared_queries", "per_query"].sort(),
+    );
+    expect(body.k).toBe(10); // default
+    expect(body.a).toEqual({
+      round_id: cmpRoundAId,
+      name: "cmp-a",
+      overall_ndcg_at_k: expect.closeTo(0.6924414613095478, 10),
+    });
+    expect(body.b).toEqual({
+      round_id: cmpRoundBId,
+      name: "cmp-b",
+      overall_ndcg_at_k: expect.closeTo(0.9758174784497388, 10),
+    });
+    expect(body.shared_queries).toBe(2);
+
+    // Ordering: non-null deltas desc (gainers first, decliners last), then
+    // null-delta rows by query_text asc.
+    expect(body.per_query.map((q) => q.query_id)).toEqual([
+      cmpQ1Id,
+      cmpQ2Id,
+      cmpQOnlyAId,
+      cmpQOnlyBId,
+    ]);
+    expect(body.per_query[0]).toEqual({
+      query_id: cmpQ1Id,
+      query_text: "compare alpha",
+      a: expect.closeTo(0.6309297535714574, 10),
+      b: expect.closeTo(1, 10),
+      delta: expect.closeTo(0.3690702464285426, 10),
+    });
+    expect(body.per_query[1]).toEqual({
+      query_id: cmpQ2Id,
+      query_text: "compare beta",
+      a: expect.closeTo(1, 10),
+      b: expect.closeTo(0.7098097413968655, 10),
+      delta: expect.closeTo(-0.2901902586031345, 10),
+    });
+  });
+
+  it("marks the absent side null instead of coercing to zero", async () => {
+    const res = await fetchCompare(cmpRoundAId, cmpRoundBId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<CompareBody>();
+
+    const onlyA = body.per_query.find((q) => q.query_id === cmpQOnlyAId);
+    expect(onlyA).toEqual({
+      query_id: cmpQOnlyAId,
+      query_text: "compare only-a",
+      a: expect.closeTo(1, 10),
+      b: null,
+      delta: null,
+    });
+    const onlyB = body.per_query.find((q) => q.query_id === cmpQOnlyBId);
+    expect(onlyB).toEqual({
+      query_id: cmpQOnlyBId,
+      query_text: "compare only-b",
+      a: null,
+      b: expect.closeTo(1, 10),
+      delta: null,
+    });
+    // Only the two queries graded in both rounds count as shared.
+    expect(body.shared_queries).toBe(2);
+  });
+
+  it("honours k as a single value", async () => {
+    const res = await fetchCompare(cmpRoundAId, cmpRoundBId, pmCookie, "?k=1");
+    expect(res.status).toBe(200);
+    const body = await res.json<CompareBody>();
+    expect(body.k).toBe(1);
+    const alpha = body.per_query.find((q) => q.query_id === cmpQ1Id);
+    // k=1 truncates to the top pair: A [0] -> 0 (idcg 0), B [3] -> 1.
+    expect(alpha?.a).toBeCloseTo(0, 10);
+    expect(alpha?.b).toBeCloseTo(1, 10);
+    expect(alpha?.delta).toBeCloseTo(1, 10);
+  });
+
+  it("rejects multi-valued or invalid k with 400", async () => {
+    for (const query of ["?k=5,10", "?k=0", "?k=abc", "?k=2.5", "?k="]) {
+      const res = await fetchCompare(cmpRoundAId, cmpRoundBId, pmCookie, query);
+      expect(res.status, query).toBe(400);
+      const body = await res.json<{ error: string }>();
+      expect(body.error, query).toBe("invalid_params");
+    }
+  });
+
+  it("returns 404 for cross-project rounds, cross-tenant callers, or unknown ids", async () => {
+    // mainRoundId lives in project metrics-main, cmpRoundAId in metrics-compare.
+    const crossProject = await fetchCompare(mainRoundId, cmpRoundAId, pmCookie);
+    expect(crossProject.status).toBe(404);
+    expect(await crossProject.json()).toEqual({ error: "not_found" });
+    const crossProjectRev = await fetchCompare(cmpRoundAId, mainRoundId, pmCookie);
+    expect(crossProjectRev.status).toBe(404);
+
+    const crossTenant = await fetchCompare(cmpRoundAId, cmpRoundBId, outsiderCookie);
+    expect(crossTenant.status).toBe(404);
+
+    const missing = await fetchCompare(cmpRoundAId, crypto.randomUUID(), pmCookie);
+    expect(missing.status).toBe(404);
+  });
+
+  it("rejects raters and arbitrators with 403, anonymous with 401", async () => {
+    for (const cookie of [raterCookie, arbitratorCookie]) {
+      const res = await fetchCompare(cmpRoundAId, cmpRoundBId, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden" });
+    }
+    const anon = await fetchCompare(cmpRoundAId, cmpRoundBId);
+    expect(anon.status).toBe(401);
+  });
+
+  it("allows tenant_admin", async () => {
+    const res = await fetchCompare(cmpRoundAId, cmpRoundBId, adminCookie);
+    expect(res.status).toBe(200);
   });
 });
