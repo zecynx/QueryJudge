@@ -1,14 +1,18 @@
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
   evalRounds,
+  judgments,
   pairs,
+  productSnapshots,
   projects,
   queries,
   resampleRecords,
+  users,
 } from "../db/schema";
 import { parseLevels } from "../judging/grading";
+import { jsonColumn } from "../judging/json";
 import {
   computeMetrics,
   resolveRoundGrades,
@@ -359,6 +363,165 @@ app.get(
       k,
       shared_queries: sharedQueries,
       per_query: perQuery,
+    });
+  },
+);
+
+/**
+ * Judgment drill-down (M5), PM/admin only — the "指标可回溯到判定明细" link:
+ * every number the metrics/compare endpoints report can be traced back to
+ * the individual judgments behind it.
+ *
+ * GET /api/rounds/:id/queries/:queryId/judgments
+ *
+ * The round is tenant-scoped (findOwningRound) and the query must belong to
+ * the round's project; cross-tenant, cross-project, and unknown ids are all
+ * the same 404. A query of the project that simply has no pairs in this
+ * round drills to an empty list (200).
+ *
+ * pairs is the query's FULL ranked list for the round (rank ascending),
+ * including unfinalized pairs — drilling from a metric must show the whole
+ * list the metric was computed over. final_grade/final_source come from
+ * Task 1's resolveRoundGrades (the exact same resolution the metrics
+ * endpoints use — no second priority implementation), so unfinalized pairs
+ * surface both as null. judgments lists every judgment of the pair
+ * (created_at ascending, id tiebreak; source='resample' audit entries
+ * included) with judge_name resolved via judge_id → users.name (null for
+ * reused labels, which carry no judge). resample mounts the pair's LATEST
+ * resample_records row of THIS round (round_id match) or null. product is
+ * the pair's snapshot with attrs parsed per the jsonColumn convention
+ * (never a raw string).
+ */
+app.get(
+  "/rounds/:id/queries/:queryId/judgments",
+  requireRole("tenant_admin", "project_manager"),
+  async (c) => {
+    const db = createDb(c.env);
+    const tenantId = c.get("tenantId");
+    const roundId = c.req.param("id") ?? "";
+    const queryId = c.req.param("queryId") ?? "";
+
+    const found = await findOwningRound(db, roundId, tenantId);
+    if (!found) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const queryRows = await db
+      .select()
+      .from(queries)
+      .where(
+        and(
+          eq(queries.id, queryId),
+          eq(queries.projectId, found.round.projectId),
+        ),
+      )
+      .limit(1);
+    const query = queryRows[0];
+    if (!query) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const pairRows = await db
+      .select({ pair: pairs, snapshot: productSnapshots })
+      .from(pairs)
+      .innerJoin(
+        productSnapshots,
+        eq(pairs.snapshotId, productSnapshots.id),
+      )
+      .where(and(eq(pairs.roundId, roundId), eq(pairs.queryId, queryId)))
+      .orderBy(asc(pairs.rank), asc(pairs.id));
+    const pairIds = pairRows.map((r) => r.pair.id);
+
+    // Same source as the metrics endpoints (Task 1): only finalized pairs
+    // resolve, so anything unfinalized maps to null below.
+    const grades = await resolveRoundGrades(db, roundId);
+    const finalByPair = new Map(grades.map((g) => [g.pairId, g]));
+
+    const judgmentRows =
+      pairIds.length > 0
+        ? await db
+            .select({
+              id: judgments.id,
+              pairId: judgments.pairId,
+              source: judgments.source,
+              grade: judgments.grade,
+              reason: judgments.reason,
+              judgeName: users.name,
+              createdAt: judgments.createdAt,
+            })
+            .from(judgments)
+            .leftJoin(users, eq(judgments.judgeId, users.id))
+            .where(inArray(judgments.pairId, pairIds))
+            .orderBy(asc(judgments.createdAt), asc(judgments.id))
+        : [];
+    const judgmentsByPair = new Map<string, typeof judgmentRows>();
+    for (const row of judgmentRows) {
+      const list = judgmentsByPair.get(row.pairId);
+      if (list) list.push(row);
+      else judgmentsByPair.set(row.pairId, [row]);
+    }
+
+    // Latest-first per pair; the first row seen per pair wins.
+    const resampleRows =
+      pairIds.length > 0
+        ? await db
+            .select()
+            .from(resampleRecords)
+            .where(
+              and(
+                eq(resampleRecords.roundId, roundId),
+                inArray(resampleRecords.pairId, pairIds),
+              ),
+            )
+            .orderBy(desc(resampleRecords.createdAt), desc(resampleRecords.id))
+        : [];
+    const latestResample = new Map<string, (typeof resampleRows)[number]>();
+    for (const row of resampleRows) {
+      if (!latestResample.has(row.pairId)) {
+        latestResample.set(row.pairId, row);
+      }
+    }
+
+    return c.json({
+      query: {
+        id: query.id,
+        text: query.text,
+        category: query.category,
+        query_type: query.queryType,
+        frequency: query.frequency,
+      },
+      pairs: pairRows.map(({ pair, snapshot }) => {
+        const final = finalByPair.get(pair.id);
+        const resample = latestResample.get(pair.id);
+        return {
+          pair_id: pair.id,
+          rank: pair.rank,
+          product: {
+            product_id: pair.productId,
+            title: snapshot.title,
+            category: snapshot.category,
+            image_url: snapshot.imageUrl,
+            price: snapshot.price,
+            attrs: jsonColumn(snapshot.attrs),
+          },
+          final_grade: final?.grade ?? null,
+          final_source: final?.source ?? null,
+          judgments: (judgmentsByPair.get(pair.id) ?? []).map((j) => ({
+            source: j.source,
+            grade: j.grade,
+            reason: j.reason,
+            judge_name: j.judgeName,
+            created_at: j.createdAt,
+          })),
+          resample: resample
+            ? {
+                original_grade: resample.originalGrade,
+                regrade: resample.regrade,
+                overturned: resample.overturned === 1,
+              }
+            : null,
+        };
+      }),
     });
   },
 );

@@ -86,6 +86,15 @@ let cmpQ2Id = ""; // in both rounds, declines
 let cmpQOnlyAId = ""; // only in round A
 let cmpQOnlyBId = ""; // only in round B
 
+let drillRoundId = "";
+let drillOtherRoundId = "";
+let drillQ1Id = "";
+let drillQ2Id = "";
+let drillP1Id = ""; // dq1 rank1: human_agreed + resample trail
+let drillP4Id = ""; // dq1 rank4: unfinalized (rating)
+let drillP5Id = ""; // dq1 rank5: pending, no judgments
+let otherRoundPairId = ""; // same query, other round — must never leak
+
 let pmCookie = "";
 let adminCookie = "";
 let raterCookie = "";
@@ -164,6 +173,12 @@ async function makePair(
   productId: string,
   rank: number,
   status: "pending" | "rating" | "arbitration" | "finalized" = "finalized",
+  snapshotMeta: {
+    category?: string;
+    imageUrl?: string;
+    price?: string;
+    attrs?: unknown;
+  } = {},
 ): Promise<string> {
   const snapshotId = crypto.randomUUID();
   await db.insert(productSnapshots).values({
@@ -171,6 +186,11 @@ async function makePair(
     projectId,
     productId,
     title: `Product ${productId}`,
+    category: snapshotMeta.category ?? null,
+    imageUrl: snapshotMeta.imageUrl ?? null,
+    price: snapshotMeta.price ?? null,
+    attrs:
+      snapshotMeta.attrs === undefined ? null : JSON.stringify(snapshotMeta.attrs),
     fingerprint: `fp-${productId}`,
     roundId,
   });
@@ -197,6 +217,24 @@ async function addJudgment(
     pairId,
     source,
     grade,
+  });
+}
+
+/** Judgment with the audit fields the drill-down endpoint exposes. */
+async function addDrillJudgment(
+  pairId: string,
+  source: "human" | "arbitration" | "reused" | "resample",
+  grade: number,
+  extra: { judgeId?: string; reason?: string; createdAt: Date },
+): Promise<void> {
+  await db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId,
+    source,
+    grade,
+    judgeId: extra.judgeId ?? null,
+    reason: extra.reason ?? null,
+    createdAt: extra.createdAt,
   });
 }
 
@@ -232,6 +270,52 @@ interface CompareBody {
     a: number | null;
     b: number | null;
     delta: number | null;
+  }>;
+}
+
+function fetchDrill(
+  roundId: string,
+  queryId: string,
+  cookie?: string,
+): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/rounds/${roundId}/queries/${queryId}/judgments`, {
+    headers: cookie ? { cookie } : {},
+  });
+}
+
+interface DrillBody {
+  query: {
+    id: string;
+    text: string;
+    category: string | null;
+    query_type: string | null;
+    frequency: number | null;
+  };
+  pairs: Array<{
+    pair_id: string;
+    rank: number;
+    product: {
+      product_id: string;
+      title: string;
+      category: string | null;
+      image_url: string | null;
+      price: string | null;
+      attrs: unknown;
+    };
+    final_grade: number | null;
+    final_source: string | null;
+    judgments: Array<{
+      source: string;
+      grade: number;
+      reason: string | null;
+      judge_name: string | null;
+      created_at: string;
+    }>;
+    resample: {
+      original_grade: number;
+      regrade: number;
+      overturned: boolean;
+    } | null;
   }>;
 }
 
@@ -368,6 +452,114 @@ beforeAll(async () => {
       await addJudgment(pairId, "human", grade);
     }
   }
+
+  // --- Drill-down fixture (Task 4) ----------------------------------------
+  // One round, two queries; dq1 exercises every pair shape the endpoint
+  // serializes. Distinct hourly created_at values keep the judgment order
+  // deterministic under D1's second-precision timestamps.
+  //   dq1 rank1: human 2/2 (+ audit resample judgment) -> final 2 human_agreed
+  //   dq1 rank2: human 1 vs 3, arbitration 1          -> final 1 arbitration
+  //   dq1 rank3: reused 3 (no judge)                  -> final 3 reused
+  //   dq1 rank4: rating, one human judgment           -> unfinalized (nulls)
+  //   dq1 rank5: pending, no judgments                -> unfinalized (nulls)
+  //   dq2 rank1: human 3/3                            -> final 3 human_agreed
+  const drillProjectId = await makeProject("metrics-drill");
+  drillQ1Id = await makeQuery(drillProjectId, "drill alpha", {
+    category: "drill-cat",
+    queryType: "navigational",
+    frequency: 7,
+  });
+  drillQ2Id = await makeQuery(drillProjectId, "drill beta", { frequency: 1 });
+  drillRoundId = await makeRound(drillProjectId, "drill", "done");
+  drillOtherRoundId = await makeRound(drillProjectId, "drill-other", "done");
+
+  const ritaId = (await makeUser("rita@example.com", "rater", tenantId)).userId;
+  const rajId = (await makeUser("raj@example.com", "rater", tenantId)).userId;
+  const arleneId = (await makeUser("arlene@example.com", "arbitrator", tenantId)).userId;
+  const T = (hour: number) => new Date(Date.UTC(2026, 10, 25, hour));
+
+  drillP1Id = await makePair(
+    drillProjectId,
+    drillRoundId,
+    drillQ1Id,
+    "d-q1-p1",
+    1,
+    "finalized",
+    {
+      category: "phones",
+      imageUrl: "https://img.example.com/p1.png",
+      price: "9.99",
+      attrs: { color: "black", size: "M" },
+    },
+  );
+  await addDrillJudgment(drillP1Id, "human", 2, { judgeId: ritaId, createdAt: T(1) });
+  await addDrillJudgment(drillP1Id, "human", 2, {
+    judgeId: rajId,
+    reason: "matches intent",
+    createdAt: T(2),
+  });
+  // Audit-only resample judgment: listed, but never the final grade source.
+  await addDrillJudgment(drillP1Id, "resample", 0, {
+    judgeId: rajId,
+    reason: "stale title",
+    createdAt: T(3),
+  });
+  // Two resample records on this round (latest wins) plus an even newer one
+  // on the other round (must be ignored — round_id mismatch).
+  await db.insert(resampleRecords).values({
+    id: crypto.randomUUID(),
+    roundId: drillRoundId,
+    pairId: drillP1Id,
+    originalGrade: 2,
+    regrade: 2,
+    overturned: 0,
+    createdAt: T(4),
+  });
+  await db.insert(resampleRecords).values({
+    id: crypto.randomUUID(),
+    roundId: drillRoundId,
+    pairId: drillP1Id,
+    originalGrade: 2,
+    regrade: 0,
+    overturned: 1,
+    createdAt: T(5),
+  });
+  await db.insert(resampleRecords).values({
+    id: crypto.randomUUID(),
+    roundId: drillOtherRoundId,
+    pairId: drillP1Id,
+    originalGrade: 2,
+    regrade: 3,
+    overturned: 1,
+    createdAt: T(6),
+  });
+
+  const drillP2Id = await makePair(drillProjectId, drillRoundId, drillQ1Id, "d-q1-p2", 2);
+  await addDrillJudgment(drillP2Id, "human", 1, { judgeId: ritaId, createdAt: T(1) });
+  await addDrillJudgment(drillP2Id, "human", 3, { judgeId: rajId, createdAt: T(2) });
+  await addDrillJudgment(drillP2Id, "arbitration", 1, {
+    judgeId: arleneId,
+    reason: "off-topic",
+    createdAt: T(3),
+  });
+
+  const drillP3Id = await makePair(drillProjectId, drillRoundId, drillQ1Id, "d-q1-p3", 3);
+  await addDrillJudgment(drillP3Id, "reused", 3, { createdAt: T(1) });
+
+  drillP4Id = await makePair(drillProjectId, drillRoundId, drillQ1Id, "d-q1-p4", 4, "rating");
+  await addDrillJudgment(drillP4Id, "human", 1, { judgeId: ritaId, createdAt: T(1) });
+
+  drillP5Id = await makePair(drillProjectId, drillRoundId, drillQ1Id, "d-q1-p5", 5, "pending");
+
+  const drillQ2P1Id = await makePair(drillProjectId, drillRoundId, drillQ2Id, "d-q2-p1", 1);
+  await addDrillJudgment(drillQ2P1Id, "human", 3, { judgeId: rajId, createdAt: T(1) });
+  await addDrillJudgment(drillQ2P1Id, "human", 3, { judgeId: ritaId, createdAt: T(2) });
+
+  // Same query in another round of the same project: never leaks into the
+  // drill round's response (and vice versa).
+  otherRoundPairId = await makePair(drillProjectId, drillOtherRoundId, drillQ1Id, "d-x-p1", 1);
+  await addDrillJudgment(otherRoundPairId, "human", 0, { judgeId: ritaId, createdAt: T(1) });
+  await addDrillJudgment(otherRoundPairId, "human", 0, { judgeId: rajId, createdAt: T(2) });
 });
 
 describe("GET /api/rounds/:id/metrics", () => {
@@ -715,5 +907,201 @@ describe("GET /api/rounds/:a/compare/:b", () => {
   it("allows tenant_admin", async () => {
     const res = await fetchCompare(cmpRoundAId, cmpRoundBId, adminCookie);
     expect(res.status).toBe(200);
+  });
+});
+
+describe("GET /api/rounds/:id/queries/:queryId/judgments", () => {
+  it("returns the full ranked list with product, judgments, and resample detail", async () => {
+    const res = await fetchDrill(drillRoundId, drillQ1Id, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<DrillBody>();
+
+    expect(body.query).toEqual({
+      id: drillQ1Id,
+      text: "drill alpha",
+      category: "drill-cat",
+      query_type: "navigational",
+      frequency: 7,
+    });
+
+    // All five pairs of the round, rank ascending — unfinalized included.
+    expect(body.pairs.map((p) => p.rank)).toEqual([1, 2, 3, 4, 5]);
+
+    const [p1, p2, p3, p4, p5] = body.pairs;
+
+    // rank1: human_agreed, resample judgment listed but never final.
+    expect(p1?.pair_id).toBe(drillP1Id);
+    expect(p1?.product).toEqual({
+      product_id: "d-q1-p1",
+      title: "Product d-q1-p1",
+      category: "phones",
+      image_url: "https://img.example.com/p1.png",
+      price: "9.99",
+      attrs: { color: "black", size: "M" },
+    });
+    expect(p1?.final_grade).toBe(2);
+    expect(p1?.final_source).toBe("human_agreed");
+    expect(p1?.judgments).toEqual([
+      {
+        source: "human",
+        grade: 2,
+        reason: null,
+        judge_name: "rita@example.com",
+        created_at: "2026-11-25T01:00:00.000Z",
+      },
+      {
+        source: "human",
+        grade: 2,
+        reason: "matches intent",
+        judge_name: "raj@example.com",
+        created_at: "2026-11-25T02:00:00.000Z",
+      },
+      {
+        source: "resample",
+        grade: 0,
+        reason: "stale title",
+        judge_name: "raj@example.com",
+        created_at: "2026-11-25T03:00:00.000Z",
+      },
+    ]);
+
+    // rank2: arbitration wins over the human disagreement.
+    expect(p2?.final_grade).toBe(1);
+    expect(p2?.final_source).toBe("arbitration");
+    expect(p2?.judgments.map((j) => j.judge_name)).toEqual([
+      "rita@example.com",
+      "raj@example.com",
+      "arlene@example.com",
+    ]);
+    expect(p2?.judgments.map((j) => j.source)).toEqual([
+      "human",
+      "human",
+      "arbitration",
+    ]);
+    expect(p2?.resample).toBeNull();
+
+    // rank3: reused labels have no judge.
+    expect(p3?.final_grade).toBe(3);
+    expect(p3?.final_source).toBe("reused");
+    expect(p3?.judgments).toEqual([
+      {
+        source: "reused",
+        grade: 3,
+        reason: null,
+        judge_name: null,
+        created_at: "2026-11-25T01:00:00.000Z",
+      },
+    ]);
+    expect(p3?.product.attrs).toBeNull();
+
+    // rank4: unfinalized pair — null final, judgments still visible.
+    expect(p4?.pair_id).toBe(drillP4Id);
+    expect(p4?.final_grade).toBeNull();
+    expect(p4?.final_source).toBeNull();
+    expect(p4?.judgments).toHaveLength(1);
+    expect(p4?.resample).toBeNull();
+
+    // rank5: pending pair — no judgments at all.
+    expect(p5?.pair_id).toBe(drillP5Id);
+    expect(p5?.final_grade).toBeNull();
+    expect(p5?.final_source).toBeNull();
+    expect(p5?.judgments).toEqual([]);
+  });
+
+  it("mounts the latest resample record of THIS round (overturned pair)", async () => {
+    const res = await fetchDrill(drillRoundId, drillQ1Id, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<DrillBody>();
+    const p1 = body.pairs.find((p) => p.pair_id === drillP1Id);
+    // Latest round-matching record (T5) wins over the upheld one (T4); the
+    // even newer T6 record belongs to drillOtherRound and must be ignored.
+    expect(p1?.resample).toEqual({
+      original_grade: 2,
+      regrade: 0,
+      overturned: true,
+    });
+  });
+
+  it("stays traceable to the metrics endpoint (same grades, same pairs)", async () => {
+    const metricsRes = await fetchMetrics(drillRoundId, pmCookie, "?k=5");
+    expect(metricsRes.status).toBe(200);
+    const metrics = await metricsRes.json<MetricsBody>();
+
+    const drill1 = await (await fetchDrill(drillRoundId, drillQ1Id, pmCookie)).json<DrillBody>();
+    const drill2 = await (await fetchDrill(drillRoundId, drillQ2Id, pmCookie)).json<DrillBody>();
+
+    // Every pair the metrics endpoint counts appears in the drill-down with
+    // a non-null final grade — no more, no fewer.
+    const graded = [...drill1.pairs, ...drill2.pairs].filter(
+      (p) => p.final_grade !== null,
+    );
+    expect(graded.length).toBe(metrics.graded_pairs);
+
+    // Recomputing NDCG from the drill grades reproduces the endpoint value:
+    // dq1 [2,1,3] weight 7, dq2 [3] weight 1 (exp gain, frequency weighting).
+    const dcgOf = (grades: number[]) =>
+      grades.reduce((sum, g, i) => sum + (2 ** g - 1) / Math.log2(i + 2), 0);
+    const ndcgOf = (grades: number[]) => {
+      const idcg = dcgOf([...grades].sort((a, b) => b - a));
+      return idcg === 0 ? 0 : dcgOf(grades) / idcg;
+    };
+    const dq1Grades = drill1.pairs
+      .filter((p) => p.final_grade !== null)
+      .map((p) => p.final_grade as number);
+    const dq2Grades = drill2.pairs
+      .filter((p) => p.final_grade !== null)
+      .map((p) => p.final_grade as number);
+    expect(dq1Grades).toEqual([2, 1, 3]);
+    expect(dq2Grades).toEqual([3]);
+    const expected = (7 * ndcgOf(dq1Grades) + 1 * ndcgOf(dq2Grades)) / 8;
+    expect(metrics.overall.ndcg["5"]).toBeCloseTo(expected, 10);
+  });
+
+  it("never mixes in pairs from another round of the same query", async () => {
+    const res = await fetchDrill(drillRoundId, drillQ1Id, pmCookie);
+    const body = await res.json<DrillBody>();
+    expect(body.pairs.some((p) => p.pair_id === otherRoundPairId)).toBe(false);
+
+    const other = await (await fetchDrill(drillOtherRoundId, drillQ1Id, pmCookie)).json<DrillBody>();
+    expect(other.pairs.map((p) => p.pair_id)).toEqual([otherRoundPairId]);
+    expect(other.pairs[0]?.final_grade).toBe(0);
+    // The other round's resample record attaches there, not to drillRound.
+    expect(other.pairs[0]?.resample).toBeNull();
+
+    // A project query with no pairs in this round drills to an empty list.
+    const empty = await (await fetchDrill(drillOtherRoundId, drillQ2Id, pmCookie)).json<DrillBody>();
+    expect(empty.query.id).toBe(drillQ2Id);
+    expect(empty.pairs).toEqual([]);
+  });
+
+  it("rejects raters and arbitrators with 403, anonymous with 401", async () => {
+    for (const cookie of [raterCookie, arbitratorCookie]) {
+      const res = await fetchDrill(drillRoundId, drillQ1Id, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden" });
+    }
+    const anon = await fetchDrill(drillRoundId, drillQ1Id);
+    expect(anon.status).toBe(401);
+  });
+
+  it("allows tenant_admin", async () => {
+    const res = await fetchDrill(drillRoundId, drillQ1Id, adminCookie);
+    expect(res.status).toBe(200);
+  });
+
+  it("returns 404 for unknown ids, other projects' queries, and cross-tenant callers", async () => {
+    const missingRound = await fetchDrill(crypto.randomUUID(), drillQ1Id, pmCookie);
+    expect(missingRound.status).toBe(404);
+    expect(await missingRound.json()).toEqual({ error: "not_found" });
+
+    const missingQuery = await fetchDrill(drillRoundId, crypto.randomUUID(), pmCookie);
+    expect(missingQuery.status).toBe(404);
+
+    // cmpQ1Id lives in the metrics-compare project, not metrics-drill.
+    const crossProject = await fetchDrill(drillRoundId, cmpQ1Id, pmCookie);
+    expect(crossProject.status).toBe(404);
+
+    const crossTenant = await fetchDrill(drillRoundId, drillQ1Id, outsiderCookie);
+    expect(crossTenant.status).toBe(404);
   });
 });
