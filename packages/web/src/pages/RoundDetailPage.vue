@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -8,11 +8,20 @@ import InvalidationQueue from "../components/InvalidationQueue.vue";
 import QcPanel from "../components/QcPanel.vue";
 import RoundCompare from "../components/RoundCompare.vue";
 import RoundReport from "../components/RoundReport.vue";
+import { useAuthStore } from "../stores/auth";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 const roundId = route.params.id as string;
+
+interface FetchStats {
+  total: number;
+  pending: number;
+  success: number;
+  failed: number;
+}
 
 interface RoundProgress {
   status: string;
@@ -30,6 +39,8 @@ interface RoundProgress {
     fresh_judged: number;
     invalidated_pending: number;
   };
+  /** M6: fetch-job tallies for search-source rounds; null for file imports. */
+  fetch: FetchStats | null;
 }
 
 const progress = ref<RoundProgress | null>(null);
@@ -37,6 +48,11 @@ const loading = ref(false);
 const loadError = ref("");
 const starting = ref(false);
 const startError = ref("");
+
+// Retry of failed fetch jobs is PM/admin-only, same gate as the API.
+const canManageRound = computed(() =>
+  (auth.user?.roles ?? []).some((role) => ["tenant_admin", "project_manager"].includes(role)),
+);
 
 const statusCounts = computed(() => [
   { key: "pending", count: progress.value?.pending ?? 0 },
@@ -52,6 +68,30 @@ const reuseCounts = computed(() => [
 ]);
 
 const isDraft = computed(() => progress.value?.status === "draft");
+const isCollecting = computed(() => progress.value?.status === "collecting");
+
+// The QC/report/compare panels only have data once rating starts; draft and
+// collecting rounds both lack finalized pairs.
+const showRatingPanels = computed(
+  () => progress.value !== null && !isDraft.value && !isCollecting.value,
+);
+
+const fetchStats = computed(() => progress.value?.fetch ?? null);
+const fetchPercent = computed(() => {
+  const fetch = fetchStats.value;
+  if (!fetch || fetch.total === 0) return 0;
+  return Math.round((fetch.success / fetch.total) * 100);
+});
+const canRetryFetch = computed(
+  () =>
+    canManageRound.value &&
+    (fetchStats.value?.failed ?? 0) > 0 &&
+    (isCollecting.value || isDraft.value),
+);
+
+const retryingFetch = ref(false);
+const retryFetchError = ref("");
+const retryFetchNotice = ref("");
 
 function statusType(status: string): "info" | "warning" | "success" {
   if (status === "rating" || status === "arbitrating") return "warning";
@@ -60,21 +100,66 @@ function statusType(status: string): "info" | "warning" | "success" {
 }
 
 function statusLabel(status: string): string {
+  if (status === "collecting") return t("page.roundDetail.statusCollecting");
   if (status === "rating") return t("page.roundDetail.statusRating");
   if (status === "arbitrating") return t("page.roundDetail.statusArbitrating");
   if (status === "done") return t("page.roundDetail.statusDone");
   return t("page.roundDetail.statusDraft");
 }
 
-async function loadProgress(): Promise<void> {
-  loading.value = true;
+/** While the round is collecting, the fetch queue advances in the
+ *  background — poll quietly (no spinner flash) until it leaves that state. */
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function syncPolling(): void {
+  if (progress.value?.status === "collecting") {
+    if (pollTimer === null) {
+      pollTimer = setInterval(() => {
+        void loadProgress(true);
+      }, 3000);
+    }
+  } else {
+    stopPolling();
+  }
+}
+
+async function loadProgress(quiet = false): Promise<void> {
+  if (!quiet) loading.value = true;
   loadError.value = "";
   try {
     progress.value = await api<RoundProgress>(`/api/rounds/${roundId}/progress`);
+    syncPolling();
   } catch {
     loadError.value = t("page.roundDetail.loadError");
   } finally {
-    loading.value = false;
+    if (!quiet) loading.value = false;
+  }
+}
+
+/** Manual retry of failed fetch jobs (M6): the backend resets them to
+ *  pending and redispatches; a draft round drops back to collecting. */
+async function onRetryFetch(): Promise<void> {
+  if (retryingFetch.value) return;
+  retryingFetch.value = true;
+  retryFetchError.value = "";
+  retryFetchNotice.value = "";
+  try {
+    const res = await api<{ retried: number }>(`/api/rounds/${roundId}/fetch/retry`, {
+      method: "POST",
+    });
+    retryFetchNotice.value = t("page.roundDetail.fetch.retried", { count: res.retried });
+    await loadProgress(true);
+  } catch {
+    retryFetchError.value = t("page.roundDetail.fetch.retryError");
+  } finally {
+    retryingFetch.value = false;
   }
 }
 
@@ -113,6 +198,7 @@ function goArbitration(): void {
 }
 
 onMounted(loadProgress);
+onUnmounted(stopPolling);
 </script>
 
 <template>
@@ -137,6 +223,45 @@ onMounted(loadProgress);
 
     <el-card v-loading="loading" class="progress-card">
       <template v-if="progress">
+        <!-- M6: live fetch progress while the search-source round collects. -->
+        <div v-if="fetchStats && isCollecting" class="fetch-area">
+          <div class="fetch-title">{{ t("page.roundDetail.fetch.title") }}</div>
+          <el-progress :percentage="fetchPercent" :stroke-width="14" class="fetch-bar" />
+          <div class="fetch-meta">
+            <span>{{ t("page.roundDetail.fetch.progress", { success: fetchStats.success, total: fetchStats.total }) }}</span>
+            <span>{{ t("page.roundDetail.fetch.pending", { count: fetchStats.pending }) }}</span>
+            <span v-if="fetchStats.failed > 0" class="fetch-failed">
+              {{ t("page.roundDetail.fetch.failed", { count: fetchStats.failed }) }}
+            </span>
+          </div>
+          <div class="fetch-hint">{{ t("page.roundDetail.fetch.collectingHint") }}</div>
+          <div v-if="canRetryFetch" class="fetch-actions">
+            <el-button size="small" type="warning" :loading="retryingFetch" @click="onRetryFetch">
+              {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
+            </el-button>
+          </div>
+          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
+        </div>
+        <!-- Once collecting finishes the area collapses to a one-line final
+             tally (plus the retry action while the round is still draft). -->
+        <div v-else-if="fetchStats" class="fetch-final">
+          <span>
+            {{ t("page.roundDetail.fetch.finalLine", { success: fetchStats.success, total: fetchStats.total, failed: fetchStats.failed }) }}
+          </span>
+          <el-button
+            v-if="canRetryFetch"
+            size="small"
+            type="warning"
+            :loading="retryingFetch"
+            @click="onRetryFetch"
+          >
+            {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
+          </el-button>
+          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
+        </div>
+
         <div class="progress-head">
           <span class="progress-percent">{{ progress.percent }}%</span>
           <span class="progress-total">
@@ -184,17 +309,17 @@ onMounted(loadProgress);
       </template>
     </el-card>
 
-    <!-- QC has no data for draft rounds; mount the panel once the round
-         leaves draft (it self-gates to PM/admin like the queue below). -->
-    <QcPanel v-if="progress && !isDraft" :round-id="roundId" :status="progress.status" @resampled="loadProgress" />
+    <!-- QC has no data for draft/collecting rounds; mount the panel once the
+         round starts rating (it self-gates to PM/admin like the queue below). -->
+    <QcPanel v-if="progress && showRatingPanels" :round-id="roundId" :status="progress.status" @resampled="loadProgress" />
 
     <!-- Metrics report likewise only has data once pairs finalize; it
          self-gates to PM/admin exactly like the QC panel above. -->
-    <RoundReport v-if="progress && !isDraft" :round-id="roundId" />
+    <RoundReport v-if="showRatingPanels" :round-id="roundId" />
 
     <!-- Version comparison against a sibling round (same PM/admin gating
          as the report above). -->
-    <RoundCompare v-if="progress && !isDraft" :round-id="roundId" :project-id="progress.project_id" />
+    <RoundCompare v-if="progress && showRatingPanels" :round-id="roundId" :project-id="progress.project_id" />
 
     <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
   </div>
@@ -281,6 +406,55 @@ onMounted(loadProgress);
 }
 .start-error {
   margin-bottom: 12px;
+}
+.fetch-area {
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #ebeef5;
+}
+.fetch-title {
+  font-size: 14px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.fetch-bar {
+  margin-bottom: 8px;
+}
+.fetch-meta {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+.fetch-failed {
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+.fetch-hint {
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 8px;
+}
+.fetch-actions {
+  margin-top: 4px;
+}
+.fetch-alert {
+  margin-top: 8px;
+}
+.fetch-final {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ebeef5;
+  font-size: 13px;
+  color: #606266;
+}
+.fetch-final .fetch-alert {
+  width: 100%;
 }
 .actions-row {
   display: flex;

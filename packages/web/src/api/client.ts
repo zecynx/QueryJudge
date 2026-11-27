@@ -27,5 +27,10 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(res.status, code);
   }
 
+  // 204 No Content (e.g. DELETE) has no body to parse.
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
   return (await res.json()) as T;
 }

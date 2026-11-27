@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import {
   computePreviewStats,
   normalizeQueryText,
@@ -55,10 +55,35 @@ const visible = computed({
 
 // Wizard steps: 0 = name, 1 = upload, 2 = preview/confirm. Once the import
 // succeeds, `result` takes over step 2 and offers the start action.
+//
+// M6: with `sourceMode === "search"` steps 1/2 change meaning — step 1 picks
+// the search source + top_n and creates the round in one shot (the POST
+// starts fetching immediately), step 2 is the collecting done screen.
 const step = ref(0);
 const round = ref<Round | null>(null);
 const phase = ref<"form" | "result">("form");
 const started = ref(false);
+
+const sourceMode = ref<"file" | "search">("file");
+const sources = ref<{ id: string; name: string }[]>([]);
+const sourcesLoading = ref(false);
+const sourcesError = ref("");
+const searchForm = reactive({ sourceId: "", topN: 20 });
+const searchCreated = ref(false);
+
+const stepTitles = computed(() =>
+  sourceMode.value === "search"
+    ? [
+        t("page.projectDetail.roundWizard.stepName"),
+        t("page.projectDetail.roundWizard.stepSource"),
+        t("page.projectDetail.roundWizard.stepDone"),
+      ]
+    : [
+        t("page.projectDetail.roundWizard.stepName"),
+        t("page.projectDetail.roundWizard.stepUpload"),
+        t("page.projectDetail.roundWizard.stepPreview"),
+      ],
+);
 
 const nameFormRef = ref<FormInstance>();
 const nameForm = reactive({ name: "" });
@@ -91,6 +116,13 @@ function reset(): void {
   round.value = null;
   phase.value = "form";
   started.value = false;
+  sourceMode.value = "file";
+  sources.value = [];
+  sourcesLoading.value = false;
+  sourcesError.value = "";
+  searchForm.sourceId = "";
+  searchForm.topN = 20;
+  searchCreated.value = false;
   nameForm.name = "";
   uploadForm.format = "csv";
   uploadForm.content = "";
@@ -125,6 +157,13 @@ async function onFileChange(event: Event): Promise<void> {
 async function createRound(): Promise<void> {
   errorMessage.value = "";
   await nameFormRef.value?.validate();
+  if (sourceMode.value === "search") {
+    // Search-source rounds are created in one shot at step 1: the POST needs
+    // the chosen source and the round starts collecting immediately.
+    step.value = 1;
+    void loadSources();
+    return;
+  }
   submitting.value = true;
   try {
     const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
@@ -139,6 +178,70 @@ async function createRound(): Promise<void> {
   } finally {
     submitting.value = false;
   }
+}
+
+/** Lists the project's search sources for the step-1 dropdown (search mode).
+ * The list is PM/admin-only like the management page it links to. */
+async function loadSources(): Promise<void> {
+  if (sourcesLoading.value) return;
+  sourcesLoading.value = true;
+  sourcesError.value = "";
+  try {
+    const res = await api<{ items: { id: string; name: string }[] }>(
+      `/api/projects/${props.projectId}/search-sources`,
+    );
+    sources.value = res.items;
+  } catch {
+    sourcesError.value = t("page.projectDetail.roundWizard.sourceLoadError");
+  } finally {
+    sourcesLoading.value = false;
+  }
+}
+
+/** Creates a search-source round: one POST with the source id, after which
+ * the round is `collecting` and the fetch queue fills it in the background. */
+async function createSearchRound(): Promise<void> {
+  errorMessage.value = "";
+  if (!searchForm.sourceId) {
+    errorMessage.value = t("page.projectDetail.roundWizard.sourceRequired");
+    return;
+  }
+  submitting.value = true;
+  try {
+    const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: nameForm.name.trim(),
+        search_source_id: searchForm.sourceId,
+        top_n: searchForm.topN,
+      }),
+    });
+    round.value = res.round;
+    searchCreated.value = true;
+    step.value = 2;
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "no_queries") {
+      errorMessage.value = t("page.projectDetail.roundWizard.createNoQueries");
+    } else if (err instanceof ApiError && err.code === "queue_not_configured") {
+      errorMessage.value = t("page.projectDetail.roundWizard.createQueueNotConfigured");
+    } else if (err instanceof ApiError && err.code === "not_found") {
+      errorMessage.value = t("page.projectDetail.roundWizard.createSourceNotFound");
+    } else {
+      errorMessage.value = t("page.projectDetail.roundWizard.createError");
+    }
+  } finally {
+    submitting.value = false;
+  }
+}
+
+/** Closes the wizard and jumps to the round detail page, where the fetch
+ * progress of a collecting round is shown live. */
+function goRoundDetail(): void {
+  if (!round.value) return;
+  const roundId = round.value.id;
+  visible.value = false;
+  void router.push(`/rounds/${roundId}`);
 }
 
 /** Loads every query text of the project (paginated) so the preview can
@@ -255,9 +358,7 @@ async function copySample(text: string, index: number): Promise<void> {
     @closed="emit('created')"
   >
     <el-steps :active="step" align-center class="wizard-steps">
-      <el-step :title="t('page.projectDetail.roundWizard.stepName')" />
-      <el-step :title="t('page.projectDetail.roundWizard.stepUpload')" />
-      <el-step :title="t('page.projectDetail.roundWizard.stepPreview')" />
+      <el-step v-for="title in stepTitles" :key="title" :title="title" />
     </el-steps>
 
     <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="wizard-error" />
@@ -271,6 +372,16 @@ async function copySample(text: string, index: number): Promise<void> {
       label-position="top"
       @submit.prevent="createRound"
     >
+      <el-form-item :label="t('page.projectDetail.roundWizard.sourceModeLabel')">
+        <el-radio-group v-model="sourceMode">
+          <el-radio-button value="file">
+            {{ t("page.projectDetail.roundWizard.sourceModeFile") }}
+          </el-radio-button>
+          <el-radio-button value="search">
+            {{ t("page.projectDetail.roundWizard.sourceModeSearch") }}
+          </el-radio-button>
+        </el-radio-group>
+      </el-form-item>
       <el-form-item :label="t('page.projectDetail.roundWizard.nameLabel')" prop="name">
         <el-input
           v-model="nameForm.name"
@@ -280,8 +391,8 @@ async function copySample(text: string, index: number): Promise<void> {
       </el-form-item>
     </el-form>
 
-    <!-- Step 1: upload / paste the results file -->
-    <template v-else-if="step === 1">
+    <!-- Step 1: upload / paste the results file (file mode) -->
+    <template v-else-if="step === 1 && sourceMode === 'file'">
       <el-form label-position="top">
         <el-form-item :label="t('page.projectDetail.roundWizard.formatLabel')">
           <el-radio-group v-model="uploadForm.format">
@@ -317,9 +428,71 @@ async function copySample(text: string, index: number): Promise<void> {
       </el-form>
     </template>
 
+    <!-- Step 1 (search mode): pick the search source + top_n. The round is
+         created by the footer's create button and starts collecting right
+         away. -->
+    <template v-else-if="step === 1 && sourceMode === 'search'">
+      <el-alert
+        v-if="sourcesError"
+        type="error"
+        :title="sourcesError"
+        class="wizard-error"
+      />
+      <el-alert
+        v-else-if="!sourcesLoading && sources.length === 0"
+        type="warning"
+        class="wizard-error"
+        :closable="false"
+        show-icon
+      >
+        <template #title>
+          {{ t("page.projectDetail.roundWizard.sourceEmpty") }}
+          <el-button
+            size="small"
+            text
+            type="primary"
+            @click="visible = false; router.push(`/projects/${projectId}/search-sources`)"
+          >
+            {{ t("page.projectDetail.roundWizard.sourceManageLink") }}
+          </el-button>
+        </template>
+      </el-alert>
+      <el-form v-else label-position="top" @submit.prevent="createSearchRound">
+        <el-form-item :label="t('page.projectDetail.roundWizard.sourceLabel')">
+          <el-select
+            v-model="searchForm.sourceId"
+            :placeholder="t('page.projectDetail.roundWizard.sourcePlaceholder')"
+            :loading="sourcesLoading"
+            class="source-select"
+          >
+            <el-option v-for="source in sources" :key="source.id" :value="source.id" :label="source.name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="t('page.projectDetail.roundWizard.topNLabel')">
+          <el-input-number v-model="searchForm.topN" :min="1" :max="100" />
+        </el-form-item>
+      </el-form>
+    </template>
+
     <!-- Step 2: preview, then the authoritative import result -->
     <template v-else>
-      <template v-if="phase === 'form' && preview">
+      <!-- Search mode: the round exists and the fetch queue is filling it. -->
+      <template v-if="searchCreated">
+        <el-alert
+          type="success"
+          :title="t('page.projectDetail.roundWizard.collectingTitle')"
+          show-icon
+          :closable="false"
+        />
+        <el-alert
+          type="info"
+          :title="t('page.projectDetail.roundWizard.collectingHint')"
+          class="wizard-note"
+          show-icon
+          :closable="false"
+        />
+      </template>
+      <template v-else-if="phase === 'form' && preview">
         <el-alert type="info" :title="t('page.projectDetail.roundWizard.previewNote')" class="wizard-note" />
         <el-descriptions :column="2" border>
           <el-descriptions-item :label="t('page.projectDetail.roundWizard.parsedRows')">
@@ -414,14 +587,35 @@ async function copySample(text: string, index: number): Promise<void> {
           {{ t("page.projectDetail.roundWizard.next") }}
         </el-button>
       </template>
-      <!-- Step 1 -->
-      <template v-else-if="step === 1">
+      <!-- Step 1: file upload -->
+      <template v-else-if="step === 1 && sourceMode === 'file'">
         <el-button :disabled="submitting" @click="step = 0">
           {{ t("page.projectDetail.roundWizard.back") }}
         </el-button>
         <el-button type="primary" :loading="submitting" :disabled="submitting" @click="buildPreview">
           {{ t("page.projectDetail.roundWizard.next") }}
         </el-button>
+      </template>
+      <!-- Step 1: search source -->
+      <template v-else-if="step === 1 && sourceMode === 'search'">
+        <el-button :disabled="submitting" @click="step = 0">
+          {{ t("page.projectDetail.roundWizard.back") }}
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting || sources.length === 0"
+          @click="createSearchRound"
+        >
+          {{ submitting ? t("page.projectDetail.roundWizard.creating") : t("page.projectDetail.roundWizard.createRound") }}
+        </el-button>
+      </template>
+      <!-- Step 2 (search mode): collecting done screen -->
+      <template v-else-if="searchCreated">
+        <el-button type="primary" @click="goRoundDetail">
+          {{ t("page.projectDetail.roundWizard.goRoundDetail") }}
+        </el-button>
+        <el-button @click="onClose">{{ t("page.projectDetail.roundWizard.done") }}</el-button>
       </template>
       <!-- Step 2: preview -->
       <template v-else-if="phase === 'form'">
@@ -478,6 +672,9 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .file-input {
   display: none;
+}
+.source-select {
+  width: 100%;
 }
 .samples-title {
   margin: 16px 0 8px;

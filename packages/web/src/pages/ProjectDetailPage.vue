@@ -119,6 +119,7 @@ function statusType(status: string): "info" | "warning" | "success" {
 }
 
 function statusLabel(status: string): string {
+  if (status === "collecting") return t("page.projectDetail.rounds.statusCollecting");
   if (status === "rating") return t("page.projectDetail.rounds.statusRating");
   if (status === "arbitrating") return t("page.projectDetail.rounds.statusArbitrating");
   if (status === "done") return t("page.projectDetail.rounds.statusDone");
@@ -154,6 +155,9 @@ onMounted(() => {
       <div class="page-header-actions">
         <el-button v-if="canTakeExam" @click="router.push(`/projects/${projectId}/exam`)">
           {{ t("page.projectDetail.examEntry") }}
+        </el-button>
+        <el-button v-if="canManageGolden" @click="router.push(`/projects/${projectId}/search-sources`)">
+          {{ t("page.projectDetail.searchSourcesEntry") }}
         </el-button>
         <el-button
           v-if="canManageGolden"

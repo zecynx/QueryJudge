@@ -11,6 +11,7 @@ import ProjectsPage from "./pages/ProjectsPage.vue";
 import ProjectDetailPage from "./pages/ProjectDetailPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
 import RoundDetailPage from "./pages/RoundDetailPage.vue";
+import SearchSourcesPage from "./pages/SearchSourcesPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
 
@@ -43,6 +44,7 @@ export const router = createRouter({
         { path: "projects", component: ProjectsPage },
         { path: "projects/:id", component: ProjectDetailPage },
         { path: "projects/:id/golden", component: GoldenBankPage },
+        { path: "projects/:id/search-sources", component: SearchSourcesPage },
         { path: "projects/:id/exam", component: ExamPage },
         { path: "tasks", component: RatingPage },
         { path: "arbitration", component: ArbitrationPage },
