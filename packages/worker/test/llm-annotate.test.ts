@@ -1220,6 +1220,86 @@ describe("POST /api/rounds/:id/annotate/fallback", () => {
     expect(pair.humanVotesRequired).toBe(2);
     expect(await jobsOf(roundId)).toHaveLength(0);
   });
+
+  it("does not demote an llm_panel pair that already has one llm vote", async () => {
+    const { projectId } = await seedProject();
+    const cidA = await makeLlmConfig(projectId, { name: "model-a", model: "model-a" });
+    const cidB = await makeLlmConfig(projectId, { name: "model-b", model: "model-b" });
+    stubLlmFetch((body) => {
+      if (body.model === "model-a") return { grade: 3, reason: "完全相关" };
+      return jsonResponse({ error: "boom" }, 500);
+    });
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+      [["fb4-p1", "Product F5"]],
+    );
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return (
+        jobs.length === 2 &&
+        jobs.some((j) => j.status === "success") &&
+        jobs.some((j) => j.status === "failed")
+      );
+    });
+    const [pair] = await roundPairs(roundId);
+    const votesBefore = await votesOf(pair.id);
+    expect(votesBefore).toHaveLength(1);
+    expect(votesBefore[0].source).toBe("llm");
+
+    const res = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ demoted: 0 });
+
+    // Untouched: hvr stays at 2, both job rows remain, the llm vote remains.
+    const after = await roundPairs(roundId);
+    expect(after[0].humanVotesRequired).toBe(2);
+    const jobsAfter = await jobsOf(roundId);
+    expect(jobsAfter).toHaveLength(2);
+    expect(jobsAfter.some((j) => j.status === "success")).toBe(true);
+    expect(jobsAfter.some((j) => j.status === "failed")).toBe(true);
+    expect(await votesOf(pair.id)).toHaveLength(1);
+  });
+
+  it("deletes pending as well as failed llm_jobs when demoting a pair", async () => {
+    const { projectId } = await seedProject();
+    const cidA = await makeLlmConfig(projectId, { name: "model-a", model: "model-a" });
+    const cidB = await makeLlmConfig(projectId, { name: "model-b", model: "model-b" });
+    stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
+    const roundId = await createRoundWithImport(
+      projectId,
+      { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+      [["fb5-p1", "Product F6"]],
+    );
+    await waitFor(async () => {
+      const jobs = await jobsOf(roundId);
+      return jobs.length === 2 && jobs.every((j) => j.status === "failed");
+    });
+    const [pair] = await roundPairs(roundId);
+
+    // Artifically resurrect one job to pending: the pair now has a mix of
+    // pending and failed llm_jobs, but still zero votes.
+    const failedJobs = await jobsOf(roundId);
+    await db
+      .update(llmJobs)
+      .set({ status: "pending", attempts: 0, error: null })
+      .where(eq(llmJobs.id, failedJobs[0].id));
+
+    const res = await api(`/api/rounds/${roundId}/annotate/fallback`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ demoted: 1 });
+
+    const after = await roundPairs(roundId);
+    expect(after[0].humanVotesRequired).toBe(2);
+    expect(await jobsOf(roundId)).toHaveLength(0);
+    expect(await votesOf(pair.id)).toHaveLength(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
