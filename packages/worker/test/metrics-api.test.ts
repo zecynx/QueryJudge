@@ -1,0 +1,529 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createSession } from "../src/auth/session";
+import { createDb, type DrizzleDb } from "../src/db/client";
+import {
+  evalRounds,
+  judgments,
+  memberships,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  resampleRecords,
+  tenants,
+  users,
+  type MembershipRole,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+
+/**
+ * Hand-computed fixture values (levels=4, default threshold max(1,4-2)=2):
+ *   q1 grades by rank [3,0,2,1] exp  NDCG@5 = 8.930676558073393/9.392789260714372
+ *                                    = 0.9508013338940989
+ *   q2 grades by rank [1,3]     exp  NDCG@5 = 5.416508275000202/7.630929753571457
+ *                                    = 0.7098097413968655
+ *   overall (frequency 100:1)        = 0.9484152785228392
+ *   overall (weight none)            = 0.8303055376454822
+ *   q1 linear NDCG@5 = 4.430676558073393/4.761859507142915 = 0.9304509197357168
+ *   q2 linear NDCG@5 (F2 lock)                               = 0.7967075809905066
+ * k=10/20 slice beyond the 4/2 pairs, so NDCG@5 = NDCG@10 = NDCG@20 per query.
+ */
+
+interface MetricsBody {
+  round_id: string;
+  status: string;
+  graded_pairs: number;
+  total_pairs: number;
+  ks: number[];
+  gain: string;
+  weight: string;
+  relevance_threshold: number;
+  overall: {
+    ndcg: Record<string, number | null>;
+    precision: Record<string, number | null>;
+    mrr: Record<string, number | null>;
+  };
+  by_category: Record<string, { queries: number; ndcg: Record<string, number | null> }>;
+  by_query_type: Record<string, { queries: number; ndcg: Record<string, number | null> }>;
+  coverage: {
+    reused: number;
+    human_agreed: number;
+    arbitration: number;
+    llm_confirmed: number;
+    resample_overturns: number;
+  };
+}
+
+let db: DrizzleDb;
+let tenantId = "";
+
+let mainRoundId = "";
+let partialRoundId = "";
+let emptyRoundId = "";
+let wideRoundId = ""; // levels=6 project
+
+let pmCookie = "";
+let adminCookie = "";
+let raterCookie = "";
+let arbitratorCookie = "";
+let outsiderCookie = "";
+
+async function makeUser(
+  email: string,
+  role: MembershipRole,
+  forTenant: string,
+): Promise<{ userId: string; cookie: string }> {
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    tenantId: forTenant,
+    email,
+    name: email,
+    passwordHash: "unused",
+  });
+  await db.insert(memberships).values({
+    id: crypto.randomUUID(),
+    userId,
+    tenantId: forTenant,
+    role,
+  });
+  const token = await createSession(env.SESSIONS, { userId, tenantId: forTenant });
+  return { userId, cookie: `re_session=${token}` };
+}
+
+async function makeProject(
+  name: string,
+  gradingConfig?: Record<string, unknown>,
+): Promise<string> {
+  const projectId = crypto.randomUUID();
+  await db.insert(projects).values({
+    id: projectId,
+    tenantId,
+    name,
+    ...(gradingConfig ? { gradingConfig: JSON.stringify(gradingConfig) } : {}),
+  });
+  return projectId;
+}
+
+async function makeQuery(
+  projectId: string,
+  text: string,
+  meta: { category?: string; queryType?: string; frequency?: number } = {},
+): Promise<string> {
+  const queryId = crypto.randomUUID();
+  await db.insert(queries).values({
+    id: queryId,
+    projectId,
+    text,
+    hash: `hash-${queryId}`,
+    category: meta.category ?? null,
+    queryType: meta.queryType ?? null,
+    frequency: meta.frequency ?? null,
+  });
+  return queryId;
+}
+
+async function makeRound(
+  projectId: string,
+  name: string,
+  status: "draft" | "rating" | "arbitrating" | "done",
+): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(evalRounds).values({ id, projectId, name, status });
+  return id;
+}
+
+async function makePair(
+  projectId: string,
+  roundId: string,
+  queryId: string,
+  productId: string,
+  rank: number,
+  status: "pending" | "rating" | "arbitration" | "finalized" = "finalized",
+): Promise<string> {
+  const snapshotId = crypto.randomUUID();
+  await db.insert(productSnapshots).values({
+    id: snapshotId,
+    projectId,
+    productId,
+    title: `Product ${productId}`,
+    fingerprint: `fp-${productId}`,
+    roundId,
+  });
+  const pairId = crypto.randomUUID();
+  await db.insert(pairs).values({
+    id: pairId,
+    roundId,
+    queryId,
+    productId,
+    snapshotId,
+    rank,
+    status,
+  });
+  return pairId;
+}
+
+async function addJudgment(
+  pairId: string,
+  source: "human" | "arbitration" | "reused" | "resample",
+  grade: number,
+): Promise<void> {
+  await db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId,
+    source,
+    grade,
+  });
+}
+
+function fetchMetrics(
+  roundId: string,
+  cookie?: string,
+  query = "",
+): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/rounds/${roundId}/metrics${query}`, {
+    headers: cookie ? { cookie } : {},
+  });
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  db = createDb(env as Env);
+  tenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: tenantId, name: "Metrics API Tenant" });
+  const otherTenantId = crypto.randomUUID();
+  await db.insert(tenants).values({ id: otherTenantId, name: "Metrics API Other" });
+
+  pmCookie = (await makeUser("pm@example.com", "project_manager", tenantId)).cookie;
+  adminCookie = (await makeUser("admin@example.com", "tenant_admin", tenantId)).cookie;
+  raterCookie = (await makeUser("rater@example.com", "rater", tenantId)).cookie;
+  arbitratorCookie = (await makeUser("arb@example.com", "arbitrator", tenantId)).cookie;
+  outsiderCookie = (await makeUser("outsider@example.com", "project_manager", otherTenantId)).cookie;
+
+  // --- Main round: all three finalization sources over two queries -------
+  const projectId = await makeProject("metrics-main");
+  const q1 = await makeQuery(projectId, "iphone 15", {
+    category: "electronics",
+    queryType: "navigational",
+    frequency: 100,
+  });
+  const q2 = await makeQuery(projectId, "running shoes", {
+    category: "fashion",
+    queryType: "navigational",
+    frequency: 1,
+  });
+  mainRoundId = await makeRound(projectId, "main", "done");
+
+  // q1, rank1: dual human agreement on 3 -> human_agreed.
+  const q1p1 = await makePair(projectId, mainRoundId, q1, "m-q1-p1", 1);
+  await addJudgment(q1p1, "human", 3);
+  await addJudgment(q1p1, "human", 3);
+  // q1, rank2: disagreement settled by arbitration -> arbitration, grade 0.
+  const q1p2 = await makePair(projectId, mainRoundId, q1, "m-q1-p2", 2);
+  await addJudgment(q1p2, "human", 1);
+  await addJudgment(q1p2, "human", 2);
+  await addJudgment(q1p2, "arbitration", 0);
+  // q1, rank3: reused gold label -> reused, grade 2.
+  const q1p3 = await makePair(projectId, mainRoundId, q1, "m-q1-p3", 3);
+  await addJudgment(q1p3, "reused", 2);
+  // q1, rank4: dual human agreement on 1 -> human_agreed.
+  const q1p4 = await makePair(projectId, mainRoundId, q1, "m-q1-p4", 4);
+  await addJudgment(q1p4, "human", 1);
+  await addJudgment(q1p4, "human", 1);
+
+  // q2, rank1: reused grade 1; rank2: human agreement grade 3.
+  const q2p1 = await makePair(projectId, mainRoundId, q2, "m-q2-p1", 1);
+  await addJudgment(q2p1, "reused", 1);
+  const q2p2 = await makePair(projectId, mainRoundId, q2, "m-q2-p2", 2);
+  await addJudgment(q2p2, "human", 3);
+  await addJudgment(q2p2, "human", 3);
+
+  // Resample records: 2 overturned + 1 upheld on the main round; 1 overturned
+  // on another round must not leak into the main round's count.
+  for (const [i, overturned] of [1, 1, 0].entries()) {
+    await db.insert(resampleRecords).values({
+      id: crypto.randomUUID(),
+      roundId: mainRoundId,
+      pairId: q1p1,
+      originalGrade: 1,
+      regrade: 3,
+      overturned,
+      createdAt: new Date(Date.UTC(2026, 10, 21, i)),
+    });
+  }
+  const otherRound = await makeRound(projectId, "other", "done");
+  await db.insert(resampleRecords).values({
+    id: crypto.randomUUID(),
+    roundId: otherRound,
+    pairId: q1p1,
+    originalGrade: 1,
+    regrade: 2,
+    overturned: 1,
+  });
+
+  // --- Partial round: 1 of 3 pairs finalized ------------------------------
+  const q3 = await makeQuery(projectId, "partial query", { frequency: 3 });
+  partialRoundId = await makeRound(projectId, "partial", "rating");
+  const pp1 = await makePair(projectId, partialRoundId, q3, "m-p-p1", 1, "finalized");
+  await addJudgment(pp1, "human", 2);
+  await addJudgment(pp1, "human", 2);
+  const pp2 = await makePair(projectId, partialRoundId, q3, "m-p-p2", 2, "rating");
+  await addJudgment(pp2, "human", 3); // unfinalized: never counts
+  await makePair(projectId, partialRoundId, q3, "m-p-p3", 3, "pending");
+
+  // --- Empty round: no pairs at all ---------------------------------------
+  emptyRoundId = await makeRound(projectId, "empty", "draft");
+
+  // --- Wide-scale project: levels=6 -> default threshold max(1,6-2)=4 -----
+  const wideProjectId = await makeProject("metrics-wide", { levels: 6 });
+  const wq = await makeQuery(wideProjectId, "wide query", {
+    category: "wide",
+    frequency: 5,
+  });
+  wideRoundId = await makeRound(wideProjectId, "wide", "done");
+  const wp1 = await makePair(wideProjectId, wideRoundId, wq, "w-p1", 1);
+  await addJudgment(wp1, "human", 3);
+  await addJudgment(wp1, "human", 3);
+});
+
+describe("GET /api/rounds/:id/metrics", () => {
+  it("returns metrics and coverage for a fully graded round (PM)", async () => {
+    const res = await fetchMetrics(mainRoundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+
+    expect(Object.keys(body).sort()).toEqual(
+      [
+        "round_id",
+        "status",
+        "graded_pairs",
+        "total_pairs",
+        "ks",
+        "gain",
+        "weight",
+        "relevance_threshold",
+        "overall",
+        "by_category",
+        "by_query_type",
+        "coverage",
+      ].sort(),
+    );
+
+    expect(body.round_id).toBe(mainRoundId);
+    expect(body.status).toBe("done");
+    expect(body.graded_pairs).toBe(6);
+    expect(body.total_pairs).toBe(6);
+    // Defaults: k=5,10,20, gain=exp, weight=frequency, threshold=levels-2=2.
+    expect(body.ks).toEqual([5, 10, 20]);
+    expect(body.gain).toBe("exp");
+    expect(body.weight).toBe("frequency");
+    expect(body.relevance_threshold).toBe(2);
+
+    // 4 and 2 pairs per query, so all k slice the whole ranked list.
+    expect(body.overall.ndcg["5"]).toBeCloseTo(0.9484152785228392, 10);
+    expect(body.overall.ndcg["10"]).toBeCloseTo(0.9484152785228392, 10);
+    expect(body.overall.ndcg["20"]).toBeCloseTo(0.9484152785228392, 10);
+    // precision@k threshold 2: q1 [3,0,2,1] -> 2/4; q2 [1,3] -> 1/2.
+    expect(body.overall.precision["5"]).toBeCloseTo(0.5, 10);
+    // mrr@k: q1 first relevant at rank1 -> 1; q2 at rank2 -> 0.5.
+    expect(body.overall.mrr["5"]).toBeCloseTo(0.995049504950495, 10);
+
+    expect(body.by_category).toEqual({
+      electronics: {
+        queries: 1,
+        ndcg: {
+          "5": expect.closeTo(0.9508013338940989, 10),
+          "10": expect.closeTo(0.9508013338940989, 10),
+          "20": expect.closeTo(0.9508013338940989, 10),
+        },
+      },
+      fashion: {
+        queries: 1,
+        ndcg: {
+          "5": expect.closeTo(0.7098097413968655, 10),
+          "10": expect.closeTo(0.7098097413968655, 10),
+          "20": expect.closeTo(0.7098097413968655, 10),
+        },
+      },
+    });
+    expect(body.by_query_type).toEqual({
+      navigational: {
+        queries: 2,
+        ndcg: {
+          "5": expect.closeTo(0.9484152785228392, 10),
+          "10": expect.closeTo(0.9484152785228392, 10),
+          "20": expect.closeTo(0.9484152785228392, 10),
+        },
+      },
+    });
+
+    expect(body.coverage).toEqual({
+      reused: 2,
+      human_agreed: 3,
+      arbitration: 1,
+      llm_confirmed: 0,
+      resample_overturns: 2,
+    });
+  });
+
+  it("allows tenant_admin", async () => {
+    const res = await fetchMetrics(mainRoundId, adminCookie);
+    expect(res.status).toBe(200);
+  });
+
+  it("rejects raters and arbitrators with 403", async () => {
+    for (const cookie of [raterCookie, arbitratorCookie]) {
+      const res = await fetchMetrics(mainRoundId, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden" });
+    }
+  });
+
+  it("returns 404 for a cross-tenant PM and unknown rounds", async () => {
+    const cross = await fetchMetrics(mainRoundId, outsiderCookie);
+    expect(cross.status).toBe(404);
+    expect(await cross.json()).toEqual({ error: "not_found" });
+
+    const missing = await fetchMetrics(crypto.randomUUID(), pmCookie);
+    expect(missing.status).toBe(404);
+  });
+
+  it("returns 401 without a session", async () => {
+    const res = await fetchMetrics(mainRoundId);
+    expect(res.status).toBe(401);
+  });
+
+  it("honours k (comma-separated, deduped, sorted)", async () => {
+    const res = await fetchMetrics(mainRoundId, pmCookie, "?k=10,5,5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.ks).toEqual([5, 10]);
+    expect(Object.keys(body.overall.ndcg).sort()).toEqual(["10", "5"]);
+    expect(Object.keys(body.overall.precision).sort()).toEqual(["10", "5"]);
+    expect(Object.keys(body.overall.mrr).sort()).toEqual(["10", "5"]);
+    expect(Object.keys(body.by_category.electronics!.ndcg).sort()).toEqual(["10", "5"]);
+  });
+
+  it("honours gain=linear", async () => {
+    const res = await fetchMetrics(mainRoundId, pmCookie, "?gain=linear&k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.gain).toBe("linear");
+    expect(body.overall.ndcg["5"]).toBeCloseTo(0.9291267282629919, 10);
+    expect(body.by_category.fashion?.ndcg["5"]).toBeCloseTo(0.7967075809905066, 10);
+  });
+
+  it("honours weight=none (plain arithmetic mean)", async () => {
+    const res = await fetchMetrics(mainRoundId, pmCookie, "?weight=none&k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.weight).toBe("none");
+    expect(body.overall.ndcg["5"]).toBeCloseTo(0.8303055376454822, 10);
+  });
+
+  it("honours relevance_threshold", async () => {
+    const res = await fetchMetrics(mainRoundId, pmCookie, "?relevance_threshold=1&k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.relevance_threshold).toBe(1);
+    // precision@5: q1 [3,0,2,1] -> 3/4; q2 [1,3] -> 2/2; weighted (75+1)/101.
+    expect(body.overall.precision["5"]).toBeCloseTo(0.7524752475247525, 10);
+    // mrr@5: both queries relevant at rank1 -> 1.
+    expect(body.overall.mrr["5"]).toBeCloseTo(1, 10);
+    // NDCG is threshold-independent.
+    expect(body.overall.ndcg["5"]).toBeCloseTo(0.9484152785228392, 10);
+  });
+
+  it("rejects invalid params with 400", async () => {
+    const bad = [
+      "?k=0",
+      "?k=-1",
+      "?k=abc",
+      "?k=5.5",
+      "?k=",
+      "?gain=foo",
+      "?weight=count",
+      "?relevance_threshold=-1",
+      "?relevance_threshold=4", // must be < levels (4)
+      "?relevance_threshold=1.5",
+    ];
+    for (const query of bad) {
+      const res = await fetchMetrics(mainRoundId, pmCookie, query);
+      expect(res.status, query).toBe(400);
+      const body = await res.json<{ error: string; detail: unknown }>();
+      expect(body.error, query).toBe("invalid_params");
+      expect(body.detail, query).toBeDefined();
+    }
+  });
+
+  it("derives the default threshold from the project grading levels", async () => {
+    // levels=6 -> default threshold max(1, 6-2) = 4; grade 3 is below it.
+    const res = await fetchMetrics(wideRoundId, pmCookie, "?k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.relevance_threshold).toBe(4);
+    expect(body.overall.ndcg["5"]).toBeCloseTo(1, 10);
+    expect(body.overall.precision["5"]).toBeCloseTo(0, 10);
+    expect(body.overall.mrr["5"]).toBeCloseTo(0, 10);
+  });
+
+  it("computes over finalized pairs only for a partial round", async () => {
+    const res = await fetchMetrics(partialRoundId, pmCookie, "?k=5");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.status).toBe("rating");
+    expect(body.graded_pairs).toBe(1);
+    expect(body.total_pairs).toBe(3);
+    expect(body.overall.ndcg["5"]).toBeCloseTo(1, 10);
+    expect(body.coverage).toEqual({
+      reused: 0,
+      human_agreed: 1,
+      arbitration: 0,
+      llm_confirmed: 0,
+      resample_overturns: 0,
+    });
+    // q3 has no category/queryType: no buckets are created.
+    expect(body.by_category).toEqual({});
+    expect(body.by_query_type).toEqual({});
+  });
+
+  it("returns all-null overall and zero coverage for an empty round", async () => {
+    const res = await fetchMetrics(emptyRoundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    expect(body.round_id).toBe(emptyRoundId);
+    expect(body.graded_pairs).toBe(0);
+    expect(body.total_pairs).toBe(0);
+    expect(body.overall).toEqual({
+      ndcg: { "5": null, "10": null, "20": null },
+      precision: { "5": null, "10": null, "20": null },
+      mrr: { "5": null, "10": null, "20": null },
+    });
+    expect(body.by_category).toEqual({});
+    expect(body.by_query_type).toEqual({});
+    expect(body.coverage).toEqual({
+      reused: 0,
+      human_agreed: 0,
+      arbitration: 0,
+      llm_confirmed: 0,
+      resample_overturns: 0,
+    });
+  });
+});
