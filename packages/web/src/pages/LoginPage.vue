@@ -65,6 +65,16 @@ async function onSubmit(): Promise<void> {
 
 <template>
   <div class="login-page">
+    <aside class="login-brand">
+      <div class="brand-wordmark">QueryJudge</div>
+      <p class="brand-tagline">{{ t("page.login.tagline") }}</p>
+      <div class="brand-scale" aria-hidden="true">
+        <span class="brand-scale-cell" style="background: var(--grade-0)">0</span>
+        <span class="brand-scale-cell" style="background: var(--grade-1)">1</span>
+        <span class="brand-scale-cell" style="background: var(--grade-2)">2</span>
+        <span class="brand-scale-cell" style="background: var(--grade-3)">3</span>
+      </div>
+    </aside>
     <el-card class="login-card">
       <h1>{{ t("page.login.title") }}</h1>
       <el-alert
@@ -114,10 +124,56 @@ async function onSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  gap: 64px;
+  background: var(--paper);
+  padding: 24px;
+}
+.login-brand {
+  max-width: 320px;
+}
+.brand-wordmark {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.brand-tagline {
+  margin: 12px 0 24px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+.brand-scale {
+  display: flex;
+  gap: 6px;
+}
+.brand-scale-cell {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .login-card {
   width: 400px;
+}
+@media (max-width: 860px) {
+  .login-page {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .login-brand {
+    max-width: 400px;
+    text-align: center;
+  }
+  .brand-scale {
+    justify-content: center;
+  }
 }
 .login-card h1 {
   margin: 0 0 16px;

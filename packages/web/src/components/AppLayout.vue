@@ -3,12 +3,14 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
+import { useDemoStatus } from "../composables/useDemoStatus";
 import { useAuthStore } from "../stores/auth";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const { demo: isDemoInstance } = useDemoStatus();
 
 // Menu hiding is UX only; the API enforces roles (403) regardless.
 const isTenantAdmin = computed(() => (auth.user?.roles ?? []).includes("tenant_admin"));
@@ -49,6 +51,7 @@ async function onLogout(): Promise<void> {
       </div>
     </el-aside>
     <el-main class="app-main">
+      <div v-if="isDemoInstance" class="demo-banner">{{ t("layout.demoBanner") }}</div>
       <router-view />
     </el-main>
   </el-container>
@@ -61,14 +64,16 @@ async function onLogout(): Promise<void> {
 .app-aside {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #e4e7ed;
+  border-right: 1px solid var(--line);
   background: #fff;
 }
 .app-brand {
   padding: 16px;
-  font-size: 16px;
-  font-weight: 600;
-  border-bottom: 1px solid #e4e7ed;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 .app-menu {
   flex: 1;
@@ -94,6 +99,14 @@ async function onLogout(): Promise<void> {
   width: 100%;
 }
 .app-main {
-  background: #f5f7fa;
+  background: var(--paper);
+}
+.demo-banner {
+  margin: -20px -20px 16px;
+  padding: 8px 20px;
+  background: var(--el-color-primary-light-9);
+  border-bottom: 1px solid var(--el-color-primary-light-7);
+  color: var(--grade-3);
+  font-size: 13px;
 }
 </style>

@@ -1,11 +1,12 @@
 export default {
   layout: {
-    brand: "相关性评估",
+    brand: "QueryJudge",
     navProjects: "项目",
     navMembers: "成员",
     navRating: "标注台",
     navArbitration: "仲裁台",
     logout: "退出登录",
+    demoBanner: "演示实例 · 数据每日 03:17 (UTC) 重置，可放心操作",
   },
   page: {
     projects: {
@@ -799,6 +800,7 @@ export default {
     },
     login: {
       title: "登录",
+      tagline: "双盲双评、专家仲裁、黄金题质控、LLM 评分员——把搜索相关性测评变成每天的回归。",
       email: "邮箱",
       emailPlaceholder: "请输入邮箱",
       emailRequired: "请输入邮箱",

@@ -1,0 +1,27 @@
+/* QueryJudge design tokens — 颜色即相关度.
+ * The page is paper and ink; the only saturated colors are the four grading
+ * levels, so color always encodes relevance, never decoration. */
+:root {
+  --paper: #fbfbf9;
+  --ink: #1a1d21;
+  --ink-soft: #5c6470;
+  --line: #e3e4de;
+  --grade-0: #9aa3ae;
+  --grade-1: #c98f2e;
+  --grade-2: #2f8f83;
+  --grade-3: #1e7a4c;
+
+  /* Element Plus primary follows grade-3 (deep green). */
+  --el-color-primary: var(--grade-3);
+  --el-color-primary-light-3: #4c9a6e;
+  --el-color-primary-light-5: #7fb89a;
+  --el-color-primary-light-7: #b3d6c4;
+  --el-color-primary-light-8: #cce4d8;
+  --el-color-primary-light-9: #e6f1eb;
+  --el-color-primary-dark-2: #17603c;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
