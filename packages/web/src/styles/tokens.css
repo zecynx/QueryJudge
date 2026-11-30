@@ -11,6 +11,9 @@
   --grade-2: #2f8f83;
   --grade-3: #1e7a4c;
 
+  /* Data moments (metrics, grade digits): a mono face for measurement. */
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
   /* Element Plus primary follows grade-3 (deep green). */
   --el-color-primary: var(--grade-3);
   --el-color-primary-light-3: #4c9a6e;

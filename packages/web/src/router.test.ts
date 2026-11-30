@@ -57,6 +57,11 @@ describe("requireAuthGuard", () => {
     expect(apiMock).not.toHaveBeenCalled();
   });
 
+  it("allows the landing page without authentication", async () => {
+    await expect(requireAuthGuard(to("/"), {} as never, {} as never)).resolves.toBe(true);
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
   it("sees a fresh login within the same tab (negative cache is reset)", async () => {
     // First navigation: unauthenticated, negative result cached.
     apiMock
