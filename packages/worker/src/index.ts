@@ -14,6 +14,7 @@ import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
 import auditRoutes from "./routes/audit";
+import demoRoutes from "./routes/demo";
 import examRoutes from "./routes/exam";
 import exportRoutes from "./routes/export";
 import goldenRoutes from "./routes/golden";
@@ -51,6 +52,9 @@ app.get("/api/setup/status", async (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+// Public demo endpoints (status is world-readable; reset carries its own
+// bearer-token guard). Inert unless DEMO_MODE=true.
+app.route("/api/demo", demoRoutes);
 app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
 app.route("/api/projects/:id/queries", queriesRoutes);

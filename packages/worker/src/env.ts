@@ -25,4 +25,12 @@ export interface Env {
   // Absent (e.g. local dev without the binding) → annotation attempts fail
   // as business error not_configured, never a crash.
   AI?: Ai;
+  // Demo instance master switch, set only via the [env.demo] wrangler
+  // environment. When !== "true" every demo feature (status/reset endpoints,
+  // daily reseed cron, write guard) is inert — self-hosted deploys are
+  // completely unaffected.
+  DEMO_MODE?: string;
+  // Bearer secret for the manual demo reset endpoint. Unset → the endpoint
+  // answers 503 demo_reset_not_configured.
+  DEMO_RESET_TOKEN?: string;
 }
