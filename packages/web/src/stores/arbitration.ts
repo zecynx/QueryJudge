@@ -51,8 +51,7 @@ function post(path: string, body: unknown): Promise<unknown> {
 
 export const useArbitrationStore = defineStore("arbitration", {
   state: () => ({
-    /** M2 simplification: an arbitrator works against their first project,
-     * same single-project assumption as the rating workbench. */
+    /** The project this workbench is claiming cases from; set by start(). */
     projectId: null as string | null,
     case: null as ArbitrationCase | null,
     /** True only while start() resolves the initial case. */
@@ -62,19 +61,15 @@ export const useArbitrationStore = defineStore("arbitration", {
     error: null as ArbitrationErrorCode | null,
   }),
   actions: {
-    /** Resolves the workbench's project (first of the tenant) and claims
-     * the first arbitration case. */
-    async start(): Promise<void> {
+    /** Points the workbench at a project and claims its first case. Any
+     * previous case/error state is discarded — switching projects means
+     * switching to a fresh queue. */
+    async start(projectId: string): Promise<void> {
       this.loading = true;
       this.error = null;
+      this.case = null;
+      this.projectId = projectId;
       try {
-        const res = await api<{ projects: { id: string }[] }>("/api/projects");
-        const first = res.projects[0];
-        if (!first) {
-          this.case = null;
-          return;
-        }
-        this.projectId = first.id;
         await this.loadNext();
       } catch {
         this.case = null;

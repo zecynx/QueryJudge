@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 
 import { useArbitrationStore } from "../stores/arbitration";
 
 const { t, te } = useI18n();
+const route = useRoute();
 const store = useArbitrationStore();
 
 /** Grade chosen for the current case; reset whenever a new case arrives. */
@@ -13,6 +15,7 @@ const reason = ref("");
 const imageFailed = ref(false);
 
 const currentCase = computed(() => store.case);
+const projectId = computed(() => route.params.id as string);
 const levels = computed(() => currentCase.value?.grading.levels ?? 0);
 const gradeOptions = computed(() => Array.from({ length: levels.value }, (_, i) => i));
 /** Highest selectable grade for the keyboard hint; falls back to the
@@ -107,10 +110,13 @@ watch(currentCase, () => {
 
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
-  void store.start();
+  void store.start(projectId.value);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+});
+watch(projectId, (id) => {
+  if (id) void store.start(id);
 });
 </script>
 

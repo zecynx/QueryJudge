@@ -35,13 +35,11 @@ const TASK = {
 
 const TASK_2 = { ...TASK, assignment_id: "a2", pair: { id: "pair2", rank: 2 } };
 
-/** Drives the store to a ready state holding TASK (projects + tasks/next). */
+/** Drives the store to a ready state holding TASK (tasks/next only). */
 async function startWithTask(task: unknown = TASK) {
-  apiMock
-    .mockResolvedValueOnce({ projects: [{ id: "p1" }] })
-    .mockResolvedValueOnce({ task });
+  apiMock.mockResolvedValueOnce({ task });
   const store = useRatingStore();
-  await store.start();
+  await store.start("p1");
   return store;
 }
 
@@ -51,24 +49,30 @@ beforeEach(() => {
 });
 
 describe("rating store", () => {
-  it("start() resolves the first project, then claims the next task into state", async () => {
+  it("start(projectId) claims the next task for the given project without listing projects", async () => {
     const store = await startWithTask();
 
-    expect(apiMock).toHaveBeenNthCalledWith(1, "/api/projects");
-    expect(apiMock).toHaveBeenNthCalledWith(2, "/api/projects/p1/tasks/next");
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(apiMock).toHaveBeenNthCalledWith(1, "/api/projects/p1/tasks/next");
+    expect(store.projectId).toBe("p1");
     expect(store.task).toEqual(TASK);
     expect(store.loading).toBe(false);
     expect(store.error).toBeNull();
   });
 
-  it("start() with an empty project list leaves the task empty", async () => {
-    apiMock.mockResolvedValueOnce({ projects: [] });
-    const store = useRatingStore();
-    await store.start();
+  it("start with a new project id resets the previous task and error state", async () => {
+    const store = await startWithTask();
+    store.error = "submit_error";
 
-    expect(store.task).toBeNull();
+    apiMock.mockResolvedValueOnce({ task: TASK_2, qualification: "required" });
+    await store.start("p2");
+
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/p2/tasks/next");
+    expect(store.projectId).toBe("p2");
     expect(store.error).toBeNull();
-    expect(apiMock).toHaveBeenCalledTimes(1);
+    // task/qualification come from the new project's claim.
+    expect(store.task).toEqual(TASK_2);
+    expect(store.qualification).toBe("required");
   });
 
   it("start() with task: null exposes the empty state", async () => {
@@ -80,11 +84,9 @@ describe("rating store", () => {
   });
 
   it("start() surfaces the qualification gate when tasks/next withholds tasks", async () => {
-    apiMock
-      .mockResolvedValueOnce({ projects: [{ id: "p1" }] })
-      .mockResolvedValueOnce({ task: null, qualification: "required" });
+    apiMock.mockResolvedValueOnce({ task: null, qualification: "required" });
     const store = useRatingStore();
-    await store.start();
+    await store.start("p1");
 
     expect(store.task).toBeNull();
     expect(store.qualification).toBe("required");
@@ -108,7 +110,7 @@ describe("rating store", () => {
   it("start() surfaces a load failure", async () => {
     apiMock.mockRejectedValueOnce(new Error("network"));
     const store = useRatingStore();
-    await store.start();
+    await store.start("p1");
 
     expect(store.task).toBeNull();
     expect(store.error).toBe("load_error");

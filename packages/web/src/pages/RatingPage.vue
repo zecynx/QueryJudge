@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 import GradingPanel from "../components/GradingPanel.vue";
 import { useRatingStore } from "../stores/rating";
 
 const { t } = useI18n();
+const route = useRoute();
 const router = useRouter();
 const store = useRatingStore();
 
 const task = computed(() => store.task);
+const projectId = computed(() => route.params.id as string);
 
 onMounted(() => {
-  void store.start();
+  void store.start(projectId.value);
+});
+watch(projectId, (id) => {
+  if (id) void store.start(id);
 });
 
 async function onSubmit(grade: number, reason: string): Promise<void> {

@@ -38,13 +38,11 @@ const CASE = {
 
 const CASE_2 = { ...CASE, pair_id: "pair2" };
 
-/** Drives the store to a ready state holding CASE (projects + arbitration/next). */
+/** Drives the store to a ready state holding CASE (arbitration/next only). */
 async function startWithCase(c: unknown = CASE) {
-  apiMock
-    .mockResolvedValueOnce({ projects: [{ id: "p1" }] })
-    .mockResolvedValueOnce({ case: c });
+  apiMock.mockResolvedValueOnce({ case: c });
   const store = useArbitrationStore();
-  await store.start();
+  await store.start("p1");
   return store;
 }
 
@@ -54,24 +52,28 @@ beforeEach(() => {
 });
 
 describe("arbitration store", () => {
-  it("start() resolves the first project, then claims the next case into state", async () => {
+  it("start(projectId) claims the next case for the given project without listing projects", async () => {
     const store = await startWithCase();
 
-    expect(apiMock).toHaveBeenNthCalledWith(1, "/api/projects");
-    expect(apiMock).toHaveBeenNthCalledWith(2, "/api/projects/p1/arbitration/next");
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(apiMock).toHaveBeenNthCalledWith(1, "/api/projects/p1/arbitration/next");
+    expect(store.projectId).toBe("p1");
     expect(store.case).toEqual(CASE);
     expect(store.loading).toBe(false);
     expect(store.error).toBeNull();
   });
 
-  it("start() with an empty project list leaves the case empty", async () => {
-    apiMock.mockResolvedValueOnce({ projects: [] });
-    const store = useArbitrationStore();
-    await store.start();
+  it("start with a new project id resets the previous case and error state", async () => {
+    const store = await startWithCase();
+    store.error = "submit_error";
 
-    expect(store.case).toBeNull();
+    apiMock.mockResolvedValueOnce({ case: CASE_2 });
+    await store.start("p2");
+
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/p2/arbitration/next");
+    expect(store.projectId).toBe("p2");
     expect(store.error).toBeNull();
-    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(store.case).toEqual(CASE_2);
   });
 
   it("start() with case: null exposes the empty state", async () => {
@@ -84,7 +86,7 @@ describe("arbitration store", () => {
   it("start() surfaces a load failure", async () => {
     apiMock.mockRejectedValueOnce(new Error("network"));
     const store = useArbitrationStore();
-    await store.start();
+    await store.start("p1");
 
     expect(store.case).toBeNull();
     expect(store.error).toBe("load_error");

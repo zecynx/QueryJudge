@@ -58,8 +58,7 @@ function post(path: string, body: unknown): Promise<unknown> {
 
 export const useRatingStore = defineStore("rating", {
   state: () => ({
-    /** M2 simplification: a rater works against their first project.
-     * Project picking UI is intentionally left out for now. */
+    /** The project this workbench is claiming tasks from; set by start(). */
     projectId: null as string | null,
     task: null as RatingTask | null,
     /** True only while start() resolves the initial task. */
@@ -71,20 +70,16 @@ export const useRatingStore = defineStore("rating", {
     qualification: null as Qualification | null,
   }),
   actions: {
-    /** Resolves the workbench's project (first of the tenant) and claims
-     * the first task. */
-    async start(): Promise<void> {
+    /** Points the workbench at a project and claims its first task. Any
+     * previous task/error/gate state is discarded — switching projects
+     * means switching to a fresh queue. */
+    async start(projectId: string): Promise<void> {
       this.loading = true;
       this.error = null;
       this.qualification = null;
+      this.task = null;
+      this.projectId = projectId;
       try {
-        const res = await api<{ projects: { id: string }[] }>("/api/projects");
-        const first = res.projects[0];
-        if (!first) {
-          this.task = null;
-          return;
-        }
-        this.projectId = first.id;
         await this.loadNext();
       } catch {
         this.task = null;
