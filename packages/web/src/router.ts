@@ -8,6 +8,7 @@ import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
+import PerformancePage from "./pages/PerformancePage.vue";
 import ProjectsPage from "./pages/ProjectsPage.vue";
 import ProjectDetailPage from "./pages/ProjectDetailPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
@@ -47,6 +48,7 @@ export const router = createRouter({
         { path: "projects/:id/golden", component: GoldenBankPage },
         { path: "projects/:id/search-sources", component: SearchSourcesPage },
         { path: "projects/:id/llm-configs", component: LlmConfigsPage },
+        { path: "projects/:id/performance", component: PerformancePage },
         { path: "projects/:id/exam", component: ExamPage },
         { path: "tasks", component: RatingPage },
         { path: "arbitration", component: ArbitrationPage },
