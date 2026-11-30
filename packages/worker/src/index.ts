@@ -9,6 +9,7 @@ import {
   queue as llmAnnotateQueue,
   type LlmMessageBody,
 } from "./llm/annotate-consumer";
+import { runHourlyRecovery } from "./judging/recovery";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
@@ -94,5 +95,13 @@ export default {
     for (const message of batch.messages) {
       message.ack();
     }
+  },
+  // M8: hourly self-healing sweep (wrangler.toml [triggers]). Reclaims
+  // assignments left unanswered past their TTL and unwedges pairs stuck at
+  // 'submitted' without a judgment. The cron carries no tenant context, so
+  // runHourlyRecovery scans table-wide and attributes audit rows per
+  // project. waitUntil keeps the isolate alive until the sweep finishes.
+  scheduled: async (_event, env, ctx) => {
+    ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
   },
 } satisfies ExportedHandler<Env>;

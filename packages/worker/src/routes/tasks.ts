@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
@@ -55,7 +55,10 @@ interface Candidate {
 
 /** First eligible pair of a project's rating rounds, in ascending pair id
  * order. Eligible: round status 'rating', pair status pending/rating, fewer
- * assignments than its required human votes, and none from this user. */
+ * live (non-expired) assignments than its required human votes, and none
+ * from this user. Expired assignments (M8 cron reclaim) free the pair's
+ * quota for other raters; the same-user check still sees them, so a pair
+ * is never re-dispatched to a rater who already holds a row for it. */
 async function pickCandidate(
   db: Db,
   projectId: string,
@@ -65,7 +68,10 @@ async function pickCandidate(
     .select({ pairId: pairs.id, roundId: evalRounds.id })
     .from(pairs)
     .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
-    .leftJoin(assignments, eq(assignments.pairId, pairs.id))
+    .leftJoin(
+      assignments,
+      and(eq(assignments.pairId, pairs.id), ne(assignments.status, "expired")),
+    )
     .where(
       and(
         eq(evalRounds.projectId, projectId),
@@ -300,10 +306,13 @@ type TaskBody = {
 };
 
 /** Atomically claim one assignment on the given pair. The INSERT is a single
- * conditional statement: it only takes effect while the pair has fewer
- * assignments than its required human votes, and derives seq from COUNT(*) + 1
- * in the same statement, so concurrent claims can neither overflow the cap nor
- * duplicate seq. Returns the affected-row count (0 = pair already full). */
+ * conditional statement: it only takes effect while the pair has fewer live
+ * (non-expired) assignments than its required human votes, and derives seq
+ * from COUNT(*) + 1 over ALL of the pair's rows in the same statement, so
+ * concurrent claims can neither overflow the cap nor duplicate seq (expired
+ * rows keep their seq, so new claims must count them for the sequence even
+ * though they no longer fill the cap). Returns the affected-row count
+ * (0 = pair already full). */
 async function insertClaim(
   db: Db,
   assignmentId: string,
@@ -315,7 +324,8 @@ async function insertClaim(
     SELECT ${assignmentId}, ${pairId}, ${userId}, 'initial',
       (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) + 1,
       'assigned', unixepoch()
-    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) <
+    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}
+        AND "status" != 'expired') <
       (SELECT "human_votes_required" FROM "pairs" WHERE "id" = ${pairId})
   `);
   return result.meta.changes;
@@ -403,8 +413,9 @@ async function claimTask(
  *
  * Claims the first eligible pair for the caller and returns it. Eligibility:
  * the pair belongs to a round with status 'rating' of the caller's tenant's
- * project; pair status is pending or rating; fewer than two assignments
- * exist on the pair; and the caller has none.
+ * project; pair status is pending or rating; fewer live (non-expired)
+ * assignments than required human votes exist on the pair; and the caller
+ * has none (of any status).
  *
  * The claim itself is a single conditional INSERT: the statement only takes
  * effect while the pair's assignment count is below two and derives seq as

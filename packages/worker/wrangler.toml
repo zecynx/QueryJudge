@@ -53,3 +53,10 @@ max_retries = 3
 # M7: Workers AI binding for LLM configs with provider 'workers_ai'.
 [ai]
 binding = "AI"
+
+# M8: hourly self-healing sweep (src/judging/recovery.ts via the scheduled
+# handler in src/index.ts) — reclaims pair assignments unanswered past 24h
+# and returns wedged 'submitted' assignments (no judgment) to 'assigned'.
+# Fires at minute 7 of every hour, off the top-of-hour traffic peak.
+[triggers]
+crons = ["7 * * * *"]
