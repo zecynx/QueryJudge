@@ -50,4 +50,6 @@ jobs:
       - run: pnpm --filter web build
       - name: Deploy to Cloudflare Workers
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
-        run: pnpm --filter worker deploy
+        # The public instance of this repo IS the demo: deploy the demo
+        # environment (DEMO_MODE=true). Self-hosters deploy the default env.
+        run: pnpm --filter worker exec wrangler deploy --env demo

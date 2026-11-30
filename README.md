@@ -6,6 +6,14 @@
 
 详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)；版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
+## 在线演示
+
+- 地址：`https://queryjudge.<账号子域>.workers.dev`（部署后回填实际地址）
+- 一键体验：主页点「进入演示」，或手动登录演示账号 `demo@queryjudge.dev` / `demo2026`
+- 演示账号可完整操作评测流程（领题、判分、仲裁、建轮次、配 LLM/搜索源）；成员管理与销毁性操作（删项目、改配置等）被角色与写守卫拦截
+- 演示数据每日 03:17 (UTC) 自动重置，访客产生的数据随之清除
+- 自部署默认**不含**演示逻辑：`DEMO_MODE` 只存在于 `wrangler.toml` 的 `[env.demo]` 环境块，默认 `wrangler deploy` 的实例没有演示端点、定时重置与写守卫
+
 ## 特性矩阵
 
 | 特性 | 说明 |
@@ -28,7 +36,7 @@
 pnpm install
 
 # 2. 创建 Cloudflare 资源（一次性；把输出的 id 回填 packages/worker/wrangler.toml 占位）
-pnpm --filter worker exec wrangler d1 create relevance-evaluation   # → database_id
+pnpm --filter worker exec wrangler d1 create queryjudge   # → database_id
 pnpm --filter worker exec wrangler kv namespace create SESSIONS     # → id
 pnpm --filter worker exec wrangler queues create search-fetch       # 搜索抓取队列
 pnpm --filter worker exec wrangler queues create llm-annotate       # LLM 标注队列
@@ -57,7 +65,7 @@ pnpm --filter web build && pnpm --filter worker deploy
 
 | 资源 | 名称 / 配置 | 用途 | 创建方式 |
 | --- | --- | --- | --- |
-| D1 数据库 | `relevance-evaluation` | 主存储（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create` |
+| D1 数据库 | `queryjudge` | 主存储（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create` |
 | KV namespace | `SESSIONS` | session（随机 256-bit token，7 天滑动过期） | `wrangler kv namespace create` |
 | Queue | `search-fetch` | 搜索源抓取（max_batch_size 10、max_retries 3） | `wrangler queues create` |
 | Queue | `llm-annotate` | LLM 预标注与黄金题校准 | `wrangler queues create` |
@@ -76,7 +84,7 @@ secrets 清单：
 
 ```bash
 # 1. 创建 D1 数据库，并把输出中的 database_id 回填到 wrangler.toml
-pnpm --filter worker exec wrangler d1 create relevance-evaluation
+pnpm --filter worker exec wrangler d1 create queryjudge
 
 # 2. 创建 KV namespace，并把输出中的 id 回填到 wrangler.toml
 pnpm --filter worker exec wrangler kv namespace create SESSIONS

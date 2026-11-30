@@ -1,10 +1,10 @@
-name = "relevance-evaluation"
+name = "queryjudge"
 main = "src/index.ts"
 compatibility_date = "2025-10-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "relevance-evaluation"
+database_name = "queryjudge"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "drizzle"
 
@@ -61,4 +61,55 @@ binding = "AI"
 # The second cron is the daily demo reseed: the scheduled handler dispatches
 # on event.cron and only reseeds when DEMO_MODE=true ([env.demo]).
 [triggers]
+crons = ["7 * * * *", "17 3 * * *"]
+
+# ---------------------------------------------------------------------------
+# Demo instance (public showcase). Deploy with `wrangler deploy --env demo`.
+# Named environments do NOT inherit bindings, so everything is redeclared.
+# DEMO_MODE lives only here: a default `wrangler deploy` (self-host) has no
+# demo endpoints, no daily reseed, and no write guard.
+# ---------------------------------------------------------------------------
+[env.demo]
+name = "queryjudge"
+
+[env.demo.vars]
+DEMO_MODE = "true"
+
+[[env.demo.d1_databases]]
+binding = "DB"
+database_name = "queryjudge"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "drizzle"
+
+[[env.demo.kv_namespaces]]
+binding = "SESSIONS"
+id = "00000000000000000000000000000000"
+
+[env.demo.assets]
+binding = "ASSETS"
+directory = "../web/dist"
+not_found_handling = "single-page-application"
+
+[[env.demo.queues.producers]]
+binding = "SEARCH_FETCH"
+queue = "search-fetch"
+
+[[env.demo.queues.consumers]]
+queue = "search-fetch"
+max_batch_size = 10
+max_retries = 3
+
+[[env.demo.queues.producers]]
+binding = "LLM_ANNOTATE"
+queue = "llm-annotate"
+
+[[env.demo.queues.consumers]]
+queue = "llm-annotate"
+max_batch_size = 10
+max_retries = 3
+
+[env.demo.ai]
+binding = "AI"
+
+[env.demo.triggers]
 crons = ["7 * * * *", "17 3 * * *"]
