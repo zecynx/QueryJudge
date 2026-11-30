@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+
+import { buildNavSections } from "./nav";
+
+function itemKeys(roles: string[], projectId: string | null): string[] {
+  return buildNavSections(roles, projectId).flatMap((s) => s.items.map((i) => i.key));
+}
+
+describe("buildNavSections", () => {
+  it("hides project sections when there is no project", () => {
+    expect(buildNavSections(["rater"], null)).toEqual([]);
+    // PM keeps the settings group (project management) even with no project.
+    const pmSections = buildNavSections(["project_manager"], null);
+    expect(pmSections.map((s) => s.key)).toEqual(["settings"]);
+    expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage"]);
+  });
+
+  it("groups: rater sees 标注台/准入考试/查询集/轮次, no admin items", () => {
+    const sections = buildNavSections(["rater"], "p1");
+    expect(sections.map((s) => s.key)).toEqual(["work", "data"]);
+    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "exam", "queries", "rounds"]);
+  });
+
+  it("shows the arbitration desk to arbitrator, PM, and admin but not rater", () => {
+    expect(itemKeys(["arbitrator"], "p1")).toContain("arbitration");
+    expect(itemKeys(["project_manager"], "p1")).toContain("arbitration");
+    expect(itemKeys(["tenant_admin"], "p1")).toContain("arbitration");
+    expect(itemKeys(["rater"], "p1")).not.toContain("arbitration");
+  });
+
+  it("tenant_admin sees members; PM does not", () => {
+    expect(itemKeys(["tenant_admin"], "p1")).toContain("members");
+    expect(itemKeys(["project_manager"], "p1")).not.toContain("members");
+  });
+
+  it("paths are built with the given project id", () => {
+    const items = buildNavSections(["rater"], "p1").flatMap((s) => s.items);
+    expect(items.find((i) => i.key === "rating")?.path).toBe("/projects/p1/tasks");
+    expect(items.find((i) => i.key === "queries")?.path).toBe("/projects/p1/queries");
+    expect(items.find((i) => i.key === "rounds")?.path).toBe("/projects/p1/rounds");
+  });
+
+  it("PM+arbitrator sees the full management matrix without the rating desk", () => {
+    expect(itemKeys(["project_manager", "arbitrator"], "p1")).toEqual([
+      "arbitration",
+      "exam",
+      "queries",
+      "rounds",
+      "performance",
+      "golden",
+      "searchSources",
+      "llm",
+      "projectManage",
+    ]);
+  });
+});
