@@ -75,12 +75,6 @@ name = "queryjudge"
 [env.demo.vars]
 DEMO_MODE = "true"
 
-# The demo reseed runs ~2k sequential D1 round-trips inside one invocation
-# (reset endpoint / daily cron). Wall-clock is dominated by I/O; the CPU
-# ceiling just needs headroom over argon2 + query building.
-[env.demo.limits]
-cpu_ms = 300000
-
 [[env.demo.d1_databases]]
 binding = "DB"
 database_name = "queryjudge"
