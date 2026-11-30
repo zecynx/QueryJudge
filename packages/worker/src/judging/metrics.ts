@@ -141,7 +141,7 @@ export function mrrAtK(
   return 0;
 }
 
-interface JudgmentRow {
+export interface JudgmentRow {
   id: string;
   // 'llm' (M7) votes participate in grade resolution alongside 'human'
   // votes; 'resample' is filtered out by the query below.
@@ -154,6 +154,50 @@ interface JudgmentRow {
 function byRecency(a: JudgmentRow, b: JudgmentRow): number {
   const t = b.createdAt.getTime() - a.createdAt.getTime();
   return t !== 0 ? t : b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
+}
+
+export interface PairFinalResolution {
+  grade: number;
+  source: PairGrade["source"];
+}
+
+/**
+ * Resolves one pair's final grade from its judgments by priority
+ * arbitration (latest by created_at, id tiebreak) > reused > human/llm
+ * votes (source='resample' is audit-only and never participates — the
+ * filters below match nothing for it). Returns null when no participating
+ * judgment exists. Shared by resolveRoundGrades and the M8 performance
+ * report (LLM final_agreement_rate) so both derive the final grade through
+ * this exact same code path — never a second implementation.
+ */
+export function resolvePairFinal(
+  judgmentRows: JudgmentRow[],
+): PairFinalResolution | null {
+  const arbitration = judgmentRows
+    .filter((j) => j.source === "arbitration")
+    .sort(byRecency)[0];
+  const reused = judgmentRows
+    .filter((j) => j.source === "reused")
+    .sort(byRecency)[0];
+  const votes = judgmentRows
+    .filter((j) => j.source === "human" || j.source === "llm")
+    .sort(byRecency);
+  const final = arbitration ?? reused ?? votes[0];
+  if (!final) return null;
+  const hasHuman = votes.some((j) => j.source === "human");
+  const hasLlm = votes.some((j) => j.source === "llm");
+  return {
+    grade: final.grade,
+    source: arbitration
+      ? "arbitration"
+      : reused
+        ? "reused"
+        : hasHuman && hasLlm
+          ? "human_llm"
+          : hasLlm
+            ? "llm"
+            : "human_agreed",
+  };
 }
 
 /**
@@ -207,33 +251,14 @@ export async function resolveRoundGrades(
 
   const grades: PairGrade[] = [];
   for (const [pairId, entry] of byPair) {
-    const arbitration = entry.judgments
-      .filter((j) => j.source === "arbitration")
-      .sort(byRecency)[0];
-    const reused = entry.judgments
-      .filter((j) => j.source === "reused")
-      .sort(byRecency)[0];
-    const votes = entry.judgments
-      .filter((j) => j.source === "human" || j.source === "llm")
-      .sort(byRecency);
-    const final = arbitration ?? reused ?? votes[0];
+    const final = resolvePairFinal(entry.judgments);
     if (!final) continue;
-    const hasHuman = votes.some((j) => j.source === "human");
-    const hasLlm = votes.some((j) => j.source === "llm");
     grades.push({
       pairId,
       queryId: entry.queryId,
       rank: entry.rank,
       grade: final.grade,
-      source: arbitration
-        ? "arbitration"
-        : reused
-          ? "reused"
-          : hasHuman && hasLlm
-            ? "human_llm"
-            : hasLlm
-              ? "llm"
-              : "human_agreed",
+      source: final.source,
     });
   }
 
