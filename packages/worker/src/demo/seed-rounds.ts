@@ -22,6 +22,7 @@ import {
   DEMO_LLM_CONFIG_ID,
   DEMO_PROJECT_ID,
   DEMO_RATER_IDS,
+  DEMO_RATER_USER_ID,
   DEMO_ROUND_1_ID,
   DEMO_ROUND_2_ID,
   DEMO_ROUND_3_ID,
@@ -246,11 +247,16 @@ function accumulateAgreement(
   w.finalizedPairIds.push(pair.id);
 }
 
-/** Two blind human votes on every pair of the round, accumulated in bulk. */
+/** Two blind human votes on every pair of the round, accumulated in bulk.
+ * When `reattributeFirstVoteTo` is set, every third pair's first vote is
+ * attributed to that user instead of the rotating fake rater — used to give
+ * the loginable demo rater a believable round-1 history without changing
+ * vote counts, finalization, or labels. */
 async function judgePairsHuman(
   db: DrizzleDb,
   roundId: string,
   idPrefix: string,
+  reattributeFirstVoteTo?: string,
 ): Promise<void> {
   const roundPairs = await db
     .select()
@@ -264,7 +270,10 @@ async function judgePairsHuman(
     const pair = roundPairs[p];
     const queryText = QUERY_TEXT.get(pair.queryId)!;
     const fingerprint = fingerprints.get(pair.snapshotId)!;
-    const raterA = DEMO_RATER_IDS[p % DEMO_RATER_IDS.length];
+    const raterA =
+      reattributeFirstVoteTo !== undefined && p % 3 === 0
+        ? reattributeFirstVoteTo
+        : DEMO_RATER_IDS[p % DEMO_RATER_IDS.length];
     const raterB = DEMO_RATER_IDS[(p + 1) % DEMO_RATER_IDS.length];
     const gradeA = baseGrade(queryText, pair.productId);
     const agree = hashInt(`agree|${pair.queryId}|${pair.productId}`) % 100 < 85;
@@ -340,7 +349,7 @@ async function seedRound1(db: DrizzleDb): Promise<void> {
       2,
     );
   }
-  await judgePairsHuman(db, DEMO_ROUND_1_ID, "demo-r1");
+  await judgePairsHuman(db, DEMO_ROUND_1_ID, "demo-r1", DEMO_RATER_USER_ID);
   await db
     .update(evalRounds)
     .set({ status: "done" })
