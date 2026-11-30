@@ -10,6 +10,8 @@ import {
   type LlmMessageBody,
 } from "./llm/annotate-consumer";
 import { runHourlyRecovery } from "./judging/recovery";
+import { DEMO_RESET_CRON, isDemoMode } from "./demo/gate";
+import { seedDemoData } from "./demo/seed";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
@@ -105,7 +107,15 @@ export default {
   // 'submitted' without a judgment. The cron carries no tenant context, so
   // runHourlyRecovery scans table-wide and attributes audit rows per
   // project. waitUntil keeps the isolate alive until the sweep finishes.
-  scheduled: async (_event, env, ctx) => {
+  // The daily demo reseed shares this handler, dispatched on event.cron —
+  // and only ever runs when the deployment opted into DEMO_MODE.
+  scheduled: async (event, env, ctx) => {
+    if (event.cron === DEMO_RESET_CRON) {
+      if (isDemoMode(env)) {
+        ctx.waitUntil(seedDemoData(createDb(env)));
+      }
+      return;
+    }
     ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
   },
 } satisfies ExportedHandler<Env>;
