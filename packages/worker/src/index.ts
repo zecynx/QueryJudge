@@ -10,10 +10,13 @@ import {
   type LlmMessageBody,
 } from "./llm/annotate-consumer";
 import { runHourlyRecovery } from "./judging/recovery";
+import { DEMO_RESET_CRON, isDemoMode } from "./demo/gate";
+import { seedDemoData } from "./demo/seed";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
 import auditRoutes from "./routes/audit";
+import demoRoutes from "./routes/demo";
 import examRoutes from "./routes/exam";
 import exportRoutes from "./routes/export";
 import goldenRoutes from "./routes/golden";
@@ -51,6 +54,9 @@ app.get("/api/setup/status", async (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+// Public demo endpoints (status is world-readable; reset carries its own
+// bearer-token guard). Inert unless DEMO_MODE=true.
+app.route("/api/demo", demoRoutes);
 app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
 app.route("/api/projects/:id/queries", queriesRoutes);
@@ -101,7 +107,24 @@ export default {
   // 'submitted' without a judgment. The cron carries no tenant context, so
   // runHourlyRecovery scans table-wide and attributes audit rows per
   // project. waitUntil keeps the isolate alive until the sweep finishes.
-  scheduled: async (_event, env, ctx) => {
-    ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
+  // The daily demo reseed shares this handler, dispatched on event.cron —
+  // and only ever runs when the deployment opted into DEMO_MODE.
+  scheduled: async (event, env, ctx) => {
+    if (event.cron === DEMO_RESET_CRON) {
+      if (isDemoMode(env)) {
+        // A failed reseed must be observable — the instance stays degraded
+        // until the next cron or a manual POST /api/demo/reset.
+        ctx.waitUntil(
+          seedDemoData(createDb(env)).catch((err) =>
+            console.error("demo reseed failed", err),
+          ),
+        );
+      }
+      return;
+    }
+    if (event.cron === "7 * * * *") {
+      ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
+    }
+    // Unknown crons are ignored.
   },
 } satisfies ExportedHandler<Env>;

@@ -50,6 +50,7 @@ import {
   renderPrompt,
 } from "../llm/prompt";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
 type Db = ReturnType<typeof createDb>;
@@ -242,6 +243,7 @@ app.get("/", async (c) => {
 app.post(
   "/",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", createSchema),
   async (c) => {
     const db = createDb(c.env);
@@ -300,6 +302,7 @@ app.post(
 app.patch(
   "/:cid",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
     const db = createDb(c.env);
@@ -378,7 +381,7 @@ app.patch(
 /** DELETE /:cid — 409 config_in_use while any judgment or llm_job references
  *  the config (FK) or a non-done round names it in judging.llm_config_ids.
  *  Disable (enabled=false) is the way to retire an in-use config. */
-app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) => {
+app.delete("/:cid", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
   const db = createDb(c.env);
   const projectId = c.req.param("id") ?? "";
   const cid = c.req.param("cid") ?? "";
@@ -461,6 +464,7 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
 app.post(
   "/:cid/calibrations",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   async (c) => {
     const db = createDb(c.env);
     const projectId = c.req.param("id") ?? "";
@@ -553,6 +557,7 @@ app.post(
 app.post(
   "/:cid/test",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", testSchema),
   async (c) => {
     const db = createDb(c.env);

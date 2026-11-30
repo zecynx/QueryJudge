@@ -1,16 +1,16 @@
-name = "relevance-evaluation"
+name = "queryjudge"
 main = "src/index.ts"
 compatibility_date = "2025-10-01"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "relevance-evaluation"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_name = "queryjudge"
+database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
 migrations_dir = "drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "00000000000000000000000000000000"
+id = "dab8558d8f5a4d9db80ebae4658ccdc0"
 
 [assets]
 binding = "ASSETS"
@@ -58,5 +58,58 @@ binding = "AI"
 # handler in src/index.ts) — reclaims pair assignments unanswered past 24h
 # and returns wedged 'submitted' assignments (no judgment) to 'assigned'.
 # Fires at minute 7 of every hour, off the top-of-hour traffic peak.
+# The daily demo reseed cron lives only in [env.demo.triggers] — self-hosted
+# deploys carry no demo schedule at all.
 [triggers]
 crons = ["7 * * * *"]
+
+# ---------------------------------------------------------------------------
+# Demo instance (public showcase). Deploy with `wrangler deploy --env demo`.
+# Named environments do NOT inherit bindings, so everything is redeclared.
+# DEMO_MODE lives only here: a default `wrangler deploy` (self-host) has no
+# demo endpoints, no daily reseed, and no write guard.
+# ---------------------------------------------------------------------------
+[env.demo]
+name = "queryjudge"
+
+[env.demo.vars]
+DEMO_MODE = "true"
+
+[[env.demo.d1_databases]]
+binding = "DB"
+database_name = "queryjudge"
+database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
+migrations_dir = "drizzle"
+
+[[env.demo.kv_namespaces]]
+binding = "SESSIONS"
+id = "dab8558d8f5a4d9db80ebae4658ccdc0"
+
+[env.demo.assets]
+binding = "ASSETS"
+directory = "../web/dist"
+not_found_handling = "single-page-application"
+
+[[env.demo.queues.producers]]
+binding = "SEARCH_FETCH"
+queue = "search-fetch"
+
+[[env.demo.queues.consumers]]
+queue = "search-fetch"
+max_batch_size = 10
+max_retries = 3
+
+[[env.demo.queues.producers]]
+binding = "LLM_ANNOTATE"
+queue = "llm-annotate"
+
+[[env.demo.queues.consumers]]
+queue = "llm-annotate"
+max_batch_size = 10
+max_retries = 3
+
+[env.demo.ai]
+binding = "AI"
+
+[env.demo.triggers]
+crons = ["7 * * * *", "17 3 * * *"]

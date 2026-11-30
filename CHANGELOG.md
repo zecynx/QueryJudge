@@ -4,6 +4,18 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 演示实例与公开主页
+
+- 项目改名 **QueryJudge**（Worker / D1 等资源名同步改为 `queryjudge`）
+- 公开主页 `/`：项目介绍、交互式判分迷你演示、一键进入演示；未登录可访问
+- 演示实例（`[env.demo]`，`DEMO_MODE=true`）：种子演示数据（3 个轮次覆盖纯人工 / 人机协同 / 进行中）、公开演示账号 `demo@queryjudge.dev`（PM+rater+arbitrator，无 admin）、每日 03:17 (UTC) 自动重置
+- `POST /api/demo/reset` 手动重置端点（Bearer token）与 `GET /api/demo/status` 公开状态端点
+- 演示写守卫：演示账号的销毁性端点（删项目、改项目配置、删搜索源 / LLM 配置）返回 403 `demo_guarded`
+- 设计变量落地（判分刻度色即品牌色）、登录页分栏、判分按钮刻度色、演示横幅
+- CI tag 部署改为 `wrangler deploy --env demo`；自部署默认环境无任何演示逻辑
+
 ## [1.0.0] - 2026-11-30
 
 首个正式发布。从系统骨架到判定闭环、增量复用、三层质控、指标报表、搜索源接入、LLM 评分员、绩效审计导出的完整里程碑汇总。

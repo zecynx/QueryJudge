@@ -184,8 +184,8 @@ onBeforeUnmount(() => {
         v-for="grade in gradeOptions"
         :key="grade"
         size="large"
-        :type="selectedGrade === grade ? 'primary' : 'default'"
         class="grade-button"
+        :class="[`grade-button--${grade}`, { 'is-selected': selectedGrade === grade }]"
         @click="selectGrade(grade)"
       >
         {{ gradeLabel(grade) }}
@@ -306,6 +306,45 @@ onBeforeUnmount(() => {
 .grade-button {
   flex: 1;
   min-width: 120px;
+}
+/* Grade scale colors: the only saturated elements on the desk — color
+ * always encodes relevance. Unselected = grade-tinted outline; selected =
+ * solid grade fill. */
+.grade-button--0 {
+  border-color: color-mix(in srgb, var(--grade-0) 55%, #fff);
+}
+.grade-button--1 {
+  border-color: color-mix(in srgb, var(--grade-1) 55%, #fff);
+}
+.grade-button--2 {
+  border-color: color-mix(in srgb, var(--grade-2) 55%, #fff);
+}
+.grade-button--3 {
+  border-color: color-mix(in srgb, var(--grade-3) 55%, #fff);
+}
+.grade-button--0.is-selected {
+  background: var(--grade-0);
+  border-color: var(--grade-0);
+  color: #fff;
+}
+.grade-button--1.is-selected {
+  background: var(--grade-1);
+  border-color: var(--grade-1);
+  color: #fff;
+}
+.grade-button--2.is-selected {
+  background: var(--grade-2);
+  border-color: var(--grade-2);
+  color: #fff;
+}
+.grade-button--3.is-selected {
+  background: var(--grade-3);
+  border-color: var(--grade-3);
+  color: #fff;
+}
+.grade-button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 .grade-hint {
   margin-top: 8px;

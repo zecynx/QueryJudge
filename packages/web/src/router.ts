@@ -4,6 +4,7 @@ import type { NavigationGuard } from "vue-router";
 import AppLayout from "./components/AppLayout.vue";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
+import LandingPage from "./pages/LandingPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
@@ -19,7 +20,8 @@ import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
 
 export const requireAuthGuard: NavigationGuard = async (to) => {
-  if (to.path === "/login" || to.path === "/setup") {
+  // Public pages: the landing page, login, and first-user setup.
+  if (to.path === "/" || to.path === "/login" || to.path === "/setup") {
     return true;
   }
   const auth = useAuthStore();
@@ -44,7 +46,7 @@ export const requireAuthGuard: NavigationGuard = async (to) => {
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/", redirect: "/projects" },
+    { path: "/", component: LandingPage },
     { path: "/login", component: LoginPage },
     { path: "/setup", component: SetupPage },
     {

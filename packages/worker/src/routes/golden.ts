@@ -14,6 +14,7 @@ import {
 import { parseLevels, validateGrade } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
 type Db = ReturnType<typeof createDb>;
@@ -314,6 +315,7 @@ app.post("/", requireRole("tenant_admin", "project_manager"), async (c) => {
 app.patch(
   "/:tid",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   async (c) => {
     const db = createDb(c.env);
     const projectId = c.req.param("id") ?? "";
