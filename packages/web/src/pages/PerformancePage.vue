@@ -53,7 +53,7 @@ interface Round {
 
 /** [start, end] as local-midnight Dates from the range picker. */
 const dateRange = ref<[Date, Date] | null>(null);
-const roundId = ref("");
+const roundId = ref<string | undefined>(undefined);
 const rounds = ref<Round[]>([]);
 
 /** Shared query string for the JSON report and the CSV export. `from` is
@@ -67,7 +67,7 @@ function queryString(): string {
   if (dateRange.value?.[1]) {
     params.set("to", String(Math.floor(dateRange.value[1].getTime() / 1000) + 86399));
   }
-  if (roundId.value !== "") {
+  if (roundId.value) {
     params.set("round_id", roundId.value);
   }
   const qs = params.toString();
@@ -119,11 +119,12 @@ async function downloadCsv(): Promise<void> {
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     const link = document.createElement("a");
     link.href = url;
-    link.download = "performance.csv";
+    link.download = `performance-${projectId}-${dateStr}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 100);
   } catch {
     ElMessage.error(t("page.performance.csvError"));
   } finally {
@@ -193,6 +194,12 @@ onMounted(() => {
     </el-card>
 
     <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />
+
+    <template v-if="loading && !report">
+      <el-card v-for="i in 3" :key="i" class="report-card">
+        <el-skeleton :rows="6" animated />
+      </el-card>
+    </template>
 
     <template v-if="report">
       <!-- Raters leaderboard -->
