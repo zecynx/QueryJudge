@@ -5,27 +5,27 @@
 ## 正确性/健壮性候选（建议优先）
 
 - [ ] **[M2→M4 已部分收口]** 取题权限曾"任何登录用户可取题"——M4 已收紧为"qualified rater"。残留：assignment 无过期回收（领而不答的 pair 永远卡住），需 M4+ 增加 assignment 过期重派（Cron）。
-- [ ] **[M2]** 判分提交 insert 与决议之间崩溃会楔住 pair（assignment submitted 但无 judgment）——需恢复路径（启动时扫描修复或管理端重开）。
+- [x] **[M2]** 判分提交 insert 与决议之间崩溃会楔住 pair（assignment submitted 但无 judgment）——**已修复（M8 T5）**：每小时 recovery cron 把楔住超 5 分钟（`WEDGE_GRACE_MINUTES`）的 assignment 置回 assigned，评分员凭在途任务重答即补写 judgment（语义见 recovery.ts 注释）。
 - [ ] **[M3]** 失效队列 GET 已分块，但跨 chunk 部分失败只报 500（可安全重试，幂等）——可加部分失败报告。
-- [ ] **[M2]** 并发定稿同键撞部分唯一索引报裸 D1 500——可加守卫转幂等 200。
-- [ ] **[M3 评审建议]** `arbitrations.pair_id` 加唯一索引（并发仲裁幂等兜底）。
+- [x] **[M2]** 并发定稿同键撞部分唯一索引报裸 D1 500——**已修复（M7 claim 守卫隐式修复，M8 T6 测试钉死）**：finalizePair 的原子 claim 使并发定稿恰一个赢家写金标、输家幂等返回 alreadyFinalized；两个并发同意提交同 pair 不再 500、恰一个金标版本（judgments.test.ts 并发用例钉死）。
+- [x] **[M3 评审建议]** `arbitrations.pair_id` 加唯一索引（并发仲裁幂等兜底）——**已修复（M8 T6，迁移 0011）**：加 `active` 列 + partial unique 索引 `arbitrations_pair_id_active_unique`（active=1 唯一）。读码确认一对可经 resample 翻案再仲裁（多行合法），故用 partial 而非全表唯一：翻案把旧 active 行置 0 关闭 episode，再仲裁写新 active 行；并发仲裁撞索引转幂等 409，败者 batch 原子回滚不留孤儿 ruling/judgment。
 - [ ] **[M1]** 注册三写可用 db.batch 进一步原子化（已有 bootstrap 哨兵兜底，仅孤儿行清理问题）。
 - [ ] **[M2]** `admin 可 disable 自己` 已由末位 admin 原子保护收口（M1 修复波）；遗留：无"项目级 rater"细粒度授权（requireRole 只认租户级）——多项目时代需要。
 - [ ] **[M1]** invite 的 projectId 当时未校验归属（M1 修复波已修）；memberships 的 project 级角色目前无实际授权语义。
 - [ ] **[M3]** 指纹配置含 attrs 时键序敏感（`{"a":1,"b":2}` ≠ `{"b":2,"a":1}`）——深度规范化是增强项。
 - [ ] **[M2]** 前端 `price` 类型标 `number|null` 而后端发 string——类型对齐。
 - [ ] **[M3]** 失效队列 UI 的 attrs 字段对比未展示（配置 attrs 为指纹字段时 PM 看不到变化内容）。
-- [ ] **[M4]** 重评恢复路径的并发重试可产生重复 resample_records（存在性检查在 batch 外、无唯一约束；顺序重试安全）——M5 消费 resample_records 时按 pair_id 取最新去重兜底，或加唯一索引收口。
+- [x] **[M4]** 重评恢复路径的并发重试可产生重复 resample_records（存在性检查在 batch 外、无唯一约束；顺序重试安全）——**已修复（M8 T6，迁移 0012）**：`(pair_id)` 唯一索引与"一对可多次重评（每次新 assignment 新 record）"语义冲突（metrics 测试一对多 record 钉死），改用 `judgments(assignment_id) WHERE source='resample'` 部分唯一索引——并发重试败者 batch 原子回滚（judgment 与 record 一起），转幂等 409；M5 读取端取最新去重（drill/performance）仍为兜底。
 - [ ] **[M4]** 黄金题 rank 恒为 1 + 无快照题商品全 null 的值特征可被统计识别（盲态弱信号）——禁止无快照题入库/混入，或 rank 从项目分布取样。
 - [ ] **[M4]** 迁移 0006 后存量 golden_results（round_id 为 null）不计入任何轮次 QC——无回填，历史计数重置（最终评审确认的取舍）。
 - [ ] **[M4]** resampleRatio=0 仍抽 1 对（"至少 1 对"字面语义使 0 不能表示关闭）；任务最少计数为全局口径（非项目内）。
 - [ ] **[M4]** 并发 exam/start 可重复出题（占位行/唯一约束可堵）；exam submit 三步写入可合 batch；崩溃致"幻影错题"（补考可恢复，不锁死）。
 - [ ] **[M5]** 翻案/失效处置后轮次报表与对比面板不自动刷新（QcPanel/InvalidationQueue 的 emit 只刷新 progress）——两面板监听同一事件或 :key 绑 progress nonce。
-- [ ] **[M5]** metrics partial 提示"尚未完成"措辞对 done 但含失效 pair 的轮次不准确——改中性措辞"按已定稿 X/Y 对计算"。
+- [x] **[M5]** metrics partial 提示"尚未完成"措辞对 done 但含失效 pair 的轮次不准确——**已修复（M8 T6）**：前端语言包改中性措辞"按已定稿 X/Y 对计算"。
 - [ ] **[M5]** 单轮项目无 UI 钻取入口（RoundCompare 排除当前轮、RoundReport 只有类目级表）——需 metrics 响应加 per_query 数组 + 报表 query 级表格（兑现 plan T6 原始设想）。
 - [ ] **[M5]** drill 端点为单 query 解析整轮 grades（千级内无碍，规模增长后给 resolveRoundGrades 加可选 queryId 过滤）。
-- [ ] **[M5]** compare 允许 a==b 自比（退化为全 0 delta，UI 已排除当前轮，可选加 400）。
-- [ ] **[M6]** finalize 经全部队列重投仍失败且 job 已 resolved 的残局：轮次卡 collecting 零 pending/failed，retry 端点救不回——retry 端点对 collecting 且无 retryable job 的轮次补做 finalize 触发（一行改动，M6 最终复审建议）。
+- [x] **[M5]** compare 允许 a==b 自比（退化为全 0 delta，UI 已排除当前轮，可选加 400）——**已修复（M8 T6）**：compare 端点对 a==b 返回 400 `invalid_params`。
+- [x] **[M6]** finalize 经全部队列重投仍失败且 job 已 resolved 的残局：轮次卡 collecting 零 pending/failed，retry 端点救不回——**已修复（M8 T6）**：fetch/retry 端点对 collecting 且无 retryable job 的轮次补触发 `finalizeRoundIfComplete`（从 fetch-consumer 导出），轮次解脱 collecting 回 draft。
 - [ ] **[M6]** 消费者每条消息全量扫轮次快照/pair 做内存去重（O(N²) 读放大）——规模增长后按 product_id 集合定向查询。
 - [ ] **[M6]** 消费者错误分类是按位置而非类型（fetch/persist 块内的瞬时 D1 错误记为 job failed 而非队列重投）——可见可人工恢复，如需更细可重构为类型分类。
 - [ ] **[M6]** 前端：编辑源时认证值占位为空框+提示而非字面 `••••`；collecting 轮询在持续错误态不收敛（连续失败 N 次应 stopPolling）。
