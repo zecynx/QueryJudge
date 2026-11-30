@@ -11,7 +11,7 @@
 // - PATCH with auth.value omitted/empty keeps the stored ciphertext;
 //   providing a value re-encrypts.
 
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";

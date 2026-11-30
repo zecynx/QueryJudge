@@ -1037,7 +1037,7 @@ describe("test endpoint", () => {
     ]) {
       const res = await runTest(cid, pmCookie, body);
       expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({ error: "invalid_params" });
+      expect(await res.json()).toEqual({ error: "invalid_params", issues: expect.any(Array) });
     }
   });
 

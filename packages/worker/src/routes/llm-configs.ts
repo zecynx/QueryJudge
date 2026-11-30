@@ -15,7 +15,7 @@
 // prompt_version is automatic history: a PATCH that changes prompt_template
 // bumps it; any other patch leaves it alone.
 
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -553,11 +553,7 @@ app.post(
 app.post(
   "/:cid/test",
   requireRole("tenant_admin", "project_manager"),
-  zValidator("json", testSchema, (result, c) => {
-    if (!result.success) {
-      return c.json({ error: "invalid_params" }, 400);
-    }
-  }),
+  zValidator("json", testSchema),
   async (c) => {
     const db = createDb(c.env);
     const projectId = c.req.param("id") ?? "";
