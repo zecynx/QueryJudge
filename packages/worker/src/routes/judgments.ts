@@ -65,6 +65,24 @@ async function claimSubmission(
   return result.meta.changes > 0;
 }
 
+/** True when `err` is the D1 unique-constraint rejection from the resample
+ *  judgment partial unique index — i.e. a concurrent retry of the same
+ *  crashed resample claim already committed its judgment. Drizzle wraps D1
+ *  errors, so walk the cause chain. */
+function isResampleJudgmentConflict(err: unknown): boolean {
+  const messages: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error) {
+    messages.push(current.message);
+    current = current.cause;
+  }
+  const text = messages.join("\n");
+  return (
+    text.includes("UNIQUE constraint failed") &&
+    text.includes("judgments.assignment_id")
+  );
+}
+
 /**
  * Golden in-task submission (M4).
  *
@@ -347,32 +365,45 @@ async function submitResample(
     overturned: overturned ? 1 : 0,
   });
 
-  if (overturned) {
-    // One D1 batch is one atomic commit: an overturned audit record can never
-    // commit without both the pair reflow and the round reopening. Keeping
-    // the known done→arbitrating transition here also removes the formerly
-    // unrecoverable post-batch syncRoundStatus failure window.
-    //
-    // The reflow also closes the pair's current arbitration episode (M8):
-    // flipping its active ruling to inactive is what lets the upcoming
-    // re-arbitration write a fresh active row under the partial unique
-    // index. A pair overturned before ever being arbitrated has no active
-    // row, so the update is a harmless no-op there.
-    await db.batch([
-      judgmentWrite,
-      recordWrite,
-      db
-        .update(arbitrations)
-        .set({ active: 0 })
-        .where(and(eq(arbitrations.pairId, ctx.pairId), eq(arbitrations.active, 1))),
-      db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
-      db
-        .update(evalRounds)
-        .set({ status: "arbitrating" })
-        .where(and(eq(evalRounds.id, ctx.roundId), eq(evalRounds.status, "done"))),
-    ]);
-  } else {
-    await db.batch([judgmentWrite, recordWrite]);
+  // The recovery path's existence check runs OUTSIDE this batch, so two
+  // concurrent retries of a crashed claim can both reach the write. The
+  // judgments_assignment_id_resample_unique index is the backstop: the
+  // loser's batch violates it and rolls back atomically (judgment AND
+  // resample_records row together), and we answer the established duplicate
+  // 409 instead of committing a second judgment/record or a bare 500.
+  try {
+    if (overturned) {
+      // One D1 batch is one atomic commit: an overturned audit record can
+      // never commit without both the pair reflow and the round reopening.
+      // Keeping the known done→arbitrating transition here also removes the
+      // formerly unrecoverable post-batch syncRoundStatus failure window.
+      //
+      // The reflow also closes the pair's current arbitration episode (M8):
+      // flipping its active ruling to inactive is what lets the upcoming
+      // re-arbitration write a fresh active row under the partial unique
+      // index. A pair overturned before ever being arbitrated has no active
+      // row, so the update is a harmless no-op there.
+      await db.batch([
+        judgmentWrite,
+        recordWrite,
+        db
+          .update(arbitrations)
+          .set({ active: 0 })
+          .where(and(eq(arbitrations.pairId, ctx.pairId), eq(arbitrations.active, 1))),
+        db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
+        db
+          .update(evalRounds)
+          .set({ status: "arbitrating" })
+          .where(and(eq(evalRounds.id, ctx.roundId), eq(evalRounds.status, "done"))),
+      ]);
+    } else {
+      await db.batch([judgmentWrite, recordWrite]);
+    }
+  } catch (error) {
+    if (isResampleJudgmentConflict(error)) {
+      return c.json({ error: "already_submitted" }, 409);
+    }
+    throw error;
   }
 
   return c.json({ result: "recorded" });

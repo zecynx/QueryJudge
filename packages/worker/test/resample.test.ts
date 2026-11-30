@@ -665,6 +665,57 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     expect(records).toHaveLength(1);
   });
 
+  it("stays consistent under concurrent recovery retries of a crashed resample claim", async () => {
+    const ctx = await makeProject("Resample Concurrent Recovery");
+    const a = await makeRater("rcr-a", ctx.projectId);
+    const b = await makeRater("rcr-b", ctx.projectId);
+    const c = await makeRater("rcr-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId);
+    const { pairId } = await finalizePairViaApi(ctx, roundId, "rcr1", 1, a, b);
+
+    await triggerResample(roundId);
+    const created = await resampleAssignmentsForRound(roundId);
+    expect(created).toHaveLength(1);
+    const assignmentId = created[0].id;
+
+    // Simulate the crashed first attempt: the assignment was claimed
+    // (status='submitted') but the atomic write batch never committed, so
+    // there is no judgment and no record. Both concurrent retries below
+    // observe this exact state and resume it (the existence check is outside
+    // the batch, so without a guard both can pass it).
+    await db
+      .update(assignments)
+      .set({ status: "submitted", submittedAt: new Date() })
+      .where(eq(assignments.id, assignmentId));
+
+    const [r1, r2] = await Promise.all([
+      submitGrade(c.cookie, assignmentId, { grade: 1, reason: "completely irrelevant" }),
+      submitGrade(c.cookie, assignmentId, { grade: 1, reason: "completely irrelevant" }),
+    ]);
+
+    // Neither retry may surface a bare 500; the loser of the race is a clean
+    // 409 and at least one resume succeeds.
+    for (const r of [r1, r2]) {
+      expect([200, 409]).toContain(r.status);
+    }
+    expect([r1.status, r2.status]).toContain(200);
+
+    // Exactly one resample judgment and one record may exist for the
+    // assignment — a concurrent retry must not double-write.
+    const judgmentRows = await db
+      .select({ id: judgments.id })
+      .from(judgments)
+      .where(
+        and(eq(judgments.assignmentId, assignmentId), eq(judgments.source, "resample")),
+      );
+    expect(judgmentRows).toHaveLength(1);
+    const recordRows = await db
+      .select({ id: resampleRecords.id })
+      .from(resampleRecords)
+      .where(eq(resampleRecords.pairId, pairId));
+    expect(recordRows).toHaveLength(1);
+  });
+
   it("non-overturn leaves labels, pair, round and QC stats untouched (Review Focus 2)", async () => {
     const ctx = await makeProject("Resample Hold");
     const a = await makeRater("rh-a", ctx.projectId);

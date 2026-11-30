@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `judgments_assignment_id_resample_unique` ON `judgments` (`assignment_id`) WHERE source = 'resample' AND assignment_id IS NOT NULL;
