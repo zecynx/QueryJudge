@@ -78,4 +78,32 @@ describe("requireAuthGuard", () => {
 
     await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toBe(true);
   });
+
+  it("redirects to /403 when the route requires a role the user lacks", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const members = {
+      path: "/members",
+      fullPath: "/members",
+      meta: { roles: ["tenant_admin"] },
+    } as never;
+    await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
+
+  it("allows a role-gated route when the user has a required role", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["tenant_admin"] },
+    });
+
+    const members = {
+      path: "/members",
+      fullPath: "/members",
+      meta: { roles: ["tenant_admin"] },
+    } as never;
+    await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toBe(true);
+  });
 });

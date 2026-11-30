@@ -62,6 +62,11 @@ export default {
       statusActive: "正常",
       statusDisabled: "已禁用",
     },
+    forbidden: {
+      title: "无权访问",
+      hint: "当前账号没有访问该页面的权限，如有疑问请联系管理员。",
+      backToProjects: "返回项目",
+    },
     roundDetail: {
       title: "轮次详情",
       backToProjects: "返回项目列表",
