@@ -647,6 +647,41 @@ describe("POST /api/arbitration/:pairId/submit", () => {
     expect(await res.json()).toEqual({ error: "forbidden" });
     expect((await pairRow(pairId)).status).toBe("arbitration");
   });
+
+  it("serializes two concurrent arbitration submits into one active ruling and one idempotent 409", async () => {
+    // M3 backlog: two arbitrators racing the same pair both passed the
+    // status check and committed duplicate rulings. The partial unique index
+    // on arbitrations.pair_id (active = 1) is the backstop: the second
+    // batch is rejected and the endpoint answers the established duplicate
+    // 409 instead of committing a second ruling.
+    const ctx = await makeProject("Concurrent Arbitration Project");
+    const { pairId } = await disputePair("p-concurrent-arb", undefined, [userIdA, userIdB], ctx);
+    const arb2 = await makeUser("arb2@example.com", tenantId, ["arbitrator"]);
+
+    const [res1, res2] = await Promise.all([
+      arbitrate(cookies[arbId], pairId, { grade: 2, reason: "ruling one" }),
+      arbitrate(arb2.cookie, pairId, { grade: 1, reason: "ruling two" }),
+    ]);
+
+    // One winner, one idempotent duplicate — never a 500, never two rulings.
+    expect([res1.status, res2.status].sort()).toEqual([200, 409]);
+    const loser = res1.status === 409 ? res1 : res2;
+    expect(await loser.json()).toEqual({ error: "not_arbitration" });
+
+    const rows = await db
+      .select()
+      .from(arbitrations)
+      .where(eq(arbitrations.pairId, pairId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].active).toBe(1);
+    // The losing batch rolled back atomically: no orphan arbitration judgment.
+    const arbJudgments = await db
+      .select()
+      .from(judgments)
+      .where(and(eq(judgments.pairId, pairId), eq(judgments.source, "arbitration")));
+    expect(arbJudgments).toHaveLength(1);
+    expect((await pairRow(pairId)).status).toBe("finalized");
+  });
 });
 
 describe("GET /api/rounds/:id/progress", () => {

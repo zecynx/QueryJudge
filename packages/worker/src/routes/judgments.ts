@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
+  arbitrations,
   assignments,
   evalRounds,
   goldLabels,
@@ -351,9 +352,19 @@ async function submitResample(
     // commit without both the pair reflow and the round reopening. Keeping
     // the known done→arbitrating transition here also removes the formerly
     // unrecoverable post-batch syncRoundStatus failure window.
+    //
+    // The reflow also closes the pair's current arbitration episode (M8):
+    // flipping its active ruling to inactive is what lets the upcoming
+    // re-arbitration write a fresh active row under the partial unique
+    // index. A pair overturned before ever being arbitrated has no active
+    // row, so the update is a harmless no-op there.
     await db.batch([
       judgmentWrite,
       recordWrite,
+      db
+        .update(arbitrations)
+        .set({ active: 0 })
+        .where(and(eq(arbitrations.pairId, ctx.pairId), eq(arbitrations.active, 1))),
       db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
       db
         .update(evalRounds)

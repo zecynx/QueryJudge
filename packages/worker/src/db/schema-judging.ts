@@ -204,19 +204,35 @@ export const judgments = sqliteTable(
   (t) => [index("judgments_pair_id_idx").on(t.pairId)],
 );
 
-export const arbitrations = sqliteTable("arbitrations", {
-  id: text("id").primaryKey(),
-  pairId: text("pair_id")
-    .notNull()
-    .references(() => pairs.id),
-  arbitratorId: text("arbitrator_id")
-    .notNull()
-    .references(() => users.id),
-  grade: integer("grade").notNull(),
-  reason: text("reason").notNull(),
-  overruledAssignmentIds: text("overruled_assignment_ids").notNull(),
-  createdAt: createdAt(),
-});
+export const arbitrations = sqliteTable(
+  "arbitrations",
+  {
+    id: text("id").primaryKey(),
+    pairId: text("pair_id")
+      .notNull()
+      .references(() => pairs.id),
+    arbitratorId: text("arbitrator_id")
+      .notNull()
+      .references(() => users.id),
+    grade: integer("grade").notNull(),
+    reason: text("reason").notNull(),
+    overruledAssignmentIds: text("overruled_assignment_ids").notNull(),
+    // M8: at most one ACTIVE ruling per pair (partial unique index below),
+    // the concurrency backstop for two racing arbitration submits. A
+    // resample overturn closes the pair's current arbitration episode
+    // (active = 0) so a later re-arbitration writes a fresh active row —
+    // historical rulings are kept for audit, never rewritten.
+    active: integer("active").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Partial unique index: at most one ACTIVE arbitration per pair_id;
+    // inactive (closed-episode) rows may share the key.
+    uniqueIndex("arbitrations_pair_id_active_unique")
+      .on(t.pairId)
+      .where(sql`active = 1`),
+  ],
+);
 
 export const goldLabels = sqliteTable(
   "gold_labels",

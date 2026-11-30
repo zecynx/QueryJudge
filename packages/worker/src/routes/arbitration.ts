@@ -65,6 +65,24 @@ async function loadVoteJudgments(db: Db, pairId: string) {
     .limit(2);
 }
 
+/** True when `err` is the D1 unique-constraint rejection from the
+ *  arbitrations partial unique index — i.e. a concurrent submit committed
+ *  the pair's active ruling first. Drizzle wraps D1 errors as "Failed
+ *  query: ..." with the real message in the cause chain, so walk it. */
+function isActiveArbitrationConflict(err: unknown): boolean {
+  const messages: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error) {
+    messages.push(current.message);
+    current = current.cause;
+  }
+  const text = messages.join("\n");
+  return (
+    text.includes("UNIQUE constraint failed") &&
+    text.includes("arbitrations.pair_id")
+  );
+}
+
 /** Fisher–Yates shuffle; the A/B order is deliberately NOT persisted, so
  * every response assigns the labels independently. */
 function shuffled<T>(items: readonly T[]): T[] {
@@ -247,25 +265,36 @@ app.post(
       .filter((id): id is string => id !== null);
 
     const arbitrationId = crypto.randomUUID();
-    await db.batch([
-      db.insert(arbitrations).values({
-        id: arbitrationId,
-        pairId,
-        arbitratorId: userId,
-        grade,
-        reason,
-        overruledAssignmentIds: JSON.stringify(overruled),
-      }),
-      db.insert(judgments).values({
-        id: crypto.randomUUID(),
-        pairId,
-        assignmentId: null,
-        source: "arbitration",
-        grade,
-        reason,
-        judgeId: userId,
-      }),
-    ]);
+    try {
+      await db.batch([
+        db.insert(arbitrations).values({
+          id: arbitrationId,
+          pairId,
+          arbitratorId: userId,
+          grade,
+          reason,
+          overruledAssignmentIds: JSON.stringify(overruled),
+        }),
+        db.insert(judgments).values({
+          id: crypto.randomUUID(),
+          pairId,
+          assignmentId: null,
+          source: "arbitration",
+          grade,
+          reason,
+          judgeId: userId,
+        }),
+      ]);
+    } catch (error) {
+      // A concurrent submit won the race and committed the pair's active
+      // ruling first: the partial unique index rejected this whole batch
+      // (arbitration row AND judgment roll back together). Answer with the
+      // established duplicate-submit contract instead of a bare 500.
+      if (isActiveArbitrationConflict(error)) {
+        return c.json({ error: "not_arbitration" }, 409);
+      }
+      throw error;
+    }
 
     const finalization = await finalizePair(db, pairId, grade, "arbitration");
     if (finalization.alreadyFinalized) {
