@@ -1,6 +1,6 @@
 # Contributing
 
-感谢参与 RelevanceEvaluation！本文档说明开发流程与协作规范。
+感谢参与 QueryJudge！本文档说明开发流程与协作规范。
 
 ## 环境准备
 

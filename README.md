@@ -1,4 +1,4 @@
-# RelevanceEvaluation · 搜索相关性测评系统
+# QueryJudge · 搜索相关性测评系统
 
 面向搜索/推荐团队的开源人工相关性测评平台：把"双盲双评 + 专家盲仲裁 + 黄金题质控 + LLM 评分员"的工业级评测流程产品化，让高质量离线搜索测评从昂贵的一次性项目变成便宜的日常回归。
 
@@ -408,6 +408,6 @@ docs/              设计文档与各里程碑实施计划
 
 ## License
 
-本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布，全文见 [LICENSE](LICENSE)。Copyright (c) 2026 RelevanceEvaluation contributors。
+本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布，全文见 [LICENSE](LICENSE)。Copyright (c) 2026 QueryJudge contributors。
 
 本项目同时提供商业双许可：如果你希望在不适用 AGPL-3.0 条款的场景（如闭源商业产品）中使用本项目，请联系项目维护者获取商业授权。贡献者协议见 [CONTRIBUTING.md](CONTRIBUTING.md)。
