@@ -72,6 +72,16 @@ const reuseCounts = computed(() => [
 const isDraft = computed(() => progress.value?.status === "draft");
 const isCollecting = computed(() => progress.value?.status === "collecting");
 
+/** Bumped whenever a QC resample or an invalidation resolution changes the
+ *  round's finalized data; the report / compare panels watch it and reload
+ *  so every panel reflects the same underlying judgments. */
+const panelsNonce = ref(0);
+
+function onRoundDataChanged(): void {
+  panelsNonce.value += 1;
+  void loadProgress();
+}
+
 // The QC/report/compare panels only have data once rating starts; draft and
 // collecting rounds both lack finalized pairs.
 const showRatingPanels = computed(
@@ -425,18 +435,20 @@ onUnmounted(stopPolling);
     </el-card>
 
     <!-- QC has no data for draft/collecting rounds; mount the panel once the
-         round starts rating (it self-gates to PM/admin like the queue below). -->
-    <QcPanel v-if="progress && showRatingPanels" :round-id="roundId" :status="progress.status" @resampled="loadProgress" />
+         round starts rating (it self-gates to PM/admin like the queue below).
+         Resamples refresh progress AND the report/compare panels via the
+         nonce. -->
+    <QcPanel v-if="progress && showRatingPanels" :round-id="roundId" :status="progress.status" @resampled="onRoundDataChanged" />
 
     <!-- Metrics report likewise only has data once pairs finalize; it
          self-gates to PM/admin exactly like the QC panel above. -->
-    <RoundReport v-if="showRatingPanels" :round-id="roundId" />
+    <RoundReport v-if="showRatingPanels" :round-id="roundId" :refresh-nonce="panelsNonce" />
 
     <!-- Version comparison against a sibling round (same PM/admin gating
          as the report above). -->
-    <RoundCompare v-if="progress && showRatingPanels" :round-id="roundId" :project-id="progress.project_id" />
+    <RoundCompare v-if="progress && showRatingPanels" :round-id="roundId" :project-id="progress.project_id" :refresh-nonce="panelsNonce" />
 
-    <InvalidationQueue :round-id="roundId" @resolved="loadProgress" />
+    <InvalidationQueue :round-id="roundId" @resolved="onRoundDataChanged" />
 
     <!-- Fallback confirm: spells out the consequence before demoting. -->
     <el-dialog

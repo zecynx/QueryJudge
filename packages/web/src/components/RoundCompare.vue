@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
@@ -12,6 +12,9 @@ const auth = useAuthStore();
 const props = defineProps<{
   roundId: string;
   projectId: string;
+  /** Bumped by the parent after QC resamples / invalidation resolutions so
+   *  an active comparison reloads against the changed finalized data. */
+  refreshNonce?: number;
 }>();
 
 interface RoundOption {
@@ -133,6 +136,16 @@ async function loadCompare(): Promise<void> {
 function onKChange(): void {
   if (otherRoundId.value) void loadCompare();
 }
+
+// Parent-driven refresh: a resample / invalidation resolution elsewhere on
+// the page changed the finalized pairs this comparison reads. No-op until a
+// sibling round is selected.
+watch(
+  () => props.refreshNonce,
+  () => {
+    if (canManage.value) void loadCompare();
+  },
+);
 
 function openDrill(side: "a" | "b", row: PerQueryRow): void {
   if (!compare.value) return;

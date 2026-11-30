@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
@@ -10,6 +10,9 @@ const auth = useAuthStore();
 
 const props = defineProps<{
   roundId: string;
+  /** Bumped by the parent after QC resamples / invalidation resolutions so
+   *  the metrics reload against the changed finalized data. */
+  refreshNonce?: number;
 }>();
 
 type GainMode = "exp" | "linear";
@@ -136,6 +139,15 @@ async function load(): Promise<void> {
 function onParamsChange(): void {
   void load();
 }
+
+// Parent-driven refresh: a resample / invalidation resolution elsewhere on
+// the page changed the finalized pairs these metrics are computed from.
+watch(
+  () => props.refreshNonce,
+  () => {
+    if (canManage.value) void load();
+  },
+);
 
 onMounted(() => {
   if (canManage.value) void load();
