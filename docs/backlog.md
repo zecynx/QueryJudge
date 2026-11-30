@@ -20,7 +20,7 @@
 - [ ] **[M4]** 迁移 0006 后存量 golden_results（round_id 为 null）不计入任何轮次 QC——无回填，历史计数重置（最终评审确认的取舍）。
 - [ ] **[M4]** resampleRatio=0 仍抽 1 对（"至少 1 对"字面语义使 0 不能表示关闭）；任务最少计数为全局口径（非项目内）。
 - [ ] **[M4]** 并发 exam/start 可重复出题（占位行/唯一约束可堵）；exam submit 三步写入可合 batch；崩溃致"幻影错题"（补考可恢复，不锁死）。
-- [ ] **[M5]** 翻案/失效处置后轮次报表与对比面板不自动刷新（QcPanel/InvalidationQueue 的 emit 只刷新 progress）——两面板监听同一事件或 :key 绑 progress nonce。
+- [x] **[M5]** 翻案/失效处置后轮次报表与对比面板不自动刷新（QcPanel/InvalidationQueue 的 emit 只刷新 progress）——**已修复（M8 T7）**：两事件统一走 onRoundDataChanged，progress 重载同时递增 panelsNonce；RoundReport/RoundCompare 监听 refreshNonce 重取（compare 未选对比轮时为空操作）。
 - [x] **[M5]** metrics partial 提示"尚未完成"措辞对 done 但含失效 pair 的轮次不准确——**已修复（M8 T6）**：前端语言包改中性措辞"按已定稿 X/Y 对计算"。
 - [ ] **[M5]** 单轮项目无 UI 钻取入口（RoundCompare 排除当前轮、RoundReport 只有类目级表）——需 metrics 响应加 per_query 数组 + 报表 query 级表格（兑现 plan T6 原始设想）。
 - [ ] **[M5]** drill 端点为单 query 解析整轮 grades（千级内无碍，规模增长后给 resolveRoundGrades 加可选 queryId 过滤）。
@@ -28,7 +28,8 @@
 - [x] **[M6]** finalize 经全部队列重投仍失败且 job 已 resolved 的残局：轮次卡 collecting 零 pending/failed，retry 端点救不回——**已修复（M8 T6）**：fetch/retry 端点对 collecting 且无 retryable job 的轮次补触发 `finalizeRoundIfComplete`（从 fetch-consumer 导出），轮次解脱 collecting 回 draft。
 - [ ] **[M6]** 消费者每条消息全量扫轮次快照/pair 做内存去重（O(N²) 读放大）——规模增长后按 product_id 集合定向查询。
 - [ ] **[M6]** 消费者错误分类是按位置而非类型（fetch/persist 块内的瞬时 D1 错误记为 job failed 而非队列重投）——可见可人工恢复，如需更细可重构为类型分类。
-- [ ] **[M6]** 前端：编辑源时认证值占位为空框+提示而非字面 `••••`；collecting 轮询在持续错误态不收敛（连续失败 N 次应 stopPolling）。
+- [ ] **[M6]** 前端：编辑源时认证值占位为空框+提示而非字面 `••••`。
+- [x] **[M6]** collecting 轮询在持续错误态不收敛——**已修复（M8 T7）**：连续失败 3 次 stopPolling，错误条带提示"已暂停自动刷新"并保留手动重试按钮；任一次加载成功即重置计数并恢复轮询。
 - [ ] **[M6]** fetch_jobs 无 (round_id, status) 索引（当前唯一索引前缀覆盖，数百级 job 无碍）。
 - [ ] **[M7]** retry 的 attempts 0→0 ABA：重置前在途旧消息的陈旧失败簿记可覆盖新代 pending job（M6 fetch 同构）——后果可经再一次 retry 救回；修法：消息携带代次令牌（job.updated_at CAS）或 generation 列。
 - [ ] **[M7]** 在途消费者与 fallback 竞态的残余形态已由 job-pending 写票守卫封闭；如需彻底封死可评估 pair 级决策票记录（deciding judgment IDs on pair，终审建议 3）。
@@ -46,9 +47,10 @@
 ## 前端 UX 打磨
 
 - [ ] **[M1]** 表单 `validate()` 未捕获 rejection 控制台警告（多页面）；Setup 页一帧闪烁；redirect 校验未排除 `//host`；登录页 needsSetup 无缓存；并发 fetchMe 重复请求。
-- [ ] **[M1]** zod 校验失败响应体形同 `{success:false}` 与全局 `{error}` 风格不一致——统一 zValidator 错误 hook。
-- [ ] **[M2]** 提交成功但取下一题失败时误报"提交失败"（实际已提交，重试 409 自愈）；gradeHint 硬编码 0-3（levels 可配时应动态化）；重复进入 /tasks 重复领题（依赖 assignment 回收）；`—`/`¥` 硬编码符号；轮次向导 @closed 无条件刷新；死三元 `:type="started?'success':'success'"`；loadError 死 key。
-- [ ] **[M2]** rater 直接访问 /members 显示空页面而非无权限提示——路由级角色守卫。
+- [x] **[M1]** zod 校验失败响应体形同 `{success:false}` 与全局 `{error}` 风格不一致——**已修复（M8 T7）**：新增 worker `src/validation.ts` 包装 zValidator 注入共享 hook，统一输出 `{ error: "invalid_params", issues }`（llm-config test 端点的私有 hook 同步移除）；已核对前端仅按字符串 `body.error` 取码，无旧格式依赖。
+- [ ] **[M2]** 提交成功但取下一题失败时误报"提交失败"（实际已提交，重试 409 自愈）；重复进入 /tasks 重复领题（依赖 assignment 回收）；`—`/`¥` 硬编码符号；轮次向导 @closed 无条件刷新；死三元 `:type="started?'success':'success'"`；loadError 死 key。
+- [x] **[M2]** gradeHint 硬编码 0-3——**已修复（M8 T7）**：提示文案改为 `0-{max}` 并取判分 surfaces 已有的 levels 数据流（rating task / arbitration case，无 levels 回落 4 级），数字键监听扩到 0-9 且按 levels 截断，宽量表键盘可达。
+- [x] **[M2]** rater 直接访问 /members 显示空页面而非无权限提示——**已修复（M8 T7）**：路由 meta.roles + 全局守卫，缺角色重定向到新 /403 提示页（API 403 兜底不变）。
 - [ ] **[M3]** 失效队列：豁免弹窗内操作失败的错误提示被遮罩遮挡；load() 不清上次错误；409 路径未显式 clearSelection。
 - [ ] **[M4]** golden 题库页无前端角色守卫（后端 403 兜底）；reason_required 错误提示残留至下次提交；考试 already_submitted 路径进度计数显示漂移；QC 面板加载失败不区分错误类型。
 - [ ] **[M2]** 重置密码无二次确认；initialPassword 对话框关闭后仍驻留组件状态（应清空）。
