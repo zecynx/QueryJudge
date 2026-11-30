@@ -125,7 +125,21 @@ async function expireStaleAssignments(
  * two writes — a crash between them strands the row, and the rater's
  * retries bounce off already_submitted). The assignment returns to
  * 'assigned' so the rater simply answers again; the resubmission writes
- * the judgment, so the next sweep no longer matches the row. */
+ * the judgment, so the next sweep no longer matches the row.
+ *
+ * Dispatch semantics of a recovered initial assignment (M8 T5 Minor 3):
+ *
+ * - It is NOT re-dispatched to the same rater through tasks/next:
+ *   pickCandidate's same-user notExists check sees the existing
+ *   (pair_id, user_id) row (any status) and never offers that pair to them
+ *   again. tasks/next only ever claims NEW pairs for the caller.
+ * - The rater re-answers through the in-flight task they already hold: the
+ *   crash was server-side, so their client still has the assignment_id, and
+ *   once the row is back to 'assigned' their resubmission succeeds.
+ * - The 24h TTL is the backstop: if the rater never re-answers, the row
+ *   expires, which frees the pair's dispatch quota for OTHER raters (the
+ *   original rater is still never re-dispatched that pair — the unique
+ *   (pair_id, user_id) row remains). */
 async function unwedgeSubmittedAssignments(
   db: DrizzleDb,
   now: Date,
