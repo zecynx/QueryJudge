@@ -14,6 +14,7 @@ import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
 import auditRoutes from "./routes/audit";
 import examRoutes from "./routes/exam";
+import exportRoutes from "./routes/export";
 import goldenRoutes from "./routes/golden";
 import invalidationsRoutes from "./routes/invalidations";
 import judgmentsRoutes from "./routes/judgments";
@@ -68,6 +69,7 @@ app.route("/api", judgmentsRoutes);
 app.route("/api", examRoutes);
 app.route("/api", arbitrationRoutes);
 app.route("/api", auditRoutes);
+app.route("/api", exportRoutes);
 
 // M6/M7: queue consumers live outside the Hono app — Workers dispatch queue
 // events to the exported `queue` handler, which routes by queue name.

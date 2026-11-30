@@ -99,8 +99,9 @@ app.get(
  * line break; inner quotes are doubled. Also prefix a leading apostrophe
  * when the trimmed value starts with a formula metacharacter (`=`, `+`,
  * `-`, `@`) so spreadsheet apps treat the cell as text instead of
- * executing it as a formula. */
-function csvCell(value: string): string {
+ * executing it as a formula. Exported for the labels.csv export (M8),
+ * which follows the same standard. */
+export function csvCell(value: string): string {
   const escaped = /^[=+\-@]/.test(value.trim()) ? `'${value}` : value;
   return /[",\n\r]/.test(escaped) ? `"${escaped.replace(/"/g, '""')}"` : escaped;
 }
