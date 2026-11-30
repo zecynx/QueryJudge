@@ -4,7 +4,7 @@
 
 ## 正确性/健壮性候选（建议优先）
 
-- [ ] **[M2→M4 已部分收口]** 取题权限曾"任何登录用户可取题"——M4 已收紧为"qualified rater"。残留：assignment 无过期回收（领而不答的 pair 永远卡住），需 M4+ 增加 assignment 过期重派（Cron）。
+- [x] **[M2→M4 已部分收口]** 取题权限曾"任何登录用户可取题"——M4 已收紧为"qualified rater"。残留：assignment 无过期回收（领而不答的 pair 永远卡住），需 M4+ 增加 assignment 过期重派（Cron）——**已修复（M8 T5）**：每小时 Cron 把领取超 24h（`ASSIGNMENT_TTL_HOURS`）未答的 assignment 置 `expired` 并释放派发名额（pair 可被其他评分员领取；原评分员凭 (pair_id,user_id) 唯一行不会被重复派发），走查 s4 已实证回收→再派发闭环。
 - [x] **[M2]** 判分提交 insert 与决议之间崩溃会楔住 pair（assignment submitted 但无 judgment）——**已修复（M8 T5）**：每小时 recovery cron 把楔住超 5 分钟（`WEDGE_GRACE_MINUTES`）的 assignment 置回 assigned，评分员凭在途任务重答即补写 judgment（语义见 recovery.ts 注释）。
 - [ ] **[M3]** 失效队列 GET 已分块，但跨 chunk 部分失败只报 500（可安全重试，幂等）——可加部分失败报告。
 - [x] **[M2]** 并发定稿同键撞部分唯一索引报裸 D1 500——**已修复（M7 claim 守卫隐式修复，M8 T6 测试钉死）**：finalizePair 的原子 claim 使并发定稿恰一个赢家写金标、输家幂等返回 alreadyFinalized；两个并发同意提交同 pair 不再 500、恰一个金标版本（judgments.test.ts 并发用例钉死）。
@@ -69,7 +69,7 @@
 - [x] **[M7]** 校准基础设施失败导致 run 永 running——**已修复（M7 终审）**：run retry 端点重置 failed 与超龄 pending items 并重投，item 终态后 run 正常 done。
 - [ ] **[M7]** Workers AI 本地 dev 限制：AI 绑定 remote 模式需 `CLOUDFLARE_API_TOKEN`；`wrangler dev --local` 下 `env.AI` 不可用，workers_ai 配置本地以 `not_configured` 失败——本地验证走 openai_compatible。
 - [ ] **[M7]** LLM 票暂无 Kappa / 一致率：QC 双人一致率只算双人 initial；人机 / 双机一致率留待后续。
-- [ ] **[M7]** human_llm 轮 pair 仅 1 人工名额：误领不答即楔住该 pair 人工票（M2 assignment 无过期问题在 hvr=1 下更尖锐；fallback 不回收已领取未提交的人工作业）。
+- [ ] **[M7]** human_llm 轮 pair 仅 1 人工名额：误领不答即楔住该 pair 人工票（M2 assignment 无过期问题在 hvr=1 下更尖锐；fallback 不回收已领取未提交的人工作业）——**M8 T5 已部分缓解**：Cron 24h 过期回收把楔住窗口收敛为 24h（README 已知限制同步）；残留：fallback 仍不回收在途人工作业、24h 窗口内 pair 仍不可派发。
 
 各任务审阅 deferred Minors（终评分诊）：
 
@@ -88,6 +88,21 @@
 - [ ] **[M7]** human-first e2e 依赖 miniflare ~1s 队列 flush 时序（测试基建，T5）。
 - [ ] **[M7]** 测试精度：coverage fixture 时间戳可再显式化、五桶 sort 注释可补（T6，测试代码修饰）。
 - [ ] **[M7]** 前端：配置创建后名称框未锁定、判定步加载失败无重试按钮、`configRequired` 文案复用（T9）。
+
+## M8（绩效 · 审计 · 导出 · 自愈）
+
+各任务审阅 parked Minors（v1.0.0 走查后汇总，均不阻塞发布）：
+
+- [ ] **[M8 T1]** resample 提交不写审计 action（刻意取舍：翻案可观测性由轮次状态回退 + 仲裁队列 + 钻取 resample 块覆盖；如需独立 `resample.submit` 审计行后续再议）。
+- [ ] **[M8 T1]** `llm_config.update` 审计断言较弱（只钉 action 存在，未逐字段核对 detail）。
+- [ ] **[M8 T1]** 租户级动作（member.invite / member.reset_password）`project_id=null`，不可经项目级 audit-logs 端点检索（规格继承缺口——走查 s2 实证：行落库正确、detail 无初始密码，仅缺租户级检索入口）。
+- [ ] **[M8 T1]** 审计读侧 `JSON.parse(detail)` 无容错：单行坏 JSON 会使整页 500（写侧 best-effort 不会产生坏行，理论级）。
+- [ ] **[M8 T2]** performance 的 resample round-match 守卫无直接测试（守卫与钻取端点同规则，间接覆盖）。
+- [ ] **[M8 T2]** rater/LLM 去重取最新、LLM final 解析取最早的不对称（均有注释钉语义；统一化留待终评分诊）。
+- [ ] **[M8 T4]** 导出审计计数测试与用例顺序耦合（共享夹具计数）；tar 条目名长度按字符而非字节截断（非 ASCII 名理论上可超 USTAR 100 字节）；`ownsProject` 每请求双建 db 连接；labels.csv 的 queries join 未加 projectId 过滤（gold_labels 已限定项目，理论性）。
+- [ ] **[M8 T5]** unwedge UPDATE 未复查 notExists（SELECT→UPDATE 间落入 judgment 的理论窗口；batch 语义下无害）；recovery 的 inArray 未分块（单项目规模无虞）；initial 恢复不重派本人的语义已文档化于 recovery.ts（081ac34），README 未展开。
+- [ ] **[M8 T7]** collecting 轮询停止/refreshNonce 联动无回归测试；走查报告调用点计数笔误（文档级）；levels>10 时数字键 0-9 不够用（键盘提示按 levels 截断，>10 级量表键盘不可达，鼠标可用）。
+- [ ] **[M8 T8]** README 未标注 llm test 端点 PM/admin 专属（省略非不实）。
 
 ## 发布前必做（欠账）
 
