@@ -24,10 +24,10 @@ const IDS = {
   snapshot: "snapshot-0012",
   pair: "pair-0012",
   assignment: "assignment-0012",
-  keptJudgment: "judgment-a",
-  duplicateJudgment: "judgment-b",
-  keptRecord: "record-z",
-  duplicateRecord: "record-a",
+  keptJudgment: "judgment-b",
+  duplicateJudgment: "judgment-a",
+  keptRecord: "record-exact-a",
+  duplicateRecord: "record-exact-z",
 };
 const CREATED_AT = 1_700_000_000;
 const RESAMPLED_AT = 1_700_000_300;
@@ -136,11 +136,10 @@ beforeAll(async () => {
     RESAMPLED_AT,
   );
 
-  // Equal timestamps exercise the judgment id tie-break. The kept judgment's
-  // grade matches record-z, so cleanup must not retain record-a by pair/id.
+  // Equal timestamps exercise the latest-judgment id tie-break (id DESC).
   for (const [id, grade] of [
-    [IDS.keptJudgment, 2],
-    [IDS.duplicateJudgment, 3],
+    [IDS.duplicateJudgment, 2],
+    [IDS.keptJudgment, 3],
   ] as const) {
     await run(
       "INSERT INTO judgments (id, pair_id, assignment_id, source, grade, reason, judge_id, created_at) VALUES (?, ?, ?, 'resample', ?, ?, ?, ?)",
@@ -153,9 +152,16 @@ beforeAll(async () => {
       RESAMPLED_AT,
     );
   }
-  for (const [id, regrade, overturned] of [
-    [IDS.keptRecord, 2, 0],
-    [IDS.duplicateRecord, 3, 1],
+  for (const [id, regrade, overturned, createdAt] of [
+    // Same batch/timestamp as the duplicate judgments, but not exact record
+    // duplicates: both legacy rows must survive independently of judgments.
+    ["record-a", 3, 1, RESAMPLED_AT],
+    ["record-z", 2, 0, RESAMPLED_AT],
+    // A separate, legitimate re-resample on the same pair must also survive.
+    ["record-history", 2, 0, RESAMPLED_AT + 1],
+    // Exact crash-retry duplicates collapse to the lowest id.
+    [IDS.keptRecord, 3, 1, RESAMPLED_AT + 2],
+    [IDS.duplicateRecord, 3, 1, RESAMPLED_AT + 2],
   ] as const) {
     await run(
       "INSERT INTO resample_records (id, round_id, pair_id, original_grade, regrade, overturned, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -165,13 +171,13 @@ beforeAll(async () => {
       2,
       regrade,
       overturned,
-      RESAMPLED_AT,
+      createdAt,
     );
   }
 });
 
 describe("migration 0012 (resample judgment uniqueness)", () => {
-  it("cleans duplicate judgments and their records before creating the index", async () => {
+  it("keeps the latest judgment, merges only exact record duplicates, and enforces uniqueness", async () => {
     await applyD1Migrations(env.DB, migration0012);
 
     const judgments = await env.DB.prepare(
@@ -179,15 +185,42 @@ describe("migration 0012 (resample judgment uniqueness)", () => {
     )
       .bind(IDS.assignment)
       .all();
-    expect(judgments.results).toEqual([{ id: IDS.keptJudgment, grade: 2 }]);
+    expect(judgments.results).toEqual([{ id: IDS.keptJudgment, grade: 3 }]);
 
     const records = await env.DB.prepare(
-      "SELECT id, regrade, overturned FROM resample_records WHERE pair_id = ?",
+      "SELECT id, original_grade, regrade, overturned, created_at FROM resample_records WHERE pair_id = ? ORDER BY id",
     )
       .bind(IDS.pair)
       .all();
     expect(records.results).toEqual([
-      { id: IDS.keptRecord, regrade: 2, overturned: 0 },
+      {
+        id: "record-a",
+        original_grade: 2,
+        regrade: 3,
+        overturned: 1,
+        created_at: RESAMPLED_AT,
+      },
+      {
+        id: IDS.keptRecord,
+        original_grade: 2,
+        regrade: 3,
+        overturned: 1,
+        created_at: RESAMPLED_AT + 2,
+      },
+      {
+        id: "record-history",
+        original_grade: 2,
+        regrade: 2,
+        overturned: 0,
+        created_at: RESAMPLED_AT + 1,
+      },
+      {
+        id: "record-z",
+        original_grade: 2,
+        regrade: 2,
+        overturned: 0,
+        created_at: RESAMPLED_AT,
+      },
     ]);
 
     const index = await env.DB.prepare(
