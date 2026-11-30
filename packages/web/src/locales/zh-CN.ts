@@ -66,6 +66,7 @@ export default {
       title: "轮次详情",
       backToProjects: "返回项目列表",
       loadError: "轮次进度加载失败，请稍后重试",
+      pollingStopped: "连续多次刷新失败，已暂停自动刷新，请手动重试",
       retry: "重试",
       statusDraft: "草稿",
       statusCollecting: "抓取中",
