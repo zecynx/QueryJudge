@@ -29,13 +29,15 @@ import {
 } from "../db/schema";
 import { queryHash } from "../judging/fingerprint";
 import {
+  DEMO_ADMIN_EMAIL,
+  DEMO_ADMIN_USER_ID,
   DEMO_ARBITRATOR_ID,
-  DEMO_EMAIL,
   DEMO_PASSWORD,
   DEMO_PROJECT_ID,
+  DEMO_RATER_EMAIL,
   DEMO_RATER_IDS,
+  DEMO_RATER_USER_ID,
   DEMO_TENANT_ID,
-  DEMO_USER_ID,
 } from "./constants";
 import { DEMO_QUERIES } from "./fixtures";
 
@@ -119,9 +121,10 @@ const NO_LOGIN_HASH = "demo-no-login";
 
 /**
  * Wipes the demo tenant and inserts the base fixture: tenant, users,
- * memberships (demo account = project_manager + rater + arbitrator, never
- * tenant_admin), the demo project, the query library, and rater
- * qualifications. Round/judgment data is layered on by seed-rounds.ts.
+ * memberships (two loginable demo accounts — a pure rater and a
+ * project_manager + arbitrator admin, never tenant_admin), the demo
+ * project, the query library, and rater qualifications. Round/judgment
+ * data is layered on by seed-rounds.ts.
  */
 export async function seedDemoBase(db: DrizzleDb): Promise<void> {
   await wipeDemoTenant(db);
@@ -131,10 +134,17 @@ export async function seedDemoBase(db: DrizzleDb): Promise<void> {
   const statements = [
     db.insert(tenants).values({ id: DEMO_TENANT_ID, name: "演示租户" }),
     db.insert(users).values({
-      id: DEMO_USER_ID,
+      id: DEMO_RATER_USER_ID,
       tenantId: DEMO_TENANT_ID,
-      email: DEMO_EMAIL,
-      name: "演示账号",
+      email: DEMO_RATER_EMAIL,
+      name: "演示标注员",
+      passwordHash,
+    }),
+    db.insert(users).values({
+      id: DEMO_ADMIN_USER_ID,
+      tenantId: DEMO_TENANT_ID,
+      email: DEMO_ADMIN_EMAIL,
+      name: "演示管理员",
       passwordHash,
     }),
     ...DEMO_RATER_IDS.map((id, i) =>
@@ -153,22 +163,23 @@ export async function seedDemoBase(db: DrizzleDb): Promise<void> {
       name: ARBITRATOR_NAME,
       passwordHash: NO_LOGIN_HASH,
     }),
-    // Demo account: full evaluation workflow, no member management.
+    // Demo accounts: the rater rates; the admin runs the full evaluation
+    // workflow (rounds, arbitration, configs) without member management.
     db.insert(memberships).values({
-      id: "demo-m-pm",
-      userId: DEMO_USER_ID,
-      tenantId: DEMO_TENANT_ID,
-      role: "project_manager",
-    }),
-    db.insert(memberships).values({
-      id: "demo-m-rater",
-      userId: DEMO_USER_ID,
+      id: "demo-m-rater-login",
+      userId: DEMO_RATER_USER_ID,
       tenantId: DEMO_TENANT_ID,
       role: "rater",
     }),
     db.insert(memberships).values({
+      id: "demo-m-pm",
+      userId: DEMO_ADMIN_USER_ID,
+      tenantId: DEMO_TENANT_ID,
+      role: "project_manager",
+    }),
+    db.insert(memberships).values({
       id: "demo-m-arbitrator",
-      userId: DEMO_USER_ID,
+      userId: DEMO_ADMIN_USER_ID,
       tenantId: DEMO_TENANT_ID,
       role: "arbitrator",
     }),
@@ -202,9 +213,9 @@ export async function seedDemoBase(db: DrizzleDb): Promise<void> {
         hash: queryHash(q.text),
       }),
     ),
-    // The demo account and the fake raters are all qualified, so the rating
+    // The demo rater and the fake raters are all qualified, so the rating
     // desk is immediately usable.
-    ...[DEMO_USER_ID, ...DEMO_RATER_IDS].map((userId, i) =>
+    ...[DEMO_RATER_USER_ID, ...DEMO_RATER_IDS].map((userId, i) =>
       db.insert(raterQualifications).values({
         id: `demo-rq-${i + 1}`,
         projectId: DEMO_PROJECT_ID,

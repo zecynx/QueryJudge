@@ -3,7 +3,12 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { DEMO_EMAIL, DEMO_PASSWORD, DEMO_PROJECT_ID } from "../src/demo/constants";
+import {
+  DEMO_ADMIN_EMAIL,
+  DEMO_PASSWORD,
+  DEMO_PROJECT_ID,
+  DEMO_RATER_EMAIL,
+} from "../src/demo/constants";
 import { seedDemoBase } from "../src/demo/seed-base";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
@@ -19,13 +24,13 @@ declare global {
 const BASE = "http://example.com";
 const DEMO_ENV = { ...env, DEMO_MODE: "true" } as Env;
 
-async function loginDemo(testEnv: Env): Promise<string> {
+async function loginDemo(testEnv: Env, email: string = DEMO_ADMIN_EMAIL): Promise<string> {
   const res = await app.request(
     `${BASE}/api/auth/login`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }),
+      body: JSON.stringify({ email, password: DEMO_PASSWORD }),
     },
     testEnv,
   );
@@ -40,7 +45,7 @@ describe("demo write guard", () => {
     await seedDemoBase(db);
   });
 
-  it("blocks destructive endpoints for the demo user in demo mode", async () => {
+  it("blocks destructive endpoints for the demo admin in demo mode", async () => {
     const cookie = await loginDemo(DEMO_ENV);
     const headers = { "Content-Type": "application/json", cookie };
 
@@ -70,6 +75,22 @@ describe("demo write guard", () => {
       DEMO_ENV,
     );
     expect(create.status).toBe(201);
+  });
+
+  it("the demo rater hits the role gate (not demo_guarded) on guarded endpoints", async () => {
+    // requireRole runs before demoGuard, so the rater account is rejected as
+    // a plain 403 forbidden; the guard's account list still covers it as
+    // defense in depth.
+    const cookie = await loginDemo(DEMO_ENV, DEMO_RATER_EMAIL);
+    const headers = { "Content-Type": "application/json", cookie };
+
+    const patch = await app.request(
+      `${BASE}/api/projects/${DEMO_PROJECT_ID}`,
+      { method: "PATCH", headers, body: JSON.stringify({ name: "篡改" }) },
+      DEMO_ENV,
+    );
+    expect(patch.status).toBe(403);
+    expect(await patch.json()).toEqual({ error: "forbidden" });
   });
 
   it("blocks outbound-call and config-mutation endpoints for the demo user", async () => {
