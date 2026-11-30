@@ -8,7 +8,7 @@
 
 ## 在线演示
 
-- 地址：`https://queryjudge.<账号子域>.workers.dev`（部署后回填实际地址）
+- 地址：<https://queryjudge.wangzixin1113.workers.dev>
 - 一键体验：主页点「进入演示」，或手动登录演示账号 `demo@queryjudge.dev` / `demo2026`
 - 演示账号可完整操作评测流程（领题、判分、仲裁、建轮次、配 LLM/搜索源）；成员管理与销毁性操作（删项目、改配置等）被角色与写守卫拦截
 - 演示数据每日 03:17 (UTC) 自动重置，访客产生的数据随之清除
