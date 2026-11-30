@@ -801,6 +801,8 @@ export default {
     landing: {
       navDemo: "进入演示",
       navConsole: "进入控制台",
+      navLogin: "登录",
+      navSetup: "前往初始化",
       heroTitle: "搜索质量，从一次性项目变成每天的回归。",
       heroSub:
         "QueryJudge 把双盲双评、专家仲裁、黄金题质控、LLM 评分员产品化，让高质量离线搜索测评成为日常。",

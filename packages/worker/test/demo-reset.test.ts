@@ -4,7 +4,7 @@ import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext 
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { projects, users } from "../src/db/schema";
+import { goldLabels, judgments, pairs, projects, users } from "../src/db/schema";
 import { DEMO_PROJECT_ID, DEMO_TENANT_ID } from "../src/demo/constants";
 import { seedDemoBase, wipeDemoTenant } from "../src/demo/seed-base";
 import type { Env } from "../src/env";
@@ -71,10 +71,28 @@ describe("POST /api/demo/reset", () => {
     const countAfterFirst = {
       users: (await db.select().from(users)).length,
       projects: (await db.select().from(projects)).length,
+      pairs: (await db.select().from(pairs)).length,
+      judgments: (await db.select().from(judgments)).length,
+      goldLabels: (await db.select().from(goldLabels)).length,
     };
     await app.request(`${BASE}/api/demo/reset`, resetRequest("test-token"), DEMO_ENV);
     expect((await db.select().from(users)).length).toBe(countAfterFirst.users);
     expect((await db.select().from(projects)).length).toBe(countAfterFirst.projects);
+    expect((await db.select().from(pairs)).length).toBe(countAfterFirst.pairs);
+    expect((await db.select().from(judgments)).length).toBe(countAfterFirst.judgments);
+    expect((await db.select().from(goldLabels)).length).toBe(countAfterFirst.goldLabels);
+  });
+
+  it("ignores an unknown cron", async () => {
+    const db = createDb(DEMO_ENV);
+    await seedDemoBase(db);
+    await wipeDemoTenant(db);
+
+    const ctx = createExecutionContext();
+    await worker.scheduled({ cron: "0 0 1 1 *" } as ScheduledEvent, DEMO_ENV, ctx);
+    await waitOnExecutionContext(ctx);
+    // No reseed happened.
+    expect(await db.select().from(users).where(eq(users.tenantId, DEMO_TENANT_ID))).toHaveLength(0);
   });
 
   it("daily cron reseeds only in demo mode", async () => {

@@ -248,6 +248,7 @@ app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
 app.post(
   "/",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", createSchema),
   async (c) => {
     const db = createDb(c.env);
@@ -300,6 +301,7 @@ app.post(
 app.patch(
   "/:sid",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
     const db = createDb(c.env);
@@ -411,6 +413,7 @@ app.delete("/:sid", requireRole("tenant_admin", "project_manager"), demoGuard, a
 app.post(
   "/:sid/test",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", testSchema),
   async (c) => {
     const db = createDb(c.env);

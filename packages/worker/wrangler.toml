@@ -58,10 +58,10 @@ binding = "AI"
 # handler in src/index.ts) — reclaims pair assignments unanswered past 24h
 # and returns wedged 'submitted' assignments (no judgment) to 'assigned'.
 # Fires at minute 7 of every hour, off the top-of-hour traffic peak.
-# The second cron is the daily demo reseed: the scheduled handler dispatches
-# on event.cron and only reseeds when DEMO_MODE=true ([env.demo]).
+# The daily demo reseed cron lives only in [env.demo.triggers] — self-hosted
+# deploys carry no demo schedule at all.
 [triggers]
-crons = ["7 * * * *", "17 3 * * *"]
+crons = ["7 * * * *"]
 
 # ---------------------------------------------------------------------------
 # Demo instance (public showcase). Deploy with `wrangler deploy --env demo`.

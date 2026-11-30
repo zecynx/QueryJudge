@@ -72,6 +72,35 @@ describe("demo write guard", () => {
     expect(create.status).toBe(201);
   });
 
+  it("blocks outbound-call and config-mutation endpoints for the demo user", async () => {
+    const cookie = await loginDemo(DEMO_ENV);
+    const headers = { "Content-Type": "application/json", cookie };
+    const p = `${BASE}/api/projects/${DEMO_PROJECT_ID}`;
+
+    const cases: Array<[string, string, unknown?]> = [
+      // LLM configs: create / mutate / real provider calls
+      ["POST", `${p}/llm-configs`, { name: "x", provider: "workers_ai", model: "m" }],
+      ["PATCH", `${p}/llm-configs/demo-llm-config`, { enabled: false }],
+      ["POST", `${p}/llm-configs/demo-llm-config/test`, { query_text: "耳机" }],
+      ["POST", `${p}/llm-configs/demo-llm-config/calibrations`],
+      // Search sources: create / mutate / real fetch
+      ["POST", `${p}/search-sources`, { name: "x" }],
+      ["PATCH", `${p}/search-sources/demo-ss`, { name: "y" }],
+      ["POST", `${p}/search-sources/demo-ss/test`, { query_text: "耳机" }],
+      // Golden bank: delisting every task would gut the exam showcase
+      ["PATCH", `${p}/golden-tasks/demo-gt-1`, { active: false }],
+    ];
+    for (const [method, url, body] of cases) {
+      const res = await app.request(
+        url,
+        { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
+        DEMO_ENV,
+      );
+      expect(res.status, `${method} ${url}`).toBe(403);
+      expect(await res.json(), `${method} ${url}`).toEqual({ error: "demo_guarded" });
+    }
+  });
+
   it("does not block when DEMO_MODE is off", async () => {
     const db = createDb(env as Env);
     await seedDemoBase(db);

@@ -112,10 +112,19 @@ export default {
   scheduled: async (event, env, ctx) => {
     if (event.cron === DEMO_RESET_CRON) {
       if (isDemoMode(env)) {
-        ctx.waitUntil(seedDemoData(createDb(env)));
+        // A failed reseed must be observable — the instance stays degraded
+        // until the next cron or a manual POST /api/demo/reset.
+        ctx.waitUntil(
+          seedDemoData(createDb(env)).catch((err) =>
+            console.error("demo reseed failed", err),
+          ),
+        );
       }
       return;
     }
-    ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
+    if (event.cron === "7 * * * *") {
+      ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
+    }
+    // Unknown crons are ignored.
   },
 } satisfies ExportedHandler<Env>;

@@ -4,17 +4,40 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import HeroJudge from "../components/landing/HeroJudge.vue";
+import { useDemoStatus } from "../composables/useDemoStatus";
 import { DEMO_EMAIL, DEMO_PASSWORD, GITHUB_URL } from "../demo";
+import { resolveLandingCta } from "../landing-cta";
 import { useAuthStore } from "../stores/auth";
 
 const { t, tm } = useI18n();
 const router = useRouter();
 const auth = useAuthStore();
+const { demo: isDemoInstance } = useDemoStatus();
 
 const entering = ref(false);
 const enterError = ref(false);
+const needsSetup = ref(false);
 
 const isLoggedIn = computed(() => auth.user !== null);
+const cta = computed(() =>
+  resolveLandingCta({
+    loggedIn: isLoggedIn.value,
+    demo: isDemoInstance.value,
+    needsSetup: needsSetup.value,
+  }),
+);
+const ctaLabel = computed(() => {
+  switch (cta.value.kind) {
+    case "console":
+      return t("page.landing.navConsole");
+    case "demo":
+      return t("page.landing.navDemo");
+    case "setup":
+      return t("page.landing.navSetup");
+    default:
+      return t("page.landing.navLogin");
+  }
+});
 
 interface FlowStep {
   title: string;
@@ -42,14 +65,27 @@ const coverage = [
   { key: "arbitration", pct: 10, color: "#ddeae3" },
 ];
 
-onMounted(() => {
-  void auth.fetchMe();
+onMounted(async () => {
+  const loggedIn = await auth.fetchMe();
+  // Only a self-hosted instance with no users yet needs the setup probe.
+  if (!loggedIn && !isDemoInstance.value) {
+    needsSetup.value = await auth.needsSetup().catch(() => false);
+  }
 });
 
-async function enterDemo(): Promise<void> {
-  if (isLoggedIn.value) {
-    await router.push("/projects");
-    return;
+async function onCta(): Promise<void> {
+  switch (cta.value.kind) {
+    case "console":
+      await router.push("/projects");
+      return;
+    case "setup":
+      await router.push("/setup");
+      return;
+    case "login":
+      await router.push("/login");
+      return;
+    default:
+      break;
   }
   entering.value = true;
   enterError.value = false;
@@ -70,9 +106,7 @@ async function enterDemo(): Promise<void> {
       <span class="wordmark">QueryJudge</span>
       <nav class="nav-actions">
         <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
-        <el-button type="primary" :loading="entering" @click="enterDemo">
-          {{ isLoggedIn ? t("page.landing.navConsole") : t("page.landing.navDemo") }}
-        </el-button>
+        <el-button type="primary" :loading="entering" @click="onCta">{{ ctaLabel }}</el-button>
       </nav>
     </header>
 
@@ -82,13 +116,15 @@ async function enterDemo(): Promise<void> {
           <h1 class="hero-title">{{ t("page.landing.heroTitle") }}</h1>
           <p class="hero-sub">{{ t("page.landing.heroSub") }}</p>
           <div class="hero-actions">
-            <el-button type="primary" size="large" :loading="entering" @click="enterDemo">
-              {{ isLoggedIn ? t("page.landing.navConsole") : t("page.landing.navDemo") }}
+            <el-button type="primary" size="large" :loading="entering" @click="onCta">
+              {{ ctaLabel }}
             </el-button>
             <el-button size="large" tag="a" :href="GITHUB_URL" target="_blank">GitHub</el-button>
           </div>
           <p v-if="enterError" class="hero-error">{{ t("page.landing.heroDemoError") }}</p>
-          <p class="hero-demo-note">{{ t("page.landing.heroDemoNote") }}</p>
+          <p v-if="isDemoInstance" class="hero-demo-note">
+            {{ t("page.landing.heroDemoNote") }}
+          </p>
         </div>
         <HeroJudge class="hero-card" />
       </section>
@@ -154,8 +190,10 @@ async function enterDemo(): Promise<void> {
       <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
       <span class="footer-sep">·</span>
       <span>AGPL-3.0</span>
-      <span class="footer-sep">·</span>
-      <span>{{ t("page.landing.footerDemoNote") }}</span>
+      <template v-if="isDemoInstance">
+        <span class="footer-sep">·</span>
+        <span>{{ t("page.landing.footerDemoNote") }}</span>
+      </template>
     </footer>
   </div>
 </template>
