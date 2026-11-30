@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   evalRounds,
@@ -266,6 +267,7 @@ app.post(
     if (action === "reuse" && reasonText === "") {
       return c.json({ error: "reason_required" }, 400);
     }
+    const userId = c.get("session").userId;
 
     // Only pairs of THIS round still sitting in the queue are resolvable.
     const requested = [...new Set(pair_ids)];
@@ -326,6 +328,20 @@ app.post(
           resolved += results[j * 2 + 1].meta.changes;
         }
       }
+      await auditLog(db, {
+        tenantId,
+        projectId: found.round.projectId,
+        userId,
+        action: "invalidation.reuse",
+        entity: "pair",
+        detail: {
+          round_id: roundId,
+          pair_ids: requested,
+          resolved,
+          skipped: requested.length - resolved,
+          reason: reasonText,
+        },
+      });
       return c.json({
         resolved,
         skipped: requested.length - resolved,
@@ -358,6 +374,19 @@ app.post(
     // jobs when the round's judging mode names configs (no-op for human
     // rounds and when the queue binding is missing).
     await enqueueLlmJobs(db, c.env, roundId, rejudgedPairIds);
+    await auditLog(db, {
+      tenantId,
+      projectId: found.round.projectId,
+      userId,
+      action: "invalidation.rejudge",
+      entity: "pair",
+      detail: {
+        round_id: roundId,
+        pair_ids: requested,
+        resolved,
+        skipped: requested.length - resolved,
+      },
+    });
     return c.json({
       resolved,
       skipped: requested.length - resolved,

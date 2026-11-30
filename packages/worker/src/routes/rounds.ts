@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { and, asc, count, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   evalRounds,
@@ -294,6 +295,15 @@ app.post(
         })),
       );
 
+      await auditLog(db, {
+        tenantId,
+        projectId,
+        userId: c.get("session").userId,
+        action: "round.create",
+        entity: "round",
+        entityId: round.id,
+        detail: { name, search_source_id },
+      });
       return c.json({ round: serializeRound(round) }, 201);
     }
 
@@ -308,6 +318,15 @@ app.post(
       createdAt: new Date(),
     };
     await db.insert(evalRounds).values(round);
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "round.create",
+      entity: "round",
+      entityId: round.id,
+      detail: { name },
+    });
     return c.json({ round: serializeRound(round) }, 201);
   },
 );
@@ -959,6 +978,15 @@ app.post(
     // exemptions. Synchronize immediately so the zero-new-judging case does
     // not remain rating at 100% forever, and return the persisted state.
     await syncRoundStatus(db, roundId);
+    await auditLog(db, {
+      tenantId,
+      projectId: found.round.projectId,
+      userId: c.get("session").userId,
+      action: "round.start",
+      entity: "round",
+      entityId: roundId,
+      detail: { name: found.round.name },
+    });
     const current = await db
       .select()
       .from(evalRounds)

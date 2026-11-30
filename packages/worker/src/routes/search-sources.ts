@@ -29,6 +29,7 @@ import {
   loadCredentialKey,
   maskAuthConfig,
 } from "../crypto/credentials";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { evalRounds, projects, searchSources } from "../db/schema";
 import type { Env } from "../env";
@@ -279,6 +280,16 @@ app.post(
       updatedAt: now,
     };
     await db.insert(searchSources).values(row);
+    // Audit metadata only — never the auth_config (credential material).
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "search_source.create",
+      entity: "search_source",
+      entityId: row.id,
+      detail: { name: row.name, type: row.type },
+    });
     return c.json(serialize(row), 201);
   },
 );
@@ -335,6 +346,20 @@ app.patch(
 
     await db.update(searchSources).set(patch).where(eq(searchSources.id, sid));
     const updated = await findSource(db, sid, projectId);
+    // Audit metadata only — field NAMES may include auth_config, values never.
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "search_source.update",
+      entity: "search_source",
+      entityId: sid,
+      detail: {
+        name: updated!.name,
+        type: updated!.type,
+        fields: Object.keys(body),
+      },
+    });
     return c.json(serialize(updated!));
   },
 );
@@ -349,7 +374,8 @@ app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) =>
   if (!(await findOwningProject(db, projectId, tenantId))) {
     return c.json({ error: "not_found" }, 404);
   }
-  if (!(await findSource(db, sid, projectId))) {
+  const existing = await findSource(db, sid, projectId);
+  if (!existing) {
     return c.json({ error: "not_found" }, 404);
   }
 
@@ -363,6 +389,15 @@ app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) =>
   }
 
   await db.delete(searchSources).where(eq(searchSources.id, sid));
+  await auditLog(db, {
+    tenantId,
+    projectId,
+    userId: c.get("session").userId,
+    action: "search_source.delete",
+    entity: "search_source",
+    entityId: sid,
+    detail: { name: existing.name, type: existing.type },
+  });
   return c.body(null, 204);
 });
 

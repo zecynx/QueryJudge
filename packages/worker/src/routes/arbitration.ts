@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   arbitrations,
@@ -33,6 +34,7 @@ async function loadPairContext(db: Db, pairId: string, tenantId: string) {
     .select({
       pair: pairs,
       roundId: evalRounds.id,
+      projectId: projects.id,
       gradingConfig: projects.gradingConfig,
     })
     .from(pairs)
@@ -244,9 +246,10 @@ app.post(
       .map((j) => j.assignmentId)
       .filter((id): id is string => id !== null);
 
+    const arbitrationId = crypto.randomUUID();
     await db.batch([
       db.insert(arbitrations).values({
-        id: crypto.randomUUID(),
+        id: arbitrationId,
         pairId,
         arbitratorId: userId,
         grade,
@@ -272,6 +275,15 @@ app.post(
       return c.json({ error: "not_arbitration" }, 409);
     }
     await syncRoundStatus(db, ctx.roundId);
+    await auditLog(db, {
+      tenantId,
+      projectId: ctx.projectId,
+      userId,
+      action: "arbitration.submit",
+      entity: "arbitration",
+      entityId: arbitrationId,
+      detail: { pair_id: pairId, grade },
+    });
     return c.json({ result: "arbitrated" });
   },
 );

@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   assignments,
@@ -35,6 +36,7 @@ async function loadAssignmentContext(db: Db, assignmentId: string, tenantId: str
       assignment: assignments,
       pairId: pairs.id,
       roundId: pairs.roundId,
+      projectId: projects.id,
       gradingConfig: projects.gradingConfig,
     })
     .from(assignments)
@@ -186,6 +188,15 @@ async function submitGolden(
           suspendReason: verdict.reason,
         },
       });
+    await auditLog(db, {
+      tenantId,
+      projectId: ctx.projectId,
+      userId,
+      action: "breaker.suspend",
+      entity: "user",
+      entityId: userId,
+      detail: { reason: verdict.reason },
+    });
   }
 
   return c.json({ result: "recorded" });
@@ -454,8 +465,9 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     return c.json({ error: "not_found" }, 404);
   }
 
+  const judgmentId = crypto.randomUUID();
   await db.insert(judgments).values({
-    id: crypto.randomUUID(),
+    id: judgmentId,
     pairId: ctx.pairId,
     assignmentId,
     source: "human",
@@ -465,13 +477,29 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
   });
 
   const resolution = await resolvePairVotes(db, ctx.pairId);
+  const auditEntry = {
+    tenantId,
+    projectId: ctx.projectId,
+    userId,
+    action: "judgment.submit",
+    entity: "judgment",
+    entityId: judgmentId,
+    detail: {
+      pair_id: ctx.pairId,
+      assignment_id: assignmentId,
+      grade,
+      result: resolution === "waiting" ? "recorded" : resolution,
+    },
+  };
   if (resolution === "waiting") {
+    await auditLog(db, auditEntry);
     return c.json({ result: "recorded" });
   }
 
   // Late submissions can repeat a terminal resolution. syncRoundStatus is
   // an idempotent derivation with conditional writes, so repeating it is safe.
   await syncRoundStatus(db, ctx.roundId);
+  await auditLog(db, auditEntry);
   return c.json({ result: resolution });
 });
 
