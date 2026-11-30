@@ -7,6 +7,7 @@ export default {
     navArbitration: "仲裁台",
     logout: "退出登录",
     demoBanner: "演示实例 · 数据每日 03:17 (UTC) 重置，可放心操作",
+    projectInvalid: "项目不存在或已被删除，已切换到当前项目",
   },
   page: {
     projects: {
@@ -286,6 +287,11 @@ export default {
     },
     rounds: {
       title: "轮次",
+    },
+    projectEmpty: {
+      description: "当前租户还没有项目",
+      create: "去创建项目",
+      contactAdmin: "请联系管理员开通项目",
     },
     projectDetail: {
       queries: {

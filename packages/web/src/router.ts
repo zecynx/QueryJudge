@@ -1,8 +1,10 @@
 import { createRouter, createWebHistory } from "vue-router";
 import type { NavigationGuard } from "vue-router";
+import { ElMessage } from "element-plus";
 
 import { api } from "./api/client";
 import AppLayout from "./components/AppLayout.vue";
+import { i18n } from "./i18n";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
 import LandingPage from "./pages/LandingPage.vue";
@@ -12,7 +14,7 @@ import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
 import PerformancePage from "./pages/PerformancePage.vue";
-import ProjectsPage from "./pages/ProjectsPage.vue";
+import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
 import QueriesPage from "./pages/QueriesPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
 import RoundDetailPage from "./pages/RoundDetailPage.vue";
@@ -21,6 +23,7 @@ import RoundsPage from "./pages/RoundsPage.vue";
 import SearchSourcesPage from "./pages/SearchSourcesPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { useAuthStore } from "./stores/auth";
+import { useCurrentProjectStore } from "./stores/currentProject";
 
 export const requireAuthGuard: NavigationGuard = async (to) => {
   // Public pages: the landing page, login, and first-user setup.
@@ -46,6 +49,50 @@ export const requireAuthGuard: NavigationGuard = async (to) => {
   return { path: "/login", query: { redirect: to.fullPath } };
 };
 
+/** Reconciles the URL's project id with the currentProject store (URL wins):
+ * a valid :id is adopted as current; a stale or foreign id (deleted project,
+ * wiped demo data, another tenant) redirects to the same section of the
+ * fallback project with a toast. Runs after requireAuthGuard. */
+export const projectContextGuard: NavigationGuard = async (to) => {
+  if (!to.path.startsWith("/projects/")) return true;
+  const projectId = to.params.id as string | undefined;
+  if (!projectId) return true;
+
+  const cp = useCurrentProjectStore();
+  await cp.ensureLoaded();
+
+  if (cp.projects.some((p) => p.id === projectId)) {
+    if (cp.currentId !== projectId) {
+      cp.setCurrent(projectId);
+    }
+    return true;
+  }
+
+  ElMessage.warning(i18n.global.t("layout.projectInvalid"));
+  if (cp.currentId) {
+    const rest = to.path.slice(`/projects/${projectId}`.length);
+    return { path: `/projects/${cp.currentId}${rest}`, query: to.query, replace: true };
+  }
+  return { path: "/projects", replace: true };
+};
+
+/** Entry-point resolution for URLs that carry no project id: sends the user
+ * to their current project (or the empty state when the tenant has none). */
+async function resolveProjectHome(section: "tasks" | "arbitration" | "home") {
+  const cp = useCurrentProjectStore();
+  await cp.ensureLoaded();
+  if (!cp.currentId) {
+    return section === "home" ? true : "/projects";
+  }
+  if (section !== "home") {
+    return `/projects/${cp.currentId}/${section}`;
+  }
+  const roles = useAuthStore().user?.roles ?? [];
+  return roles.includes("rater")
+    ? `/projects/${cp.currentId}/tasks`
+    : `/projects/${cp.currentId}/rounds`;
+}
+
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -56,8 +103,12 @@ export const router = createRouter({
       path: "/",
       component: AppLayout,
       children: [
-        { path: "projects", component: ProjectsPage },
+        // Renders ProjectEmptyPage only when the tenant has no projects;
+        // otherwise beforeEnter redirects into the current project.
+        { path: "projects", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("home") },
         { path: "projects/:id", redirect: (to) => `/projects/${to.params.id}/rounds` },
+        { path: "projects/:id/tasks", component: RatingPage },
+        { path: "projects/:id/arbitration", component: ArbitrationPage },
         { path: "projects/:id/queries", component: QueriesPage },
         { path: "projects/:id/rounds", component: RoundsPage },
         { path: "projects/:id/rounds/:roundId", component: RoundDetailPage },
@@ -71,8 +122,9 @@ export const router = createRouter({
         },
         { path: "projects/:id/exam", component: ExamPage },
         { path: "rounds/:roundId", component: RoundRedirectPage },
-        { path: "tasks", component: RatingPage },
-        { path: "arbitration", component: ArbitrationPage },
+        // Legacy desk URLs: forward into the current project.
+        { path: "tasks", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("tasks") },
+        { path: "arbitration", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("arbitration") },
         { path: "members", component: MembersPage, meta: { roles: ["tenant_admin"] } },
         { path: "403", component: ForbiddenPage },
       ],
@@ -92,3 +144,4 @@ export async function resolveRoundPath(roundId: string): Promise<string> {
 }
 
 router.beforeEach(requireAuthGuard);
+router.beforeEach(projectContextGuard);

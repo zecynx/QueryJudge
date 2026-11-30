@@ -15,6 +15,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const roundId = route.params.roundId as string;
+const projectId = route.params.id as string;
 
 interface FetchStats {
   total: number;
@@ -286,11 +287,11 @@ async function onStart(): Promise<void> {
 }
 
 function goRating(): void {
-  void router.push("/tasks");
+  void router.push(`/projects/${projectId}/tasks`);
 }
 
 function goArbitration(): void {
-  void router.push("/arbitration");
+  void router.push(`/projects/${projectId}/arbitration`);
 }
 
 onMounted(loadProgress);

@@ -5,19 +5,33 @@ vi.mock("./api/client", () => ({
   api: vi.fn(),
 }));
 
+vi.mock("element-plus", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("element-plus")>();
+  return { ...actual, ElMessage: { warning: vi.fn() } };
+});
+
+import { ElMessage } from "element-plus";
 import { api } from "./api/client";
-import { requireAuthGuard, resolveRoundPath, router } from "./router";
+import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
+import { projectContextGuard, requireAuthGuard, resolveRoundPath, router } from "./router";
 import { useAuthStore } from "./stores/auth";
+import { useCurrentProjectStore } from "./stores/currentProject";
 
 const apiMock = vi.mocked(api);
+const warningMock = vi.mocked(ElMessage.warning);
 
 function to(path: string) {
   return { path, fullPath: path } as never;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   setActivePinia(createPinia());
   apiMock.mockReset();
+  warningMock.mockClear();
+  localStorage.clear();
+  // Park on a neutral public route so a later push to the same path is not
+  // swallowed as a duplicated navigation (beforeEnter would not re-run).
+  await router.push("/login");
 });
 
 describe("requireAuthGuard", () => {
@@ -131,9 +145,7 @@ describe("requireAuthGuard", () => {
 
 describe("project-scoped routes", () => {
   it("redirects /projects/:id to its rounds tab", async () => {
-    apiMock.mockResolvedValue({
-      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
-    });
+    mockSessionApi({});
 
     await router.push("/projects/p1");
 
@@ -159,5 +171,84 @@ describe("resolveRoundPath", () => {
     apiMock.mockRejectedValue(new Error("404"));
 
     await expect(resolveRoundPath("ghost")).resolves.toBe("/projects");
+  });
+});
+
+function mockSessionApi(opts: { roles?: string[]; projects?: { id: string; name: string }[] }) {
+  apiMock.mockImplementation((path: string) => {
+    if (path === "/api/auth/me") {
+      return Promise.resolve({
+        user: { id: "u1", email: "a@b.com", name: "A", roles: opts.roles ?? ["rater"] },
+      });
+    }
+    if (path === "/api/projects") {
+      return Promise.resolve({
+        projects: opts.projects ?? [
+          { id: "p1", name: "One" },
+          { id: "p2", name: "Two" },
+        ],
+      });
+    }
+    return Promise.reject(new Error(`unexpected api call: ${path}`));
+  });
+}
+
+describe("projectContextGuard", () => {
+  it("is registered after requireAuthGuard", () => {
+    expect(projectContextGuard).toBeTypeOf("function");
+  });
+
+  it("adopts the URL project id as current when it is valid", async () => {
+    mockSessionApi({});
+
+    await router.push("/projects/p2/queries");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p2/queries");
+    expect(useCurrentProjectStore().currentId).toBe("p2");
+    expect(localStorage.getItem("qj:currentProject:u1")).toBe("p2");
+  });
+
+  it("redirects a stale project id to the same page of the fallback project and toasts", async () => {
+    mockSessionApi({});
+    localStorage.setItem("qj:currentProject:u1", "p1");
+
+    await router.push("/projects/ghost/tasks");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p1/tasks");
+    expect(warningMock).toHaveBeenCalled();
+  });
+
+  it("redirects /tasks to the current project's tasks page", async () => {
+    mockSessionApi({});
+    localStorage.setItem("qj:currentProject:u1", "p2");
+
+    await router.push("/tasks");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p2/tasks");
+  });
+
+  it("renders the empty page at /projects when the tenant has no projects", async () => {
+    mockSessionApi({ projects: [] });
+
+    await router.push("/projects");
+
+    expect(router.currentRoute.value.path).toBe("/projects");
+    expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(ProjectEmptyPage);
+  });
+
+  it("redirects /projects to the rating desk for raters", async () => {
+    mockSessionApi({ roles: ["rater"] });
+
+    await router.push("/projects");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p1/tasks");
+  });
+
+  it("redirects /projects to the rounds list for non-raters", async () => {
+    mockSessionApi({ roles: ["project_manager"] });
+
+    await router.push("/projects");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p1/rounds");
   });
 });

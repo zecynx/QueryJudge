@@ -205,7 +205,7 @@ async function onSubmit(grade: number, reason: string): Promise<void> {
 }
 
 function goRating(): void {
-  void router.push("/tasks");
+  void router.push(`/projects/${projectId}/tasks`);
 }
 
 function goProject(): void {
