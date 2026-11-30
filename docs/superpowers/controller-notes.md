@@ -4,7 +4,12 @@
 
 ## 模型档位（每次 subagent 派发必须显式指定 model 参数）
 
-- **2026-11-30 起（用户指令，第二版）：简单功能模块开发 = `kimi-code-plan-cn/kimi-for-coding`（K2.8 Preview）；复杂任务 = `kimi-code-plan-cn/k3.1-pro#low`（默认）或 `#high`（最深——最终整支评审/并发与迁移敏感手术）。** scoped 小 diff 复审/机械修复用 k3.1-pro#low；highspeed 档停用。
+- **2026-11-30 起（用户指令，第三版——token 成本约束）**：
+  - **计划/设计/最终整支评审** → `kimi-code-plan-cn/k3.1-pro#high`（低 token 量、高推理价值）。注意：控制器会话模型是 k2.8，"用 k3.1 做计划"= 计划起草派 k3.1 子代理（控制器提供上下文并终审定稿），或用户在计划里程碑时切换会话模型。
+  - **实现（token 消耗大头）** → `kimi-code-plan-cn/kimi-for-coding`（k2.8）。
+  - **任务级审阅** → 小 diff `kimi-code-plan-cn/kimi-for-coding`；并发/迁移敏感 `kimi-code-plan-cn/k3.1-pro#low`。
+  - **最终修复波** → 机械 `kimi-for-coding`；复杂 `k3.1-pro#low`。
+  - **scoped 复审** → `k3.1-pro#low`。
 - 变体名 low/high/max 经 models 工具核实。
 - **教训：M5/M6 连续十余次派发遗漏 model 参数全部继承会话模型（k3）——写派发时把 model 字段放在参数列表第一位。**
 
