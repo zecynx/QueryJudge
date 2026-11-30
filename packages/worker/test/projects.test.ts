@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
-import { memberships, tenants, users, type MembershipRole } from "../src/db/schema";
+import { memberships, projects, tenants, users, type MembershipRole } from "../src/db/schema";
 import type { Env } from "../src/env";
 
 declare global {
@@ -308,5 +308,35 @@ describe("project CRUD with tenant scoping", () => {
     const list = await fetchProjects("", { cookie: otherTenantCookie });
     const listBody = (await list.json()) as { projects: Array<{ id: string }> };
     expect(listBody.projects.map((p) => p.id)).not.toContain(id);
+  });
+
+  it("lists projects ordered by createdAt ascending, then id", async () => {
+    const db = createDb(env as Env);
+    const t1 = new Date("2026-01-01T00:00:00Z");
+    const t2 = new Date("2026-01-02T00:00:00Z");
+    const insert = (id: string, name: string, createdAt: Date) =>
+      db.insert(projects).values({
+        id,
+        tenantId,
+        name,
+        gradingConfig: '{"levels":4}',
+        fingerprintFields: '["title"]',
+        dispatchConfig: "{}",
+        qcConfig: "{}",
+        createdAt,
+      });
+    // Insertion order deliberately differs from the expected read order;
+    // aa/mm share t1 to pin the id tiebreak.
+    await insert("zz-order-1", "order-newest", t2);
+    await insert("aa-order-2", "order-oldest", t1);
+    await insert("mm-order-3", "order-oldest-same-ts", t1);
+
+    const res = await fetchProjects("", { cookie: adminCookie });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { projects: Array<{ id: string }> };
+    const mine = body.projects
+      .map((p) => p.id)
+      .filter((id) => id.includes("-order-"));
+    expect(mine).toEqual(["aa-order-2", "mm-order-3", "zz-order-1"]);
   });
 });

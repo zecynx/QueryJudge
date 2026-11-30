@@ -564,6 +564,28 @@ app.post(
   },
 );
 
+/** Round basics for any tenant member — exists mainly so the web app can
+ * resolve a round to its project (e.g. redirecting legacy /rounds/:id
+ * URLs). Deliberately role-open; heavier detail stays on the gated
+ * endpoints below. */
+app.get("/rounds/:id", async (c) => {
+  const db = createDb(c.env);
+  const roundId = c.req.param("id") ?? "";
+  const tenantId = c.get("tenantId");
+
+  const found = await findOwningRound(db, roundId, tenantId);
+  if (!found) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const { round } = found;
+  return c.json({
+    id: round.id,
+    projectId: round.projectId,
+    name: round.name,
+    status: round.status,
+  });
+});
+
 /** Round progress for the judging dashboard: pair counts by status plus an
  * integer completion percent (finalized / total, 0 for an empty round). */
 app.get("/rounds/:id/progress", async (c) => {

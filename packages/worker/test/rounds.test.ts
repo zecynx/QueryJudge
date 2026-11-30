@@ -256,6 +256,35 @@ describe("round list", () => {
   });
 });
 
+describe("round basics", () => {
+  it("GET /api/rounds/:id returns round basics for any tenant member", async () => {
+    const created = await createRound(adminCookie, { name: "Basics Round" });
+    expect(created.status).toBe(201);
+    const { round } = (await created.json()) as { round: { id: string } };
+
+    const res = await fetchRound(`/${round.id}`, { cookie: raterCookie });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      id: round.id,
+      projectId,
+      name: "Basics Round",
+      status: "draft",
+    });
+  });
+
+  it("GET /api/rounds/:id returns 404 for another tenant's round and 401 without a session", async () => {
+    const created = await createRound(adminCookie, { name: "Basics Round 2" });
+    const { round } = (await created.json()) as { round: { id: string } };
+
+    const other = await fetchRound(`/${round.id}`, { cookie: otherTenantCookie });
+    expect(other.status).toBe(404);
+    expect(await other.json()).toEqual({ error: "not_found" });
+
+    const anon = await fetchRound(`/${round.id}`);
+    expect(anon.status).toBe(401);
+  });
+});
+
 describe("results import", () => {
   let roundId = "";
 

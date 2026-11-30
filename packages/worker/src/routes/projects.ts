@@ -1,5 +1,5 @@
 import { zValidator } from "../validation";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
@@ -46,7 +46,8 @@ app.get("/", async (c) => {
   const rows = await db
     .select()
     .from(projects)
-    .where(eq(projects.tenantId, c.get("tenantId")));
+    .where(eq(projects.tenantId, c.get("tenantId")))
+    .orderBy(asc(projects.createdAt), asc(projects.id));
   return c.json({ projects: rows.map(serialize) });
 });
 
