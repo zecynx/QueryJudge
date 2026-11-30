@@ -224,6 +224,38 @@ describe("runHourlyRecovery — assignment expiry", () => {
     expect((await assignmentRow(assignmentId)).status).toBe("expired");
   });
 
+  it("expires more than 100 stale assignments in one project", async () => {
+    const projectId = await makeProject();
+    const holder = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `bulk-expiry-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+    const assignmentIds: string[] = [];
+    for (let i = 0; i < 105; i += 1) {
+      const { pairId } = await makePair(projectId);
+      assignmentIds.push(
+        await addAssignment({
+          userId: holder.userId,
+          kind: "initial",
+          status: "assigned",
+          pairId,
+          assignedAt: new Date(NOW.getTime() - 25 * HOUR),
+        }),
+      );
+    }
+
+    const result = await runHourlyRecovery(db, NOW);
+    expect(result).toEqual({ expiredAssignments: 105, unwedgedPairs: 0 });
+    expect((await assignmentRow(assignmentIds[0])).status).toBe("expired");
+    expect((await assignmentRow(assignmentIds[90])).status).toBe("expired");
+    expect((await assignmentRow(assignmentIds[104])).status).toBe("expired");
+
+    const logs = await auditRows("cron.assignment_expire", projectId);
+    expect(logs).toHaveLength(1);
+    expect(JSON.parse(logs[0].detail ?? "{}")).toEqual({ count: 105 });
+  });
+
   it("leaves fresh assignments untouched and writes no audit", async () => {
     const projectId = await makeProject();
     const { pairId } = await makePair(projectId);
@@ -321,6 +353,41 @@ describe("runHourlyRecovery — wedged pair recovery", () => {
       entityId: null,
     });
     expect(JSON.parse(logs[0].detail ?? "{}")).toEqual({ count: 1 });
+  });
+
+  it("unwedges more than 100 submitted assignments in one project", async () => {
+    const projectId = await makeProject();
+    const holder = await makeQualifiedRater(db, env.SESSIONS, {
+      email: `bulk-unwedge-${crypto.randomUUID()}@example.com`,
+      tenantId,
+      projectId,
+    });
+    const assignmentIds: string[] = [];
+    for (let i = 0; i < 105; i += 1) {
+      const { pairId } = await makePair(projectId);
+      assignmentIds.push(
+        await addAssignment({
+          userId: holder.userId,
+          kind: "initial",
+          status: "submitted",
+          pairId,
+          assignedAt: new Date(NOW.getTime() - 2 * HOUR),
+          submittedAt: new Date(NOW.getTime() - 10 * MINUTE),
+        }),
+      );
+    }
+
+    const result = await runHourlyRecovery(db, NOW);
+    expect(result).toEqual({ expiredAssignments: 0, unwedgedPairs: 105 });
+    for (const index of [0, 90, 104]) {
+      const row = await assignmentRow(assignmentIds[index]);
+      expect(row.status).toBe("assigned");
+      expect(row.submittedAt).toBeNull();
+    }
+
+    const logs = await auditRows("cron.pair_unwedge", projectId);
+    expect(logs).toHaveLength(1);
+    expect(JSON.parse(logs[0].detail ?? "{}")).toEqual({ count: 105 });
   });
 
   it("lets the rater resubmit a wedged assignment and never re-flags it", async () => {

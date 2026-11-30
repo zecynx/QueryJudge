@@ -22,6 +22,9 @@ export const WEDGE_GRACE_MINUTES = 5;
  * assignments answer into golden_results and never expire. */
 const RECOVERABLE_KINDS = ["initial", "resample"] as const;
 
+/** IN-list chunks stay well under D1's 100-bound-variable cap. */
+const ID_CHUNK_SIZE = 90;
+
 export interface RecoveryResult {
   expiredAssignments: number;
   unwedgedPairs: number;
@@ -95,25 +98,29 @@ async function expireStaleAssignments(
 
   let expired = 0;
   for (const group of groupByProject(candidates).values()) {
-    // The status guard keeps the sweep race-safe: a submission that landed
-    // between our SELECT and this UPDATE is never reclaimed.
-    const result = await db
-      .update(assignments)
-      .set({ status: "expired" })
-      .where(
-        and(
-          eq(assignments.status, "assigned"),
-          inArray(assignments.id, group.ids),
-        ),
-      );
-    if (result.meta.changes > 0) {
-      expired += result.meta.changes;
+    let changes = 0;
+    for (let i = 0; i < group.ids.length; i += ID_CHUNK_SIZE) {
+      // The status guard keeps the sweep race-safe: a submission that landed
+      // between our SELECT and this UPDATE is never reclaimed.
+      const result = await db
+        .update(assignments)
+        .set({ status: "expired" })
+        .where(
+          and(
+            eq(assignments.status, "assigned"),
+            inArray(assignments.id, group.ids.slice(i, i + ID_CHUNK_SIZE)),
+          ),
+        );
+      changes += result.meta.changes;
+    }
+    if (changes > 0) {
+      expired += changes;
       await auditLog(db, {
         tenantId: group.tenantId,
         projectId: group.projectId,
         action: "cron.assignment_expire",
         entity: "assignment",
-        detail: { count: result.meta.changes },
+        detail: { count: changes },
       });
     }
   }
@@ -162,23 +169,27 @@ async function unwedgeSubmittedAssignments(
 
   let unwedged = 0;
   for (const group of groupByProject(candidates).values()) {
-    const result = await db
-      .update(assignments)
-      .set({ status: "assigned", submittedAt: null })
-      .where(
-        and(
-          eq(assignments.status, "submitted"),
-          inArray(assignments.id, group.ids),
-        ),
-      );
-    if (result.meta.changes > 0) {
-      unwedged += result.meta.changes;
+    let changes = 0;
+    for (let i = 0; i < group.ids.length; i += ID_CHUNK_SIZE) {
+      const result = await db
+        .update(assignments)
+        .set({ status: "assigned", submittedAt: null })
+        .where(
+          and(
+            eq(assignments.status, "submitted"),
+            inArray(assignments.id, group.ids.slice(i, i + ID_CHUNK_SIZE)),
+          ),
+        );
+      changes += result.meta.changes;
+    }
+    if (changes > 0) {
+      unwedged += changes;
       await auditLog(db, {
         tenantId: group.tenantId,
         projectId: group.projectId,
         action: "cron.pair_unwedge",
         entity: "assignment",
-        detail: { count: result.meta.changes },
+        detail: { count: changes },
       });
     }
   }
