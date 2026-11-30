@@ -6,6 +6,7 @@ import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { memberships, projects } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
 type Project = typeof projects.$inferSelect;
@@ -90,6 +91,7 @@ app.get("/:id", async (c) => {
 app.patch(
   "/:id",
   requireRole("tenant_admin", "project_manager"),
+  demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
     const db = createDb(c.env);
@@ -132,7 +134,7 @@ app.patch(
   },
 );
 
-app.delete("/:id", requireRole("tenant_admin", "project_manager"), async (c) => {
+app.delete("/:id", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
   const db = createDb(c.env);
   const id = c.req.param("id");
   const tenantId = c.get("tenantId");

@@ -35,6 +35,7 @@ import { evalRounds, projects, searchSources } from "../db/schema";
 import type { Env } from "../env";
 import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
+import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
 type Db = ReturnType<typeof createDb>;
@@ -365,7 +366,7 @@ app.patch(
 );
 
 /** DELETE /:sid — 409 source_in_use while any eval round references it. */
-app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) => {
+app.delete("/:sid", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
   const db = createDb(c.env);
   const projectId = c.req.param("id") ?? "";
   const sid = c.req.param("sid") ?? "";
