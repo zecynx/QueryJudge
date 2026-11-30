@@ -81,7 +81,7 @@ pnpm --filter worker exec wrangler d1 create relevance-evaluation
 # 2. 创建 KV namespace，并把输出中的 id 回填到 wrangler.toml
 pnpm --filter worker exec wrangler kv namespace create SESSIONS
 
-# 3. 配置主密钥（用于后续版本敏感凭证的 AES-256-GCM 加密；M1 尚无消费方，为后续版本预留）
+# 3. 配置主密钥（用于后续版本敏感凭证的 AES-256-GCM 加密；当前版本无消费方，为后续版本预留）
 pnpm --filter worker exec wrangler secret put MASTER_KEY
 
 # 3b. 创建搜索抓取队列（wrangler.toml 的 producer/consumer 均指向它）
@@ -139,7 +139,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 
 ### REST 搜索源连接器
 
-配一次连接器，建轮次自动抓召回（`request_tpl` + `response_map`，建/改源时即经 zod 校验）：
+配一次连接器，建轮次自动抓召回（`request_tpl` + `response_map`，建/改源时即经 zod 校验；每次抓取请求 10s 超时，计时覆盖到响应体读取完毕）：
 
 - `request_tpl`：`method`（GET/POST）、`path`（拼在 endpoint 之后，变量值做 URL 路径编码，含 `?`/`#` 的查询文本不会逃逸出路径段）、`headers`、`query_params`（URLSearchParams 编码）、`body`（仅 POST）。占位符：
 
@@ -152,14 +152,14 @@ query,product_id,title,category,image_url,price,rank,attrs
 
 - `response_map`：`items` 指向结果数组，`fields` 逐字段映射（`product_id` 必填，`title`/`category`/`image_url`/`price`/`attrs` 可选）。路径语法为**最小 JSONPath 子集**：`$` 根、`.key`、`[n]`、`[*]`（数组展开）、`['key']`；语法非法在建源时即 400，路径存在但取不到值一律为 null（`product_id` 为空的行跳过）。结果按 `product_id` 去重（保留首次出现），rank = 去重后序号；数字/布尔标量转字符串，对象/数组为 null
 - **预置模板**：`generic` / `elasticsearch` / `solr` 三套（`GET /api/search-source-templates`，登录即可读），前端建源表单按类型预填
-- **凭证**：`auth_config: {type: none|header|query, name, value}`——value 以 AES-256-GCM 加密落库（主密钥 `CREDENTIAL_KEY`，fail-closed），API 响应恒脱敏 `••••`；抓取时内存解密，密钥与明文不落 D1、不落日志、不进错误消息
-- **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次；错误分 `invalid_config` / `fetch_failed` / `http_error` / `invalid_json` / `mapping_error` 五类，消息已脱敏
+- **凭证**：`auth_config: {type: none|header|query, name, value}`——value 以 AES-256-GCM 加密落库（密文格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，主密钥 `CREDENTIAL_KEY`，fail-closed），API 响应恒脱敏 `••••`（连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文，提供新值则重加密；抓取时内存解密，密钥与明文不落 D1、不落日志、不进错误消息
+- **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次——成功 `{ok:true, count, sample:前3条}`、失败 `{ok:false, error:{code, message}}`，**两种结果均 HTTP 200**；错误分 `invalid_config` / `fetch_failed` / `http_error` / `invalid_json` / `mapping_error` 五类，消息已脱敏
 
 完整语义（建轮次抓取、队列重试、进度可见）见 [功能详解 · M6](#m6-功能清单)。
 
 ### LLM 评分员
 
-**判定模式**（建轮次时经 `judging: { mode, llm_config_ids }` 选定，创建后不可改）：
+**判定模式**（建轮次时经 `judging: { mode, llm_config_ids }` 选定，创建后不可改；`llm_config_ids` 须为本项目 enabled 配置，否则 400 `invalid_llm_config`）：
 
 | 模式 | 配置数 | 每 pair 票数 | 人力成本 |
 | --- | --- | --- | --- |
@@ -167,14 +167,16 @@ query,product_id,title,category,image_url,price,rank,attrs
 | `human_llm` | 恰好 1 个 | 1 LLM 票 + 1 人票，一致即定稿、分歧进仲裁 | 省 50% |
 | `llm_panel` | 恰好 2 个不同配置 | 两个模型各一票，一致即自动定稿（零人力）、分歧进仲裁 | 0 |
 
+**配置管理**：`POST/GET/PATCH/DELETE /api/projects/:id/llm-configs`（写 tenant_admin / project_manager、读登录即可）+ `POST .../:cid/test` 真实试标一次（不落库；成功 `{ok:true, grade, reason}` / 失败 `{ok:false, error:{code,message}}`，均 HTTP 200，错误消息已脱敏）。
+
 **Provider 配置**：
 
 - `openai_compatible`：`endpoint` 填 **base URL**（如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1`），调用时自动去尾斜杠拼 `/chat/completions`；`model` 示例 `gpt-4o-mini` / `deepseek-chat` / `qwen-plus`；`api_key` 可选（无鉴权的自建网关可留空）；请求 30s 超时
 - `workers_ai`：**零配置**（无需 endpoint/api_key，走 wrangler.toml `[ai]` 绑定）；`model` 填 Workers AI 模型名（如 `@cf/meta/llama-3.1-8b-instruct`）
-- `api_key` 复用凭证加密体系（AES-256-GCM 落库、响应恒脱敏、缺 `CREDENTIAL_KEY` 时写入 503 fail-closed）
+- `api_key` 复用凭证加密体系（AES-256-GCM 落库、响应恒脱敏、缺 `CREDENTIAL_KEY` 时写入 503 fail-closed）；PATCH 省略/置空保留旧密文、提供新值重加密——**单向门：已存 key 不可清除只能覆盖**；被判定 / llm_jobs / 校准 run / 未完结轮次引用的配置删除 409 `config_in_use`——退休用 `enabled=false`
 - **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>"}`；解析容忍 markdown fence 与前后散文，非法输出一律 `invalid_response`，不写脏票
 
-**Prompt 模板**：配置级 `prompt_template`（留空用系统默认中文模板），PATCH 修改自动 `prompt_version+1`，历史票与校准结果可按版本回溯。变量表：
+**Prompt 模板**：配置级 `prompt_template`（留空用系统默认中文模板），PATCH 修改自动 `prompt_version+1`（改其他字段不动版本）；`llm_jobs` 与校准 run 均快照当时的 prompt_version / model / prompt_template——历史票与校准结果可按版本回溯，**在途消费不受后续 PATCH 影响**。变量表：
 
 | 变量 | 内容 |
 | --- | --- |
