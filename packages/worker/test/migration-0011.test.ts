@@ -22,9 +22,11 @@ const IDS = {
   query: "query-0011",
   round: "round-0011",
   pendingSnapshot: "snapshot-pending-0011",
-  doneSnapshot: "snapshot-done-0011",
+  invalidatedSnapshot: "snapshot-invalidated-0011",
+  finalizedSnapshot: "snapshot-finalized-0011",
   pendingPair: "pair-pending-0011",
-  donePair: "pair-done-0011",
+  invalidatedPair: "pair-invalidated-0011",
+  finalizedPair: "pair-finalized-0011",
 };
 const CREATED_AT = 1_700_000_000;
 
@@ -99,7 +101,13 @@ beforeAll(async () => {
 
   for (const [snapshotId, pairId, productId, status] of [
     [IDS.pendingSnapshot, IDS.pendingPair, "p-pending", "arbitration"],
-    [IDS.doneSnapshot, IDS.donePair, "p-done", "done"],
+    [
+      IDS.invalidatedSnapshot,
+      IDS.invalidatedPair,
+      "p-invalidated",
+      "invalidated",
+    ],
+    [IDS.finalizedSnapshot, IDS.finalizedPair, "p-finalized", "finalized"],
   ] as const) {
     await run(
       "INSERT INTO product_snapshots (id, project_id, product_id, title, fingerprint, round_id, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -137,15 +145,28 @@ beforeAll(async () => {
     CREATED_AT + 1,
   );
 
+  // A non-finalized pair outside the arbitration queue also has no current
+  // ruling. Its historical row must be closed by the upgrade too.
+  await run(
+    "INSERT INTO arbitrations (id, pair_id, arbitrator_id, grade, reason, overruled_assignment_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "arbitration-invalidated-old",
+    IDS.invalidatedPair,
+    IDS.user,
+    2,
+    "historical ruling",
+    "[]",
+    CREATED_AT + 1,
+  );
+
   // A finalized pair keeps the existing latest-ruling-wins backfill.
   for (const [id, createdAt] of [
-    ["arbitration-done-old", CREATED_AT + 1],
-    ["arbitration-done-latest", CREATED_AT + 2],
+    ["arbitration-finalized-old", CREATED_AT + 1],
+    ["arbitration-finalized-latest", CREATED_AT + 2],
   ] as const) {
     await run(
       "INSERT INTO arbitrations (id, pair_id, arbitrator_id, grade, reason, overruled_assignment_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
-      IDS.donePair,
+      IDS.finalizedPair,
       IDS.user,
       3,
       "final ruling",
@@ -168,14 +189,23 @@ describe("migration 0011 (active arbitrations upgrade)", () => {
       { id: "arbitration-pending-old", active: 0 },
     ]);
 
-    const doneRows = await env.DB.prepare(
+    const invalidatedRows = await env.DB.prepare(
+      "SELECT id, active FROM arbitrations WHERE pair_id = ?",
+    )
+      .bind(IDS.invalidatedPair)
+      .all();
+    expect(invalidatedRows.results).toEqual([
+      { id: "arbitration-invalidated-old", active: 0 },
+    ]);
+
+    const finalizedRows = await env.DB.prepare(
       "SELECT id, active FROM arbitrations WHERE pair_id = ? ORDER BY created_at, id",
     )
-      .bind(IDS.donePair)
+      .bind(IDS.finalizedPair)
       .all();
-    expect(doneRows.results).toEqual([
-      { id: "arbitration-done-old", active: 0 },
-      { id: "arbitration-done-latest", active: 1 },
+    expect(finalizedRows.results).toEqual([
+      { id: "arbitration-finalized-old", active: 0 },
+      { id: "arbitration-finalized-latest", active: 1 },
     ]);
 
     // This is the write performed by a fresh arbitration submission. Before
