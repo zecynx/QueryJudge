@@ -134,7 +134,7 @@ watch(projectId, (id) => {
     <template v-else-if="store.error === 'load_error'">
       <el-result icon="error" :title="t('page.arbitration.loadError')">
         <template #extra>
-          <el-button type="primary" @click="store.start()">{{ t("page.arbitration.retry") }}</el-button>
+          <el-button type="primary" @click="store.start(projectId)">{{ t("page.arbitration.retry") }}</el-button>
         </template>
       </el-result>
     </template>

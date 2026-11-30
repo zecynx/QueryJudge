@@ -63,7 +63,7 @@ function goExam(): void {
     <template v-else-if="store.error === 'load_error'">
       <el-result icon="error" :title="t('page.rating.loadError')">
         <template #extra>
-          <el-button type="primary" @click="store.start()">{{ t("page.rating.retry") }}</el-button>
+          <el-button type="primary" @click="store.start(projectId)">{{ t("page.rating.retry") }}</el-button>
         </template>
       </el-result>
     </template>
