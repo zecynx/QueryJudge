@@ -24,6 +24,7 @@ import {
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { parseDelimited } from "../src/judging/parse";
 
 declare global {
   namespace Cloudflare {
@@ -856,6 +857,53 @@ describe("GET /api/projects/:id/performance.csv", () => {
     expect((await fetchCsv(projectId)).status).toBe(401);
     expect((await fetchCsv(projectId, outsiderCookie)).status).toBe(404);
     expect((await fetchCsv(projectId, adminCookie)).status).toBe(200);
+  });
+
+  it("escapes formula-injection metacharacters in rater and LLM config names", async () => {
+    const formulaProjectId = await makeProject("perf-formula");
+    const formulaRaterId = (
+      await makeUser("+rater@perf.example.com", "rater", tenantId)
+    ).userId;
+    await qualify(formulaRaterId, formulaProjectId);
+
+    const evilLlmId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: evilLlmId,
+      projectId: formulaProjectId,
+      name: '=HYPERLINK("http://evil")',
+      provider: "openai_compatible",
+      endpoint: "https://llm.example.com",
+      model: "@SUM(1+1)",
+      promptTemplate: "tpl",
+    });
+
+    const res = await fetchCsv(formulaProjectId, pmCookie);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const lines = text.slice(1).split("\n");
+
+    const raterHeader = lines.indexOf("RATERS");
+    const raterRows = parseDelimited(
+      `${lines[raterHeader + 1]}\n${lines[raterHeader + 2]}\n`,
+      "csv",
+    );
+    const raterRow = raterRows.find((r) => r.user_id === formulaRaterId);
+    expect(raterRow).toBeDefined();
+    expect(raterRow!.name).toBe("'+rater@perf.example.com");
+
+    const llmHeader = lines.indexOf("LLM_JUDGES");
+    const llmRows = parseDelimited(
+      `${lines[llmHeader + 1]}\n${lines[llmHeader + 2]}\n`,
+      "csv",
+    );
+    const llmRow = llmRows.find((r) => r.llm_config_id === evilLlmId);
+    expect(llmRow).toBeDefined();
+    expect(llmRow!.name).toBe("'=HYPERLINK(\"http://evil\")");
+    expect(llmRow!.model).toBe("'@SUM(1+1)");
+
+    // Normal cells keep their original value without an apostrophe prefix.
+    const mainText = await (await fetchCsv(projectId, pmCookie)).text();
+    expect(mainText).toContain("alpha-judge,gpt-4o-mini");
   });
 });
 

@@ -96,9 +96,13 @@ app.get(
 );
 
 /** CSV cell escaping: quote when the value carries a comma, quote, or
- * line break; inner quotes are doubled. */
+ * line break; inner quotes are doubled. Also prefix a leading apostrophe
+ * when the trimmed value starts with a formula metacharacter (`=`, `+`,
+ * `-`, `@`) so spreadsheet apps treat the cell as text instead of
+ * executing it as a formula. */
 function csvCell(value: string): string {
-  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const escaped = /^[=+\-@]/.test(value.trim()) ? `'${value}` : value;
+  return /[",\n\r]/.test(escaped) ? `"${escaped.replace(/"/g, '""')}"` : escaped;
 }
 
 /** Rates (and daily_avg) render with 3 decimals; null renders empty. */
