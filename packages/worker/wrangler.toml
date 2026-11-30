@@ -5,12 +5,12 @@ compatibility_date = "2025-10-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "queryjudge"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
 migrations_dir = "drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "00000000000000000000000000000000"
+id = "dab8558d8f5a4d9db80ebae4658ccdc0"
 
 [assets]
 binding = "ASSETS"
@@ -75,15 +75,21 @@ name = "queryjudge"
 [env.demo.vars]
 DEMO_MODE = "true"
 
+# The demo reseed runs ~2k sequential D1 round-trips inside one invocation
+# (reset endpoint / daily cron). Wall-clock is dominated by I/O; the CPU
+# ceiling just needs headroom over argon2 + query building.
+[env.demo.limits]
+cpu_ms = 300000
+
 [[env.demo.d1_databases]]
 binding = "DB"
 database_name = "queryjudge"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
 migrations_dir = "drizzle"
 
 [[env.demo.kv_namespaces]]
 binding = "SESSIONS"
-id = "00000000000000000000000000000000"
+id = "dab8558d8f5a4d9db80ebae4658ccdc0"
 
 [env.demo.assets]
 binding = "ASSETS"

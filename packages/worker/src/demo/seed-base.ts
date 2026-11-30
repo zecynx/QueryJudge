@@ -42,7 +42,7 @@ import { DEMO_QUERIES } from "./fixtures";
 /** D1 batch statements are chunked to stay well under statement limits. */
 const BATCH_SIZE = 50;
 
-async function batchInChunks(db: DrizzleDb, statements: unknown[]): Promise<void> {
+export async function batchInChunks(db: DrizzleDb, statements: unknown[]): Promise<void> {
   for (let i = 0; i < statements.length; i += BATCH_SIZE) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await db.batch(statements.slice(i, i + BATCH_SIZE) as any);
