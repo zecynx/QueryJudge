@@ -4,6 +4,15 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 项目作用域信息架构与 Demo 双账号
+
+- 全局"当前项目"上下文：顶栏项目切换器 + 按用户持久化；项目内页面全部迁入 `/projects/:id/...`（可分享、可刷新），旧 `/tasks`、`/arbitration`、`/rounds/:id` 等路径自动重定向；失效项目 id 提示并回退到有效项目
+- 侧边导航重组为 工作 / 数据 / 管理 / 设置 四组：查询集、轮次与标注台、仲裁台平级；项目管理移至"设置"（新建 / 重命名 / 删除），原项目列表页与项目详情页解体
+- 标注台 / 仲裁台按当前项目领题（删除"取第一个项目"的单项目假设）；`GET /api/projects` 排序固定，`GET /api/rounds/:id` 新增（成员可读的轮次基础信息）
+- Demo 双账号：`demo-rater@queryjudge.dev`（纯标注员，预置第一轮标注历史）与 `demo-admin@queryjudge.dev`（PM+仲裁），落地页双身份入口；写守卫覆盖两个账号
+
 ## [1.1.0] - 2026-11-30
 
 ### 演示实例与公开主页
