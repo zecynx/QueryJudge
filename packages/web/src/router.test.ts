@@ -6,7 +6,7 @@ vi.mock("./api/client", () => ({
 }));
 
 import { api } from "./api/client";
-import { requireAuthGuard } from "./router";
+import { requireAuthGuard, router } from "./router";
 import { useAuthStore } from "./stores/auth";
 
 const apiMock = vi.mocked(api);
@@ -90,6 +90,22 @@ describe("requireAuthGuard", () => {
       meta: { roles: ["tenant_admin"] },
     } as never;
     await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
+
+  it("redirects raters away from the performance route", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const path = "/projects/project-1/performance";
+    const performance = {
+      path,
+      fullPath: path,
+      meta: router.resolve(path).meta,
+    } as never;
+    await expect(requireAuthGuard(performance, {} as never, {} as never)).resolves.toEqual({
       path: "/403",
     });
   });

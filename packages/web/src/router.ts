@@ -56,7 +56,11 @@ export const router = createRouter({
         { path: "projects/:id/golden", component: GoldenBankPage },
         { path: "projects/:id/search-sources", component: SearchSourcesPage },
         { path: "projects/:id/llm-configs", component: LlmConfigsPage },
-        { path: "projects/:id/performance", component: PerformancePage },
+        {
+          path: "projects/:id/performance",
+          component: PerformancePage,
+          meta: { roles: ["tenant_admin", "project_manager"] },
+        },
         { path: "projects/:id/exam", component: ExamPage },
         { path: "tasks", component: RatingPage },
         { path: "arbitration", component: ArbitrationPage },
