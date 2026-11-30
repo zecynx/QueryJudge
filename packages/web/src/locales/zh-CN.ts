@@ -161,7 +161,7 @@ export default {
         retry: "重试",
         refresh: "刷新",
         noData: "暂无数据",
-        partial: "轮次尚未完成，按已定稿 {graded}/{total} 对计算",
+        partial: "按已定稿 {graded}/{total} 对计算",
         kLabel: "截断 k",
         gainLabel: "增益",
         gainExp: "指数增益",
