@@ -4,8 +4,8 @@
 
 ## 模型档位（每次 subagent 派发必须显式指定 model 参数）
 
-- **2026-11-30 起（用户指令）：全部任务统一 `kimi-code-plan-cn/k3.1-pro#low`——能力强且消耗低。变体名 low/high/max 经 models 工具核实。**
-- 旧档位（存档）：fast = `kimi-code-plan-cn/kimi-for-coding-highspeed`、std = `kimi-code-plan-cn/kimi-for-coding`、top = `kimi-code-plan-cn/k3.1-pro`
+- **2026-11-30 起（用户指令，第二版）：简单功能模块开发 = `kimi-code-plan-cn/kimi-for-coding`（K2.8 Preview）；复杂任务 = `kimi-code-plan-cn/k3.1-pro#low`（默认）或 `#high`（最深——最终整支评审/并发与迁移敏感手术）。** scoped 小 diff 复审/机械修复用 k3.1-pro#low；highspeed 档停用。
+- 变体名 low/high/max 经 models 工具核实。
 - **教训：M5/M6 连续十余次派发遗漏 model 参数全部继承会话模型（k3）——写派发时把 model 字段放在参数列表第一位。**
 
 ## Harness 缺陷与对策
