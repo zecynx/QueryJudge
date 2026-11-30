@@ -14,7 +14,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
-const roundId = route.params.id as string;
+const roundId = route.params.roundId as string;
 
 interface FetchStats {
   total: number;

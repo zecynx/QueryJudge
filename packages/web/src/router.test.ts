@@ -6,7 +6,7 @@ vi.mock("./api/client", () => ({
 }));
 
 import { api } from "./api/client";
-import { requireAuthGuard, router } from "./router";
+import { requireAuthGuard, resolveRoundPath, router } from "./router";
 import { useAuthStore } from "./stores/auth";
 
 const apiMock = vi.mocked(api);
@@ -126,5 +126,38 @@ describe("requireAuthGuard", () => {
       meta: { roles: ["tenant_admin"] },
     } as never;
     await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toBe(true);
+  });
+});
+
+describe("project-scoped routes", () => {
+  it("redirects /projects/:id to its rounds tab", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    await router.push("/projects/p1");
+
+    expect(router.currentRoute.value.path).toBe("/projects/p1/rounds");
+  });
+
+  it("has project-scoped queries, rounds, and round detail routes", () => {
+    for (const path of ["/projects/p1/queries", "/projects/p1/rounds", "/projects/p1/rounds/r1"]) {
+      expect(router.resolve(path).matched.length, path).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("resolveRoundPath", () => {
+  it("resolves a round to its project-scoped URL via the API", async () => {
+    apiMock.mockResolvedValue({ id: "r1", projectId: "p1", name: "R", status: "done" });
+
+    await expect(resolveRoundPath("r1")).resolves.toBe("/projects/p1/rounds/r1");
+    expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1");
+  });
+
+  it("falls back to /projects when the round cannot be resolved", async () => {
+    apiMock.mockRejectedValue(new Error("404"));
+
+    await expect(resolveRoundPath("ghost")).resolves.toBe("/projects");
   });
 });

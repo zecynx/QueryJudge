@@ -363,7 +363,7 @@ function goRoundDetail(): void {
   if (!round.value) return;
   const roundId = round.value.id;
   visible.value = false;
-  void router.push(`/rounds/${roundId}`);
+  void router.push(`/projects/${props.projectId}/rounds/${roundId}`);
 }
 
 /** Loads every query text of the project (paginated) so the preview can
@@ -458,7 +458,7 @@ function goResolveInvalidations(): void {
   if (!round.value) return;
   const roundId = round.value.id;
   visible.value = false;
-  void router.push(`/rounds/${roundId}`);
+  void router.push(`/projects/${props.projectId}/rounds/${roundId}`);
 }
 
 async function copySample(text: string, index: number): Promise<void> {

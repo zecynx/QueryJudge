@@ -281,17 +281,13 @@ export default {
         cancel: "取消",
       },
     },
+    queries: {
+      title: "查询集",
+    },
+    rounds: {
+      title: "轮次",
+    },
     projectDetail: {
-      loadError: "项目加载失败，请稍后重试",
-      notFound: "项目不存在或无权访问",
-      backToProjects: "返回项目列表",
-      tabQueries: "查询集",
-      tabRounds: "轮次",
-      goldenBankEntry: "黄金题库",
-      searchSourcesEntry: "搜索源",
-      llmConfigsEntry: "LLM 配置",
-      performanceEntry: "绩效报表",
-      examEntry: "参加准入考试",
       queries: {
         total: "共 {count} 条查询",
         import: "导入查询",
