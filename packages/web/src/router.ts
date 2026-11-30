@@ -15,6 +15,7 @@ import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
 import PerformancePage from "./pages/PerformancePage.vue";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
+import ProjectManagementPage from "./pages/ProjectManagementPage.vue";
 import QueriesPage from "./pages/QueriesPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
 import RoundDetailPage from "./pages/RoundDetailPage.vue";
@@ -121,6 +122,11 @@ export const router = createRouter({
           meta: { roles: ["tenant_admin", "project_manager"] },
         },
         { path: "projects/:id/exam", component: ExamPage },
+        {
+          path: "settings/projects",
+          component: ProjectManagementPage,
+          meta: { roles: ["tenant_admin", "project_manager"] },
+        },
         { path: "rounds/:roundId", component: RoundRedirectPage },
         // Legacy desk URLs: forward into the current project.
         { path: "tasks", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("tasks") },

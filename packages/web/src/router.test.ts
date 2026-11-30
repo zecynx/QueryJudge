@@ -252,3 +252,26 @@ describe("projectContextGuard", () => {
     expect(router.currentRoute.value.path).toBe("/projects/p1/rounds");
   });
 });
+
+describe("project management route", () => {
+  it("exists at /settings/projects and is gated to PM/admin", () => {
+    const resolved = router.resolve("/settings/projects");
+    expect(resolved.matched.length).toBeGreaterThan(0);
+    expect(resolved.meta.roles).toEqual(["tenant_admin", "project_manager"]);
+  });
+
+  it("forbids raters via requireAuthGuard", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const to = {
+      path: "/settings/projects",
+      fullPath: "/settings/projects",
+      meta: router.resolve("/settings/projects").meta,
+    } as never;
+    await expect(requireAuthGuard(to, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
+});
