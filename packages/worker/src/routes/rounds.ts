@@ -719,11 +719,11 @@ app.post(
           ),
         ),
       );
-    // Nothing to redispatch: no reset, no queue send. But a collecting round
-    // with zero retryable jobs is the stranded endgame — every job resolved
-    // yet the finalize never ran (a systemic failure outlived the queue's
-    // retries). Re-run the finalize here so the retry endpoint rescues the
-    // round instead of leaving it stuck collecting (M6 final-review item).
+    // Nothing to redispatch: no reset, no queue send. A collecting round with
+    // zero retryable jobs may be a stranded endgame (all jobs resolved but
+    // finalize never ran), or may still have fresh pending jobs. Re-run
+    // finalize for both cases: its inner pending guard leaves the latter
+    // untouched, while the former can return to draft (M6 final-review item).
     if (retryable.length === 0) {
       if (found.round.status === "collecting") {
         await finalizeRoundIfComplete(db, c.env, roundId);

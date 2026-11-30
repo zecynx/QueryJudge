@@ -693,12 +693,9 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
       submitGrade(c.cookie, assignmentId, { grade: 1, reason: "completely irrelevant" }),
     ]);
 
-    // Neither retry may surface a bare 500; the loser of the race is a clean
-    // 409 and at least one resume succeeds.
-    for (const r of [r1, r2]) {
-      expect([200, 409]).toContain(r.status);
-    }
-    expect([r1.status, r2.status]).toContain(200);
+    // Exactly one resume succeeds and the loser receives a clean 409; neither
+    // retry may surface a bare 500.
+    expect([r1.status, r2.status].sort()).toEqual([200, 409]);
 
     // Exactly one resample judgment and one record may exist for the
     // assignment — a concurrent retry must not double-write.
