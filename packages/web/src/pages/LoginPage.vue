@@ -36,7 +36,7 @@ function errorText(err: unknown): string {
 /** Where to land after login: the path the guard bounced us from, else home. */
 function homePath(): string {
   const redirect = route.query.redirect;
-  return typeof redirect === "string" && redirect.startsWith("/") ? redirect : "/";
+  return typeof redirect === "string" && redirect.startsWith("/") ? redirect : "/projects";
 }
 
 onMounted(async () => {

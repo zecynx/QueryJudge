@@ -5,7 +5,7 @@ import { useRouter } from "vue-router";
 
 import HeroJudge from "../components/landing/HeroJudge.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
-import { DEMO_EMAIL, DEMO_PASSWORD, GITHUB_URL } from "../demo";
+import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
 import { resolveLandingCta } from "../landing-cta";
 import { useAuthStore } from "../stores/auth";
 
@@ -87,10 +87,16 @@ async function onCta(): Promise<void> {
     default:
       break;
   }
+}
+
+/** Demo instance only: logs straight into the chosen demo role and lands on
+ * /projects, whose guard routes each role to its home page. */
+async function enterAs(role: DemoRole): Promise<void> {
   entering.value = true;
   enterError.value = false;
   try {
-    await auth.login(DEMO_EMAIL, DEMO_PASSWORD);
+    const { email, password } = demoCredentials(role);
+    await auth.login(email, password);
     await router.push("/projects");
   } catch {
     enterError.value = true;
@@ -106,7 +112,15 @@ async function onCta(): Promise<void> {
       <span class="wordmark">QueryJudge</span>
       <nav class="nav-actions">
         <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
-        <el-button type="primary" :loading="entering" @click="onCta">{{ ctaLabel }}</el-button>
+        <template v-if="cta.kind === 'demo'">
+          <el-button type="primary" :loading="entering" @click="enterAs('rater')">
+            {{ t("page.landing.navDemoRater") }}
+          </el-button>
+          <el-button :loading="entering" @click="enterAs('admin')">
+            {{ t("page.landing.navDemoAdmin") }}
+          </el-button>
+        </template>
+        <el-button v-else type="primary" :loading="entering" @click="onCta">{{ ctaLabel }}</el-button>
       </nav>
     </header>
 
@@ -116,7 +130,15 @@ async function onCta(): Promise<void> {
           <h1 class="hero-title">{{ t("page.landing.heroTitle") }}</h1>
           <p class="hero-sub">{{ t("page.landing.heroSub") }}</p>
           <div class="hero-actions">
-            <el-button type="primary" size="large" :loading="entering" @click="onCta">
+            <template v-if="cta.kind === 'demo'">
+              <el-button type="primary" size="large" :loading="entering" @click="enterAs('rater')">
+                {{ t("page.landing.navDemoRater") }}
+              </el-button>
+              <el-button size="large" :loading="entering" @click="enterAs('admin')">
+                {{ t("page.landing.navDemoAdmin") }}
+              </el-button>
+            </template>
+            <el-button v-else type="primary" size="large" :loading="entering" @click="onCta">
               {{ ctaLabel }}
             </el-button>
             <el-button size="large" tag="a" :href="GITHUB_URL" target="_blank">GitHub</el-button>
