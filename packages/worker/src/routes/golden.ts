@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   evalRounds,
@@ -289,6 +290,15 @@ app.post("/", requireRole("tenant_admin", "project_manager"), async (c) => {
     createdAt: new Date(),
   };
   await db.insert(goldenTasks).values(task);
+  await auditLog(db, {
+    tenantId,
+    projectId,
+    userId: c.get("session").userId,
+    action: "golden_task.create",
+    entity: "golden_task",
+    entityId: task.id,
+    detail: { query_id: queryId, product_id: productId, grade },
+  });
   return c.json(await serializeOne(db, task), 201);
 });
 
@@ -343,6 +353,19 @@ app.patch(
     }
 
     await db.update(goldenTasks).set(patch).where(eq(goldenTasks.id, taskId));
+    // Only an actual active → delisted transition is audited; rationale
+    // edits and re-listing are not in the §11 action list.
+    if (patch.active === 0 && task.active === 1) {
+      await auditLog(db, {
+        tenantId,
+        projectId,
+        userId: c.get("session").userId,
+        action: "golden_task.deactivate",
+        entity: "golden_task",
+        entityId: taskId,
+        detail: { active: false },
+      });
+    }
     const updated = await db
       .select()
       .from(goldenTasks)

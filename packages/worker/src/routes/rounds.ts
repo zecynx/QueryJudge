@@ -1,7 +1,8 @@
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, asc, count, eq, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   evalRounds,
@@ -16,6 +17,7 @@ import {
   searchSources,
 } from "../db/schema";
 import { queryHash } from "../judging/fingerprint";
+import { finalizeRoundIfComplete } from "../judging/fetch-consumer";
 import { parseDelimited } from "../judging/parse";
 import {
   persistQueryResults,
@@ -294,6 +296,15 @@ app.post(
         })),
       );
 
+      await auditLog(db, {
+        tenantId,
+        projectId,
+        userId: c.get("session").userId,
+        action: "round.create",
+        entity: "round",
+        entityId: round.id,
+        detail: { name, search_source_id },
+      });
       return c.json({ round: serializeRound(round) }, 201);
     }
 
@@ -308,6 +319,15 @@ app.post(
       createdAt: new Date(),
     };
     await db.insert(evalRounds).values(round);
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "round.create",
+      entity: "round",
+      entityId: round.id,
+      detail: { name },
+    });
     return c.json({ round: serializeRound(round) }, 201);
   },
 );
@@ -699,8 +719,15 @@ app.post(
           ),
         ),
       );
-    // Nothing to do: no dispatch, no error.
+    // Nothing to redispatch: no reset, no queue send. A collecting round with
+    // zero retryable jobs may be a stranded endgame (all jobs resolved but
+    // finalize never ran), or may still have fresh pending jobs. Re-run
+    // finalize for both cases: its inner pending guard leaves the latter
+    // untouched, while the former can return to draft (M6 final-review item).
     if (retryable.length === 0) {
+      if (found.round.status === "collecting") {
+        await finalizeRoundIfComplete(db, c.env, roundId);
+      }
       return c.json({ retried: 0 });
     }
 
@@ -959,6 +986,15 @@ app.post(
     // exemptions. Synchronize immediately so the zero-new-judging case does
     // not remain rating at 100% forever, and return the persisted state.
     await syncRoundStatus(db, roundId);
+    await auditLog(db, {
+      tenantId,
+      projectId: found.round.projectId,
+      userId: c.get("session").userId,
+      action: "round.start",
+      entity: "round",
+      entityId: roundId,
+      detail: { name: found.round.name },
+    });
     const current = await db
       .select()
       .from(evalRounds)

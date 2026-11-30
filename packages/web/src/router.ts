@@ -4,10 +4,12 @@ import type { NavigationGuard } from "vue-router";
 import AppLayout from "./components/AppLayout.vue";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
+import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
+import PerformancePage from "./pages/PerformancePage.vue";
 import ProjectsPage from "./pages/ProjectsPage.vue";
 import ProjectDetailPage from "./pages/ProjectDetailPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
@@ -22,6 +24,13 @@ export const requireAuthGuard: NavigationGuard = async (to) => {
   }
   const auth = useAuthStore();
   if (await auth.fetchMe()) {
+    // Route-level role gate (meta.roles): UX only — the API still enforces
+    // 403. A signed-in user lacking every required role gets a clear
+    // no-access page instead of an empty, silently-failing page.
+    const requiredRoles = to.meta?.roles as string[] | undefined;
+    if (requiredRoles && !(auth.user?.roles ?? []).some((role) => requiredRoles.includes(role))) {
+      return { path: "/403" };
+    }
     return true;
   }
   // Unauthenticated: point fresh systems at first-user setup.
@@ -47,11 +56,17 @@ export const router = createRouter({
         { path: "projects/:id/golden", component: GoldenBankPage },
         { path: "projects/:id/search-sources", component: SearchSourcesPage },
         { path: "projects/:id/llm-configs", component: LlmConfigsPage },
+        {
+          path: "projects/:id/performance",
+          component: PerformancePage,
+          meta: { roles: ["tenant_admin", "project_manager"] },
+        },
         { path: "projects/:id/exam", component: ExamPage },
         { path: "tasks", component: RatingPage },
         { path: "arbitration", component: ArbitrationPage },
         { path: "rounds/:id", component: RoundDetailPage },
-        { path: "members", component: MembersPage },
+        { path: "members", component: MembersPage, meta: { roles: ["tenant_admin"] } },
+        { path: "403", component: ForbiddenPage },
       ],
     },
   ],

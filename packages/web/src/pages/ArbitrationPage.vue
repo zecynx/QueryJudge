@@ -15,6 +15,9 @@ const imageFailed = ref(false);
 const currentCase = computed(() => store.case);
 const levels = computed(() => currentCase.value?.grading.levels ?? 0);
 const gradeOptions = computed(() => Array.from({ length: levels.value }, (_, i) => i));
+/** Highest selectable grade for the keyboard hint; falls back to the
+ *  conventional 4-level scale when the case carries no levels data. */
+const gradeHintMax = computed(() => Math.max((levels.value || 4) - 1, 0));
 const attrs = computed(() => Object.entries(currentCase.value?.product.attrs ?? {}));
 const judgments = computed(() => currentCase.value?.judgments ?? []);
 
@@ -89,7 +92,7 @@ function onKeydown(e: KeyboardEvent): void {
     return;
   }
   if (isEditableTarget(e.target)) return;
-  if (e.key >= "0" && e.key <= "3") {
+  if (e.key >= "0" && e.key <= "9") {
     const grade = Number(e.key);
     if (grade < levels.value) selectGrade(grade);
   }
@@ -224,7 +227,7 @@ onBeforeUnmount(() => {
             {{ gradeLabel(grade) }}
           </el-button>
         </div>
-        <div class="grade-hint">{{ t("page.arbitration.gradeHint") }}</div>
+        <div class="grade-hint">{{ t("page.arbitration.gradeHint", { max: gradeHintMax }) }}</div>
 
         <template v-if="selectedGrade !== null">
           <div class="reason-label">{{ t("page.arbitration.reasonLabel") }}</div>

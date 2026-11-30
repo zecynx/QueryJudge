@@ -1,71 +1,78 @@
-# 搜索相关性测评系统
+# RelevanceEvaluation · 搜索相关性测评系统
 
-面向搜索/推荐团队的多租户相关性标注与评测平台。M1 交付系统骨架：Monorepo、D1 数据模型、自建认证（首个用户引导 + 邀请制）、租户/项目/成员管理，以及一条 tag 触发的 Cloudflare 部署流水线。M2 交付判定闭环：查询/结果导入、轮次生命周期、双人盲评、分歧仲裁与黄金标签版本化。M3 交付增量复用：黄金标签指纹复用、失效确认队列与复用率统计。M4 交付质量控制：黄金题库与准入考试、任务内混入与熔断、双人一致率与 Cohen's Kappa、抽样重评与翻案回流。M5 交付指标报表：轮次 NDCG/Precision/MRR 与覆盖率、版本对比升降榜、可回溯到判定明细的钻取。M6 交付搜索源接入：通用 REST 连接器 + 预置模板、凭证加密落库、建轮次经队列自动抓取召回，与文件导入轮次同权进入标注闭环。M7 交付 LLM 评分员：多 LLM 配置（OpenAI 兼容 / Workers AI）、human_llm 与 llm_panel 判定模式、人机/双机两票汇合、故障 retry/fallback、按模型黄金题校准与覆盖率五桶。
+面向搜索/推荐团队的开源人工相关性测评平台：把"双盲双评 + 专家盲仲裁 + 黄金题质控 + LLM 评分员"的工业级评测流程产品化，让高质量离线搜索测评从昂贵的一次性项目变成便宜的日常回归。
 
-详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)。
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-## 架构
+详细设计见 [docs/2026-11-25-search-relevance-evaluation-design.md](docs/2026-11-25-search-relevance-evaluation-design.md)；版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
-```
-┌────────────────────────── Cloudflare ──────────────────────────┐
-│                                                                │
-│  Workers (Hono，packages/worker)                               │
-│  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
-│  └── ASSETS        托管 packages/web/dist（Vue 3 SPA）          │
-│       │                                                        │
-│  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/worker/drizzle  │
-│  KV           ←── session（随机 256-bit token，7 天滑动过期）  │
-│  Queues       ←── search-fetch（M6：建轮次投递，消费者抓搜索源）│
-│               ←── llm-annotate（M7：LLM 预标注与校准投递消费） │
-│  Workers AI   ←── [ai] 绑定（M7：provider=workers_ai 的模型）  │
-│                                                                │
-└────────────────────────────────────────────────────────────────┘
+## 特性矩阵
 
-packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
-  构建产物 → packages/web/dist → 由 Worker 静态托管，/api 走同源
-```
+| 特性 | 说明 |
+| --- | --- |
+| 双盲双评 | 每对 (query, 商品) 两名标注员独立判分（0–3），互不可见；低分理由必填 |
+| 盲仲裁 | 分歧对进专家仲裁：A/B 匿名随机排序、不能仲裁自己判过的对，终裁覆盖写下一版黄金标签 |
+| 增量复用 | 黄金标签指纹跨轮次复用：未变质标签零人力自动复用，变质标签进失效确认队列 |
+| 三层质控 | 准入考试把入口、任务内混入黄金题 + 熔断盯过程、双人一致率/Kappa + 抽样重评兜底 |
+| 指标报表 | NDCG@k / Precision@k / MRR@k、版本对比升降榜，每个数字可钻取回溯到判定明细 |
+| 搜索源接入 | 通用 REST 连接器 + Elasticsearch/Solr 预置模板，建轮次经队列自动抓取召回 |
+| LLM 评分员 | OpenAI 兼容 / Workers AI 多模型，human_llm / llm_panel 判定模式，按模型黄金题校准 |
+| 绩效·审计·导出 | 标注员/仲裁员/LLM 三视角绩效报表 + CSV，全动作审计日志，项目全量导出 |
 
-- 单包全栈部署：前端 `vite build` 产物由 Worker 的 `[assets]` 托管，无独立静态站点。
-- 多租户行级隔离：所有业务表带 `tenant_id`，请求经中间件强制注入租户条件（自部署默认单租户）。
-- 认证：邮箱 + 密码（argon2id），session 存 KV；首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
+## 快速开始
 
-## 技术栈与要求
-
-- Node.js >= 20（见 `.nvmrc`），pnpm 10
-- Cloudflare Workers + D1 + KV，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
-
-## 本地开发
+前置：Node.js >= 20（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
 
 ```bash
+# 1. 安装依赖
 pnpm install
 
-# 首次（或重置 .wrangler/state 后）：应用本地 D1 迁移
+# 2. 创建 Cloudflare 资源（一次性；把输出的 id 回填 packages/worker/wrangler.toml 占位）
+pnpm --filter worker exec wrangler d1 create relevance-evaluation   # → database_id
+pnpm --filter worker exec wrangler kv namespace create SESSIONS     # → id
+pnpm --filter worker exec wrangler queues create search-fetch       # 搜索抓取队列
+pnpm --filter worker exec wrangler queues create llm-annotate       # LLM 标注队列
+
+# 3. 配置密钥（openssl rand -hex 32 生成）
+pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY        # 搜索源/LLM 凭证加密主密钥
+pnpm --filter worker exec wrangler secret put MASTER_KEY            # 预留（后续版本敏感凭证）
+
+# 4. 本地开发：应用本地迁移 + 起两个 dev server
 pnpm --filter worker exec wrangler d1 migrations apply DB --local
+pnpm --filter worker dev    # Worker API → http://localhost:8787（Miniflare 本地 D1/KV/Queues）
+pnpm --filter web dev       # 前端 → http://localhost:5173（/api 代理到 8787）
 
-# 终端 1：Worker API（Miniflare 本地运行 D1/KV/Queues）
-pnpm --filter worker dev        # http://localhost:8787
-
-# 终端 2：前端开发服务器（/api 代理到 8787）
-pnpm --filter web dev           # http://localhost:5173
+# 5. 生产部署：应用远程迁移后一条命令部署（产物含前端静态资源）
+pnpm --filter worker exec wrangler d1 migrations apply DB --remote
+pnpm --filter web build && pnpm --filter worker deploy
 ```
 
-Worker 密钥走 `packages/worker/.dev.vars`（已 gitignore，模板见 `packages/worker/.dev.vars.example`）：
+本地开发的密钥走 `packages/worker/.dev.vars`（已 gitignore，模板见 `packages/worker/.dev.vars.example`）。
 
-```bash
-MASTER_KEY=<openssl rand -hex 32>
-CREDENTIAL_KEY=<openssl rand -hex 32>   # M6 搜索源凭证加密；缺省时带凭证的写操作 503（fail-closed）
-```
+**首个注册用户自动成为租户管理员**；此后公开注册关闭，改为管理员在「成员」页邀请。
 
-常用命令：
+## 部署指南
 
-```bash
-pnpm -r test                    # 全部测试（worker 为 cloudflare vitest 池）
-pnpm --filter web build         # 前端构建到 packages/web/dist
-```
+### Cloudflare 资源清单
 
-## 部署
+| 资源 | 名称 / 配置 | 用途 | 创建方式 |
+| --- | --- | --- | --- |
+| D1 数据库 | `relevance-evaluation` | 主存储（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create` |
+| KV namespace | `SESSIONS` | session（随机 256-bit token，7 天滑动过期） | `wrangler kv namespace create` |
+| Queue | `search-fetch` | 搜索源抓取（max_batch_size 10、max_retries 3） | `wrangler queues create` |
+| Queue | `llm-annotate` | LLM 预标注与黄金题校准 | `wrangler queues create` |
+| Cron Trigger | `7 * * * *`（每小时第 7 分） | 自愈扫描：assignment 过期回收 + 楔住 pair 恢复 | `wrangler.toml [triggers]` 已声明，deploy 自动生效 |
+| Workers AI（可选） | `[ai]` 绑定 | provider=`workers_ai` 的 LLM 配置 | `wrangler.toml` 已声明 |
 
-首次部署需要创建 D1 与 KV 资源并回填 `packages/worker/wrangler.toml` 中的占位 id（当前为 `0000...`），随后配置 secret 并应用迁移：
+secrets 清单：
+
+| 名称 | 必需性 | 说明 |
+| --- | --- | --- |
+| `CREDENTIAL_KEY` | 用到凭证时必需 | 32 字节 hex（64 字符）或 base64（44 字符）；AES-256-GCM 加密搜索源/LLM 凭证。**未配置时带凭证的写入 503 `encryption_not_configured`（fail-closed）**；轮换会使存量密文不可解密，需重新录入各源/各配置凭证 |
+| `MASTER_KEY` | 预留 | 后续版本敏感凭证加密（M1 起预留，当前无消费方） |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | CI/CD | GitHub secrets，tag 触发的自动部署（见下） |
+
+### 部署步骤
 
 ```bash
 # 1. 创建 D1 数据库，并把输出中的 database_id 回填到 wrangler.toml
@@ -74,17 +81,17 @@ pnpm --filter worker exec wrangler d1 create relevance-evaluation
 # 2. 创建 KV namespace，并把输出中的 id 回填到 wrangler.toml
 pnpm --filter worker exec wrangler kv namespace create SESSIONS
 
-# 3. 配置主密钥（用于后续版本敏感凭证的 AES-256-GCM 加密；M1 尚无消费方，为后续版本预留）
+# 3. 配置主密钥（用于后续版本敏感凭证的 AES-256-GCM 加密；当前版本无消费方，为后续版本预留）
 pnpm --filter worker exec wrangler secret put MASTER_KEY
 
-# 3b. M6：创建搜索抓取队列（wrangler.toml 的 producer/consumer 均指向它）
+# 3b. 创建搜索抓取队列（wrangler.toml 的 producer/consumer 均指向它）
 pnpm --filter worker exec wrangler queues create search-fetch
 
-# 3c. M6：配置搜索源凭证加密主密钥（32 字节 hex，如 openssl rand -hex 32；
-#     缺省时带凭证的搜索源写入以 503 encryption_not_configured 失败）
+# 3c. 配置搜索源/LLM 凭证加密主密钥（32 字节 hex，如 openssl rand -hex 32；
+#     缺省时带凭证的写入以 503 encryption_not_configured 失败）
 pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY
 
-# 3d. M7：创建 LLM 标注队列（wrangler.toml 的 producer/consumer 均指向它）
+# 3d. 创建 LLM 标注队列（wrangler.toml 的 producer/consumer 均指向它）
 pnpm --filter worker exec wrangler queues create llm-annotate
 
 # 4. 应用远程迁移
@@ -94,7 +101,7 @@ pnpm --filter worker exec wrangler d1 migrations apply DB --remote
 pnpm --filter web build && pnpm --filter worker deploy
 ```
 
-> 也可以改用 `packages/worker/scripts/deploy.sh` 一步执行第 4–5 步（需先完成 1–3c 的资源创建与回填）。
+> 也可以改用 `packages/worker/scripts/deploy.sh` 一步执行第 4–5 步（需先完成 1–3d 的资源创建与回填）。
 
 ### CI/CD
 
@@ -102,35 +109,18 @@ pnpm --filter web build && pnpm --filter worker deploy
 - 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行 测试 → 前端构建 → `wrangler deploy`；未配置 secrets 时部署步骤自动跳过。
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v1.0.0 && git push origin v1.0.0
 ```
 
-## M1 功能清单
+### Workers AI 绑定注意（M7 已知限制）
 
-- **首个用户引导**：`GET /api/setup/status` 暴露是否待初始化；首个注册用户自动成为租户管理员（tenant_admin），之后公开注册关闭
-- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；KV session（随机 256-bit token，7 天滑动过期，按小时节流续期）
-- **成员管理**：租户管理员邀请成员、邀请时分配角色（tenant_admin / project_manager / rater / arbitrator）、重置成员密码；`GET /api/roles/available`
-- **项目管理**：项目 CRUD，写操作按角色门禁（tenant_admin / project_manager）
-- **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
-- **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
-- **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
-- **部署**：tag 触发的部署流水线 + 本 README 的自部署指南
+Workers AI 走 wrangler.toml 的 `[ai]` 绑定，**生产部署即可用**；本地 `wrangler dev` 默认把 AI 绑定指向 remote（非交互环境需 `CLOUDFLARE_API_TOKEN`），`wrangler dev --local` 下 `env.AI` 不可用——`workers_ai` 配置的本地验证因此受限，`openai_compatible` 不受影响。
 
-## M2 功能清单
+## 接入指南
 
-- **查询导入**：`POST /api/projects/:id/queries/import`，CSV / JSONL 粘贴或上传（≤5MB）；行按规范化文本哈希去重（库内 + 文件内），返回导入/重复/跳过计数
-- **结果导入**：`POST /api/rounds/:id/import-results`（仅 draft 轮次），按 `query` 文本哈希匹配查询库；同轮次内商品快照与 (query, product_id) 比对对幂等去重；未匹配查询与无效行返回计数与样例
-- **轮次生命周期**：draft → rating → done；`POST /api/rounds/:id/start`（需已导入比对对）；全部比对对 resolved 后自动完结；`GET /api/rounds/:id/progress` 返回各状态计数与完成百分比
-- **双人盲评派发**：`GET /api/projects/:id/tasks/next` 原子领取（条件 INSERT 保证每对最多两人、seq 无竞争），判分 0–3 校验；低分（<2）理由必填（前后端双重校验）
-- **分歧仲裁**：两人判分不一致进入仲裁；`GET /api/projects/:id/arbitration/next` 盲仲裁（A/B 匿名且每次随机排序，不含任何判官标识，且不能仲裁自己判过的对）；`POST /api/arbitration/:pairId/submit` 理由必填，覆盖两人原判定并写审计
-- **黄金标签版本化**：`finalizePair` 以 D1 batch 原子落库——首写 version=1/active=1，再裁决时旧行置 active=0 并挂 superseded_by，新行 version+1；部分唯一索引保证每 (project, query, product) 至多一条 active 标签
-- **标注台** `/tasks`：query + 商品卡 + 0–3 快捷键判分 + 低分必填理由，提交自动领取下一题
-- **仲裁台** `/arbitration`：query + 商品卡 + 双方匿名判定 A/B 对比卡 + 裁决判分 + 理由必填，提交自动领取下一案
-- **轮次详情** `/rounds/:id`：状态徽标、进度条与各状态计数、draft 时的启动按钮（也是取消向导遗留 draft 轮次的唯一启动入口）、"去标注 / 去仲裁"快捷入口
+### 文件导入
 
-### 导入格式说明
-
-查询导入（每行一条查询）：
+查询导入（每行一条查询），CSV / JSONL 粘贴或上传（≤5MB）：
 
 ```csv
 text,category,query_type,frequency
@@ -147,7 +137,85 @@ query,product_id,title,category,image_url,price,rank,attrs
 - 查询列别名：`text` / `query` / `query_text`；商品列别名：`product_id`、`image_url`（或 `imageUrl`）、`rank`（或 `position`）；JSONL 为每行一个对象，键同上
 - 结果导入按 `query` 文本（规范化哈希）匹配查询库，未匹配的查询计入 `queries_unmatched` 并返回样例
 
-## M3 功能清单
+### REST 搜索源连接器
+
+配一次连接器，建轮次自动抓召回（`request_tpl` + `response_map`，建/改源时即经 zod 校验；每次抓取请求 10s 超时，计时覆盖到响应体读取完毕）：
+
+- `request_tpl`：`method`（GET/POST）、`path`（拼在 endpoint 之后，变量值做 URL 路径编码，含 `?`/`#` 的查询文本不会逃逸出路径段）、`headers`、`query_params`（URLSearchParams 编码）、`body`（仅 POST）。占位符：
+
+  | 变量 | 内容 |
+  | --- | --- |
+  | `{{query}}` | 原始查询文本 |
+  | `{{query_json}}` | JSON 转义、无外围引号——JSON body 必须用它，含 `"`/`\` 的查询不会破坏 body |
+  | `{{size}}` | Top-N |
+  | `{{offset}}` | 恒 0（不翻页，只抓 Top-N 一页） |
+
+- `response_map`：`items` 指向结果数组，`fields` 逐字段映射（`product_id` 必填，`title`/`category`/`image_url`/`price`/`attrs` 可选）。路径语法为**最小 JSONPath 子集**：`$` 根、`.key`、`[n]`、`[*]`（数组展开）、`['key']`；语法非法在建源时即 400，路径存在但取不到值一律为 null（`product_id` 为空的行跳过）。结果按 `product_id` 去重（保留首次出现），rank = 去重后序号；数字/布尔标量转字符串，对象/数组为 null
+- **预置模板**：`generic` / `elasticsearch` / `solr` 三套（`GET /api/search-source-templates`，登录即可读），前端建源表单按类型预填
+- **凭证**：`auth_config: {type: none|header|query, name, value}`——value 以 AES-256-GCM 加密落库（密文格式 `enc:v1:<base64(iv)>:<base64(ct+tag)>`，主密钥 `CREDENTIAL_KEY`，fail-closed），API 响应恒脱敏 `••••`（连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文，提供新值则重加密；抓取时内存解密，密钥与明文不落 D1、不落日志、不进错误消息
+- **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次——成功 `{ok:true, count, sample:前3条}`、失败 `{ok:false, error:{code, message}}`，**两种结果均 HTTP 200**；错误分 `invalid_config` / `fetch_failed` / `http_error` / `invalid_json` / `mapping_error` 五类，消息已脱敏
+
+完整语义（建轮次抓取、队列重试、进度可见）见 [功能详解 · M6](#m6-功能清单)。
+
+### LLM 评分员
+
+**判定模式**（建轮次时经 `judging: { mode, llm_config_ids }` 选定，创建后不可改；`llm_config_ids` 须为本项目 enabled 配置，否则 400 `invalid_llm_config`）：
+
+| 模式 | 配置数 | 每 pair 票数 | 人力成本 |
+| --- | --- | --- | --- |
+| `human`（默认） | 0 | 双人盲评 | 100% |
+| `human_llm` | 恰好 1 个 | 1 LLM 票 + 1 人票，一致即定稿、分歧进仲裁 | 省 50% |
+| `llm_panel` | 恰好 2 个不同配置 | 两个模型各一票，一致即自动定稿（零人力）、分歧进仲裁 | 0 |
+
+**配置管理**：`POST/GET/PATCH/DELETE /api/projects/:id/llm-configs`（写 tenant_admin / project_manager、读登录即可）+ `POST .../:cid/test` 真实试标一次（不落库；成功 `{ok:true, grade, reason}` / 失败 `{ok:false, error:{code,message}}`，均 HTTP 200，错误消息已脱敏）。
+
+**Provider 配置**：
+
+- `openai_compatible`：`endpoint` 填 **base URL**（如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1`），调用时自动去尾斜杠拼 `/chat/completions`；`model` 示例 `gpt-4o-mini` / `deepseek-chat` / `qwen-plus`；`api_key` 可选（无鉴权的自建网关可留空）；请求 30s 超时
+- `workers_ai`：**零配置**（无需 endpoint/api_key，走 wrangler.toml `[ai]` 绑定）；`model` 填 Workers AI 模型名（如 `@cf/meta/llama-3.1-8b-instruct`）
+- `api_key` 复用凭证加密体系（AES-256-GCM 落库、响应恒脱敏、缺 `CREDENTIAL_KEY` 时写入 503 fail-closed）；PATCH 省略/置空保留旧密文、提供新值重加密——**单向门：已存 key 不可清除只能覆盖**；被判定 / llm_jobs / 校准 run / 未完结轮次引用的配置删除 409 `config_in_use`——退休用 `enabled=false`
+- **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>"}`；解析容忍 markdown fence 与前后散文，非法输出一律 `invalid_response`，不写脏票
+
+**Prompt 模板**：配置级 `prompt_template`（留空用系统默认中文模板），PATCH 修改自动 `prompt_version+1`（改其他字段不动版本）；`llm_jobs` 与校准 run 均快照当时的 prompt_version / model / prompt_template——历史票与校准结果可按版本回溯，**在途消费不受后续 PATCH 影响**。变量表：
+
+| 变量 | 内容 |
+| --- | --- |
+| `{{query}}` | 查询文本 |
+| `{{title}}` / `{{category}}` / `{{price}}` | 商品标题 / 类目 / 价格（空值渲染为 ""） |
+| `{{attrs}}` | 商品属性 JSON 串（无属性为 `null`） |
+| `{{grading}}` | 按项目 levels（2–5）生成的中文评分量表（如 4 级："0=无关, 1=边缘相关, 2=相关, 3=完全相关"） |
+| `{{max_grade}}` | levels−1（grade 上限，0 起） |
+
+**校准工作流（选型）**：建黄金题库 → `POST .../llm-configs/:cid/calibrations` 各候选模型各跑一轮（每 active 黄金题一项，经 LLM 队列消费）→ `GET /api/projects/:id/llm-calibrations[/:rid]` 对比各 run 的 accuracy 与错题明细选型 → 再以选中配置建 human_llm / llm_panel 轮次。
+
+完整语义（两票汇合、队列拓扑、retry/fallback、覆盖率五桶）见 [功能详解 · M7](#m7-功能清单)。
+
+## 功能详解
+
+### M1 功能清单
+
+- **首个用户引导**：`GET /api/setup/status` 暴露是否待初始化；首个注册用户自动成为租户管理员（tenant_admin），之后公开注册关闭
+- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；KV session（随机 256-bit token，7 天滑动过期，按小时节流续期）
+- **成员管理**：租户管理员邀请成员、邀请时分配角色（tenant_admin / project_manager / rater / arbitrator）、重置成员密码；`GET /api/roles/available`
+- **项目管理**：项目 CRUD，写操作按角色门禁（tenant_admin / project_manager）
+- **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
+- **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
+- **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
+- **部署**：tag 触发的部署流水线 + 本 README 的自部署指南
+
+### M2 功能清单
+
+- **查询导入**：`POST /api/projects/:id/queries/import`，CSV / JSONL 粘贴或上传（≤5MB）；行按规范化文本哈希去重（库内 + 文件内），返回导入/重复/跳过计数（格式见[接入指南 · 文件导入](#文件导入)）
+- **结果导入**：`POST /api/rounds/:id/import-results`（仅 draft 轮次），按 `query` 文本哈希匹配查询库；同轮次内商品快照与 (query, product_id) 比对对幂等去重；未匹配查询与无效行返回计数与样例
+- **轮次生命周期**：draft → rating → done；`POST /api/rounds/:id/start`（需已导入比对对）；全部比对对 resolved 后自动完结；`GET /api/rounds/:id/progress` 返回各状态计数与完成百分比
+- **双人盲评派发**：`GET /api/projects/:id/tasks/next` 原子领取（条件 INSERT 保证每对最多两人、seq 无竞争），判分 0–3 校验；低分（<2）理由必填（前后端双重校验）
+- **分歧仲裁**：两人判分不一致进入仲裁；`GET /api/projects/:id/arbitration/next` 盲仲裁（A/B 匿名且每次随机排序，不含任何判官标识，且不能仲裁自己判过的对）；`POST /api/arbitration/:pairId/submit` 理由必填，覆盖两人原判定并写审计
+- **黄金标签版本化**：`finalizePair` 以 D1 batch 原子落库——首写 version=1/active=1，再裁决时旧行置 active=0 并挂 superseded_by，新行 version+1；部分唯一索引保证每 (project, query, product) 至多一条 active 标签
+- **标注台** `/tasks`：query + 商品卡 + 0–3 快捷键判分 + 低分必填理由，提交自动领取下一题
+- **仲裁台** `/arbitration`：query + 商品卡 + 双方匿名判定 A/B 对比卡 + 裁决判分 + 理由必填，提交自动领取下一案
+- **轮次详情** `/rounds/:id`：状态徽标、进度条与各状态计数、draft 时的启动按钮（也是取消向导遗留 draft 轮次的唯一启动入口）、"去标注 / 去仲裁"快捷入口
+
+### M3 功能清单
 
 - **标签复用检测**：结果导入时按 (query, product) 匹配项目的 active 黄金标签——标签指纹与本轮快照指纹一致即自动复用：pair 就地 finalized（`reuse_flag=1`）并写入 `source='reused'` 判定（理由「复用自第 N 版标签」）。复用是引用而非再裁决，不产生新黄金标签版本，原 active 标签保持不动
 - **失效检测**：指纹不一致（或 M3 之前的旧标签无指纹，保守处理）的 pair 进入失效确认队列（`invalidated`），暂存旧判分与旧指纹（`prev_grade` / `prev_fingerprint`）；`POST /api/rounds/:id/start` 在队列未清空时返回 409 `unresolved_invalidations`，队列必须清空才能启动
@@ -157,7 +225,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **前端**：轮次详情页复用统计条（复用 / 新评 / 待确认）与失效确认队列卡片（多选批量处置、展开行逐字段新旧快照对比、变更字段高亮）；创建轮次向导的导入结果展示复用三分类计数，存在失效时引导先处理队列再启动
 - **下架语义**：本轮结果中缺席的商品不产生 pair，其历史黄金标签保持不动（下架不触发失效，也不参与本轮统计）
 
-## M4 功能清单
+### M4 功能清单
 
 三层质控：**准入考试**把住入口，**任务内混入黄金题 + 熔断**盯住过程，**双人一致率/Kappa + 抽样重评**兜底结果。
 
@@ -170,7 +238,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **抽样重评与翻案回流**：`POST /api/rounds/:id/resample`（tenant_admin / project_manager，仅 done 轮次，否则 409 `round_not_done`）从本轮新评完结（reuse_flag=0）的比对对中抽 round(×resampleRatio) 对（默认 0.1，至少 1 对、封顶候选数，Fisher–Yates 洗牌），每对派给一名未参与该对判定/仲裁的 qualified 标注员（在办任务少者优先，无合格人选记 skipped）；在途重评未清时重复触发幂等返回 `{ sampled: 0, skipped: 0, already_in_progress: true }`。重评提交写 source='resample' 判定与 resample_records（原判分取提交时的 active 标签）：与标签一致则零副作用；翻案则 pair 回到 arbitration、轮次 done → arbitrating，仲裁终裁走既有 finalizePair 写下一版黄金标签，轮次随之回到 done。重评任务优先于混入派发，响应字段集同样与普通任务一致
 - **前端**：项目新增黄金题库页（`/projects/:id/golden`：录入、从完结比对对收录、下架）与准入考试页（`/projects/:id/exam`：逐题作答、成绩与通过状态）；标注台对 required / suspended 分别展示"去考试"引导与暂停提示；轮次详情页新增 QC 面板（一致率 / Kappa / 黄金正确率 / 熔断名单与事件）与 done 轮次的"抽样重评"触发按钮
 
-## M5 功能清单
+### M5 功能清单
 
 指标报表与版本对比：把判定数据变成可比较的指标，且**每个数字都可回溯到判定明细**。
 
@@ -185,7 +253,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - **钻取追溯**：`GET /api/rounds/:id/queries/:queryId/judgments`——指标数字 → query → pair → 判定行的回溯链路。返回该 query 在本轮的**完整召回列表**（rank 升序，含未完结对，其 final_grade/final_source 为 null）；final_grade/final_source 与指标端点完全同源（同一 resolveRoundGrades 解析）；judgments 列出该对的全部判定（含 resample 审计行，时间升序，judge_name 已解析，复用判定无判官为 null）；`resample` 块挂载该对在本轮的最新翻案记录（original_grade / regrade / overturned），无则 null
 - **前端**：轮次详情页新增指标报表卡（overall 三指标 + 分类/类型分桶 + 覆盖率条）与轮次对比卡（选择基线轮次 → 升降榜，行内可展开钻取面板查看商品级判定明细）
 
-### 默认参数表
+#### 默认参数表
 
 | 参数 | 端点 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -196,68 +264,126 @@ query,product_id,title,category,image_url,price,rank,attrs
 | `relevance_threshold` | metrics | `max(1, levels−2)` | Precision/MRR 的相关线，须小于 levels |
 | （compare 口径） | compare | 固定 exp + frequency + 默认阈值 | 保证跨轮可比，不开放参数 |
 
-## M6 功能清单
+### M6 功能清单
 
-搜索源接入：把"导文件建轮次"升级为"配一次连接器、建轮次自动抓召回"。抓取轮次与文件导入轮次同权进入标注闭环——复用检测、双人盲评、仲裁、指标报表全链路一致（与文件导入共用同一 `persistQueryResults` 落库语义）。
+搜索源接入：把"导文件建轮次"升级为"配一次连接器、建轮次自动抓召回"。抓取轮次与文件导入轮次同权进入标注闭环——复用检测、双人盲评、仲裁、指标报表全链路一致（与文件导入共用同一 `persistQueryResults` 落库语义）。连接器配置（模板变量 / 响应映射 / 凭证 / 连接测试）见[接入指南 · REST 搜索源连接器](#rest-搜索源连接器)。
 
 - **搜索源管理**：`POST/GET/PATCH/DELETE /api/projects/:id/search-sources`（tenant_admin / project_manager）——名称、类型（`generic` / `elasticsearch` / `solr`）、endpoint、`auth_config`、请求模板与响应映射；源被任一轮次引用时删除返回 409 `source_in_use`；`GET /api/search-source-templates` 返回三套预置模板（登录即可读，前端建源表单按类型预填）
-- **连接器配置**（`request_tpl` + `response_map`，建/改源时即经 zod 校验）：
-  - `request_tpl`：`method`（GET/POST）、`path`（拼在 endpoint 之后，变量值做 URL 路径编码，含 `?`/`#` 的查询文本不会逃逸出路径段）、`headers`、`query_params`（URLSearchParams 编码）、`body`（仅 POST）。占位符：`{{query}}`（原始查询文本）、`{{query_json}}`（JSON 转义、无外围引号——JSON body 必须用它，含 `"`/`\` 的查询不会破坏 body）、`{{size}}`（Top-N）、`{{offset}}`（恒 0，M6 不翻页）
-  - `response_map`：`items` 指向结果数组，`fields` 逐字段映射（`product_id` 必填，`title`/`category`/`image_url`/`price`/`attrs` 可选）。路径语法为**最小 JSONPath 子集**：`$` 根、`.key`、`[n]`、`[*]`（数组展开）、`['key']`；语法非法在建源时即 400，路径存在但取不到值一律为 null（`product_id` 为空的行跳过）。结果按 `product_id` 去重（保留首次出现），rank = 去重后序号；数字/布尔标量转字符串，对象/数组为 null
-  - 请求 10s 超时；错误分 `invalid_config` / `fetch_failed` / `http_error` / `invalid_json` / `mapping_error` 五类，错误消息中的凭证一律替换为 `[redacted]`
-- **连接测试**：`POST .../search-sources/:sid/test {query_text}` 用落库配置真实抓取一次——`{ok:true, count, sample:前3条}` 或 `{ok:false, error:{code, message}}`（两种结果均 HTTP 200）；消息已脱敏，原样透传
-- **凭证加密**：`auth_config: {type: none|header|query, name, value}`——header/query 类型的 value 以 AES-256-GCM 加密后落库（`enc:v1:<base64(iv)>:<base64(ct+tag)>`），主密钥来自 `CREDENTIAL_KEY`（32 字节 hex 64 字符或 base64 44 字符）；**未配置密钥时带凭证的写入 503 `encryption_not_configured`（fail-closed）**。API 响应永远只回脱敏值（`value: "••••"`，连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文，提供新值则重加密；抓取时内存解密——密钥与明文不落 D1、不落日志、不进错误消息
 - **建轮次自动抓取**：`POST /api/projects/:id/rounds` 带 `search_source_id`（可配 `top_n`，默认 20、上限 100）→ 轮次以 `collecting` 状态创建，为项目查询库每条 query 建一行 fetch_jobs 并投递一条队列消息（先行后消息，消费者永远不会看到无 job 行的消息）；查询库为空 409 `no_queries`（否则零 job 零消息的轮次会永远停在 collecting）；collecting 轮次拒绝文件导入与启动（均 409 `round_collecting`），两路数据不混轮
 - **队列拓扑与重试语义**：`search-fetch` 队列（wrangler.toml 声明 producer/consumer，max_batch_size 10、max_retries 3）。消费者逐消息：幂等跳过已决 job（at-least-once 投递不会重复落库）→ 解密凭证 → 连接器抓取 → 落快照与比对对 → 标记 success/failed（attempts+1，错误落 fetch_jobs.error、已脱敏）。**消息级（业务）失败 ack**——重试状态在 fetch_jobs 行而非队列重投；单 query 失败只影响自己（部分失败），attempts≥3 永久 failed。**系统性/基础设施异常（如 D1 故障）不 ack、走 `retry()` 队列重投**——瞬时故障由重投覆盖，重投时若 job 已决则仅补跑轮次收尾（复用检测 + 翻 draft），不会重复抓取。**轮次 pending job 清零时**消费者统一跑一次 M3 复用检测并把轮次翻回 `draft`（全部失败也会翻，失败在进度里可见）；`POST /api/rounds/:id/fetch/retry`（collecting/draft 可调用）把 failed job 与**超龄（10 分钟）pending 搁浅 job** 一并重置为 pending（attempts 归零、错误清空）并重投消息，轮次随之回到 collecting 直至再清零
 - **进度可见**：`GET /api/rounds/:id/progress` 新增 `fetch` 块（`total/pending/success/failed`；文件导入轮次恒为 null），复用统计沿用 M3 `reuse` 块——抓取轮次建完即可见 `reused`/`fresh_judged`/`invalidated_pending` 三分类
 - **前端**：搜索源管理页 `/projects/:id/search-sources`（模板预填的建源表单、连接测试、编辑/删除）；建轮次向导可选"搜索源 + Top-N"或沿用文件导入；轮次详情 collecting 期间轮询展示抓取进度（success/failed 计数）并提供失败重试入口
 
-### 部署注意（M6）
+#### 部署注意（M6）
 
 - 队列 `search-fetch` 需先创建（部署节第 3b 步），否则 wrangler deploy 会因绑定缺失失败
 - `CREDENTIAL_KEY` 用 `wrangler secret put` 配置（部署节第 3c 步），本地开发放 `packages/worker/.dev.vars`（模板见 `.dev.vars.example`）；轮换密钥会使存量密文不可解密（test 端点报 `credential_error`），需重新录入各源凭证
 
-## M7 功能清单
+### M7 功能清单
 
-LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM 先评、人机/双机两票汇合，一致零人力或省一半人力，分歧仍走匿名仲裁；配套多模型配置、故障 retry/fallback 与按模型黄金题校准。
+LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM 先评、人机/双机两票汇合，一致零人力或省一半人力，分歧仍走匿名仲裁；配套多模型配置、故障 retry/fallback 与按模型黄金题校准。判定模式 / Provider 配置 / Prompt 模板 / 校准工作流见[接入指南 · LLM 评分员](#llm-评分员)。
 
-- **判定模式与人力成本**：建轮次时经 `judging: { mode, llm_config_ids }` 选定（创建后不可改；无 judging 的存量轮次按 human 处理，自然等价）——
-  - `human`（默认）：每 pair 双人盲评（M2 既有语义）；
-  - `human_llm`（恰好 1 个 LLM 配置）：每 pair = 1 LLM 票 + 1 人票（pair 的 `human_votes_required=1`）——**人力成本较双人盲评省 50%**；两票一致即定稿（gold source=`human_llm`），分歧进仲裁；
-  - `llm_panel`（恰好 2 个不同 LLM 配置）：每 pair 两个模型各一票（正常态 `human_votes_required=0`，不派人工任务）——**一致即自动定稿（gold source=`llm`）、零人力**，分歧进仲裁；两票的 `llm_config_id` 与仲裁记录均落库，"哪个模型被推翻"可在数据层回溯。
-  - 配置校验：所有 id 须为本项目 enabled 配置（否则 400 `invalid_llm_config`）。
-- **两票汇合（人机同路径）**：`resolvePairVotes` 对人工提交与 LLM 队列消费者是同一条汇合逻辑——同分按票源定 gold source（human+human=`human`、llm+llm=`llm`、人机混合=`human_llm`）并走既有 `finalizePair` 版本化；异分进仲裁，仲裁终裁覆盖写下一版黄金标签（M2 语义不变）。指标终判解析优先级不变（仲裁 > 复用 > 两票一致）。
-- **LLM 配置管理**：`POST/GET/PATCH/DELETE /api/projects/:id/llm-configs`（写 PM/admin、读登录即可）+ `POST .../:cid/test` 真实试标一次（不落库；`{ok:true, grade, reason}` 或 `{ok:false, error:{code,message}}` 均 HTTP 200，错误消息已脱敏）。两种 provider：
-  - `openai_compatible`：`endpoint` 填 **base URL**（如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1`），调用时自动去尾斜杠拼 `/chat/completions`；`model` 示例 `gpt-4o-mini` / `deepseek-chat` / `qwen-plus`；`api_key` 可选（无鉴权的自建网关可留空）；请求 30s 超时（含 body 读取）。
-  - `workers_ai`：**零配置**（无需 endpoint/api_key，走 wrangler.toml `[ai]` 绑定）；`model` 填 Workers AI 模型名（如 `@cf/meta/llama-3.1-8b-instruct`）。
-  - `api_key` 复用 M6 凭证体系：AES-256-GCM 加密落库（`enc:v1:`），缺 `CREDENTIAL_KEY` 时带 key 写入 503 `encryption_not_configured`（fail-closed）；响应恒脱敏 `••••`（连密文都不出 Worker）；PATCH 省略/置空 value 保留旧密文、提供新值重加密（单向门：已存 key 不可清除只能覆盖）；被判定 / llm_jobs / 校准 run / 未完结轮次引用的配置删除 409 `config_in_use`——退休用 `enabled=false`。
-  - **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>"}`；解析容忍 markdown fence 与前后散文（取第一个 JSON 对象），grade 非整数/越界/非数字、reason 非字符串一律 `invalid_response`——**不写脏票**。
-- **Prompt 模板与版本留痕**：配置级 `prompt_template`（新建留空用系统默认中文模板）；PATCH 修改模板自动 `prompt_version+1`，改其他字段不动版本；`llm_jobs` 与校准 run 均快照当时的 prompt_version/model/prompt_template——历史票与校准结果可按版本回溯，在途消费不受后续 PATCH 影响。变量表：
+- **两票汇合（人机同路径）**：`resolvePairVotes` 对人工提交与 LLM 队列消费者是同一条汇合逻辑——同分按票源定 gold source（human+human=`human`、llm+llm=`llm`、人机混合=`human_llm`）并走既有 `finalizePair` 版本化；异分进仲裁，仲裁终裁覆盖写下一版黄金标签（M2 语义不变）。指标终判解析优先级不变（仲裁 > 复用 > 两票一致）
+- **队列拓扑**：`llm-annotate` 队列（max_batch_size 10、max_retries 3，与 search-fetch 并列；`[ai]` 绑定同文件声明）。三个入队钩子——结果导入（import-results）、搜索抓取轮次收尾、失效确认 rejudge——为轮次每个 pending pair × 每个启用配置建一条 `llm_jobs` 行（快照 prompt_version/model/prompt_template）+ 一条 `{kind:'pair'}` 消息（**行先于消息**；`(round, pair, config)` 唯一键去重，重复钩子不双投）。消费者语义与 M6 一致：业务失败（LLM 错误 / 配置被禁用或删除 / 凭证缺失 / 数据缺失）attempts+1 记 failed（错误脱敏）并 ack——**job 行即重试状态**；系统性异常（如 D1 故障）`message.retry()` 走队列重投；`MAX_LLM_ATTEMPTS=3` 仅守住被手工重置回 pending 且 attempts 已达上限的行，`annotate/retry` 会先把 attempts 重置为 0，正常重试不受旧次数阻塞；写票用条件 INSERT（pair 仍在 pending/rating、该配置尚无票且对应 job 仍是同代 pending），at-least-once 重投不重复出票；出票后与人工提交跑同一汇合。校准消息 `{kind:'golden'}` 同队列消费：每 active 黄金题一项，业务失败记项 failed，全部终态后 run 经守卫 UPDATE 恰好一次翻 done
+- **retry / fallback（故障语义）**：`POST /api/rounds/:id/annotate/retry` 把 failed 与超龄（10 分钟）pending 的 llm_jobs 重置重投（attempts 归零重计、错误清空；任意轮次状态可调；空集 `{retried:0}` 不报错；队列绑定缺失 503 先于任何重置——不会把 pair 搁浅成永不解决的 pending）。`POST .../annotate/fallback` 对"总票数不足 2 且已有 failed job"的 pair 按 `现有人票数 + (2 - 总票数)` 重算 `human_votes_required`（零票→2、一票 LLM→1、一票人工→2），保留已有票并按 pair 原子删除其全部 llm_jobs：部分或全部 LLM 故障都有人工完成路径，在途迟到结果不会写出第三票；幂等（二次 `{demoted:0}`）。`GET /api/rounds/:id/progress` 为 PM/admin 提供 `llm: {total,pending,success,failed} | null`（无 job 轮次为 null）；rater/arbitrator 响应不含 judging/llm 元数据
+- **黄金题校准（选型工作流）**：`POST .../llm-configs/:cid/calibrations` 对项目 active 黄金题库跑一轮（每题一项，快照 model + prompt_template + prompt_version，经同一 LLM 队列消费）；`POST /api/projects/:id/llm-calibrations/:rid/retry` 将 running run 的 failed 与超龄 10 分钟 pending items 重置重投（attempts=0、error=null；done run 409 `run_not_retryable`）；`GET /api/projects/:id/llm-calibrations[/:rid]` 列出各 run 的 total/done/correct/accuracy（run 列表最新在前）与逐题明细（query / 商品 / expected / llm / 对错 / 理由）。同配置有 running run 时 409 `calibration_running`（不同配置可并行）；无 active 黄金题 400 `no_golden_tasks`
+- **覆盖率五桶**：metrics 的 `coverage` 扩为五桶——`reused`（指纹/豁免复用）、`human_agreed`（双评一致）、`human_llm`（人机一致）、`llm`（双机一致）、`arbitration`，五桶之和 = `graded_pairs`；`resample_overturns` 仍为审计行。`gold_labels.source` 相应新增 `human_llm` / `llm` 两值（存量 `human` / `arbitration` 语义不变；`human_agreed` 仅是报表层桶名）
+- **前端**：项目新增 LLM 配置页（`/projects/:id/llm-configs`：配置 CRUD 与启停、测试对话框、校准发起与 runs 对比列表、错题红标明细弹窗）；建轮次向导新增"判定模式"步（三模式单选、配置下拉互斥、未校准模型提醒、轮次创建后模式锁定）；轮次详情新增 LLM 投票进度块与"重试失败 / 降级为双人"操作（降级有后果确认对话框）；覆盖率条改五桶展示
 
-  | 变量 | 内容 |
-  | --- | --- |
-  | `{{query}}` | 查询文本 |
-  | `{{title}}` / `{{category}}` / `{{price}}` | 商品标题 / 类目 / 价格（空值渲染为 ""） |
-  | `{{attrs}}` | 商品属性 JSON 串（无属性为 `null`） |
-  | `{{grading}}` | 按项目 levels（2–5）生成的中文评分量表（如 4 级："0=无关, 1=边缘相关, 2=相关, 3=完全相关"） |
-  | `{{max_grade}}` | levels−1（grade 上限，0 起） |
-- **队列拓扑**：`llm-annotate` 队列（max_batch_size 10、max_retries 3，与 search-fetch 并列；`[ai]` 绑定同文件声明）。三个入队钩子——结果导入（import-results）、搜索抓取轮次收尾、失效确认 rejudge——为轮次每个 pending pair × 每个启用配置建一条 `llm_jobs` 行（快照 prompt_version/model/prompt_template）+ 一条 `{kind:'pair'}` 消息（**行先于消息**；`(round, pair, config)` 唯一键去重，重复钩子不双投）。消费者语义与 M6 一致：业务失败（LLM 错误 / 配置被禁用或删除 / 凭证缺失 / 数据缺失）attempts+1 记 failed（错误脱敏）并 ack——**job 行即重试状态**；系统性异常（如 D1 故障）`message.retry()` 走队列重投；`MAX_LLM_ATTEMPTS=3` 仅守住被手工重置回 pending 且 attempts 已达上限的行，`annotate/retry` 会先把 attempts 重置为 0，正常重试不受旧次数阻塞；写票用条件 INSERT（pair 仍在 pending/rating、该配置尚无票且对应 job 仍是同代 pending），at-least-once 重投不重复出票；出票后与人工提交跑同一汇合。校准消息 `{kind:'golden'}` 同队列消费：每 active 黄金题一项，业务失败记项 failed，全部终态后 run 经守卫 UPDATE 恰好一次翻 done。
-- **retry / fallback（故障语义）**：`POST /api/rounds/:id/annotate/retry` 把 failed 与超龄（10 分钟）pending 的 llm_jobs 重置重投（attempts 归零重计、错误清空；任意轮次状态可调；空集 `{retried:0}` 不报错；队列绑定缺失 503 先于任何重置——不会把 pair 搁浅成永不解决的 pending）。`POST .../annotate/fallback` 对"总票数不足 2 且已有 failed job"的 pair 按 `现有人票数 + (2 - 总票数)` 重算 `human_votes_required`（零票→2、一票 LLM→1、一票人工→2），保留已有票并按 pair 原子删除其全部 llm_jobs：部分或全部 LLM 故障都有人工完成路径，在途迟到结果不会写出第三票；幂等（二次 `{demoted:0}`）。`GET /api/rounds/:id/progress` 为 PM/admin 提供 `llm: {total,pending,success,failed} | null`（无 job 轮次为 null）；rater/arbitrator 响应不含 judging/llm 元数据。
-- **黄金题校准（选型工作流）**：`POST .../llm-configs/:cid/calibrations` 对项目 active 黄金题库跑一轮（每题一项，快照 model + prompt_template + prompt_version，经同一 LLM 队列消费）；`POST /api/projects/:id/llm-calibrations/:rid/retry` 将 running run 的 failed 与超龄 10 分钟 pending items 重置重投（attempts=0、error=null；done run 409 `run_not_retryable`）；`GET /api/projects/:id/llm-calibrations[/:rid]` 列出各 run 的 total/done/correct/accuracy（run 列表最新在前）与逐题明细（query / 商品 / expected / llm / 对错 / 理由）。工作流：建黄金题库 → 各候选模型各跑一轮 → 对比 accuracy 与错题明细选型 → 再以选中配置建 human_llm / llm_panel 轮次。同配置有 running run 时 409 `calibration_running`（不同配置可并行）；无 active 黄金题 400 `no_golden_tasks`。
-- **覆盖率五桶**：metrics 的 `coverage` 扩为五桶——`reused`（指纹/豁免复用）、`human_agreed`（双评一致）、`human_llm`（人机一致）、`llm`（双机一致）、`arbitration`，五桶之和 = `graded_pairs`；`resample_overturns` 仍为审计行。`gold_labels.source` 相应新增 `human_llm` / `llm` 两值（存量 `human` / `arbitration` 语义不变；`human_agreed` 仅是报表层桶名）。
-- **前端**：项目新增 LLM 配置页（`/projects/:id/llm-configs`：配置 CRUD 与启停、测试对话框、校准发起与 runs 对比列表、错题红标明细弹窗）；建轮次向导新增"判定模式"步（三模式单选、配置下拉互斥、未校准模型提醒、轮次创建后模式锁定）；轮次详情新增 LLM 投票进度块与"重试失败 / 降级为双人"操作（降级有后果确认对话框）；覆盖率条改五桶展示。
-
-### 部署注意（M7）
+#### 部署注意（M7）
 
 - 队列 `llm-annotate` 需先创建（部署节第 3d 步），否则 wrangler deploy 会因绑定缺失失败
 - LLM `api_key` 与 M6 搜索源凭证共用 `CREDENTIAL_KEY`；轮换密钥同样会使存量 LLM 配置密文不可解密（test 端点报 `credential_error`），需重新录入各配置 key
 - Workers AI 走 wrangler.toml 的 `[ai]` 绑定，生产部署即可用；本地 `wrangler dev` 默认把 AI 绑定指向 remote（非交互环境需 `CLOUDFLARE_API_TOKEN`），`wrangler dev --local` 下 `env.AI` 不可用——workers_ai 配置的本地验证因此受限，`openai_compatible` 不受影响
 
+### M8 功能清单
+
+绩效、审计、导出与自愈：让评测团队的产出可度量、行为可审计、数据可带走。
+
+- **绩效报表**：`GET /api/projects/:id/performance?from=&to=&round_id=`（PM/admin）——标注员（完成量 / 日均完成 / 双人一致率 / 被仲裁推翻率 / 重评翻案率 / 黄金题准确率）、仲裁员（仲裁量 / 维持率）、LLM 评分员（判分量 / 被推翻率 / 与定稿一致率）三视角实时计算（不落缓存表）；率值分母为 0 输出 null；`GET .../performance.csv` 同参 CSV（UTF-8 BOM、三段分块、率值 3 位小数）。前端 `/projects/:id/performance`：时间范围 + 轮次筛选条、三排行榜、CSV 下载
+- **审计日志**：`audit_logs` 表 + 22 个动作埋点（判定/仲裁提交、失效处置、熔断、项目/搜索源/LLM 配置/黄金题/轮次/成员管理、导出、Cron 自愈）；best-effort 写入（审计失败不阻塞业务），detail 不含凭证、密码哈希等敏感值；`GET /api/projects/:id/audit-logs`（PM/admin，action/entity/时间过滤，每页 50）
+- **项目全量导出**：`GET /api/projects/:id/export`（PM/admin）→ tar.gz 同步生成（18 个实体各一个 JSONL + `manifest.json` 计数；>20MB 413 `export_too_large`）；**凭证字段导出密文原文**（导出包流转不泄明文，换实例需重录凭证）；导出写审计。`GET /api/projects/:id/labels.csv`（登录即可）——active 黄金标签六列 CSV（query_text / product_id / grade / source / version / updated_at）
+- **Cron 自愈**：每小时第 7 分触发（`crons = ["7 * * * *"]`）——领取超 24h 未答的 assignment 置 `expired` 并释放名额（pair 可被重新派发）；提交后崩溃楔住（assignment submitted 但无 judgment）的置回 `assigned` 让评分员重答；两扫描均写审计（detail 含计数），幂等可重入
+- **正确性修复**：仲裁 `pair_id` 部分唯一索引（并发仲裁幂等兜底）、重评判定部分唯一索引（并发重试不双写）、compare 自比 400、collecting 轮次无 retryable job 时 retry 端点补触发收尾、并发同意定稿恰一个金标版本（测试钉死）
+- **前端 UX 修复**：collecting 轮询连续失败 3 次自动停止（保留手动重试）、members 页路由级角色守卫（无权限 → 403 提示页）、判分快捷键提示按项目 levels 动态化、翻案/失效处置后报表与对比面板联动刷新、zod 校验失败统一 `{ error: "invalid_params", issues }` 错误包络
+
+## 架构总览
+
+Monorepo 两包：`packages/worker`（Hono API + 全部业务逻辑）与 `packages/web`（Vue 3 SPA，构建产物由 Worker 托管）。
+
+```
+┌────────────────────────── Cloudflare ──────────────────────────┐
+│                                                                │
+│  Workers (Hono，packages/worker)                               │
+│  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
+│  └── ASSETS        托管 packages/web/dist（Vue 3 SPA）          │
+│       │                                                        │
+│  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/worker/drizzle  │
+│  KV           ←── session（随机 256-bit token，7 天滑动过期）  │
+│  Queues       ←── search-fetch（M6：建轮次投递，消费者抓搜索源）│
+│               ←── llm-annotate（M7：LLM 预标注与校准投递消费） │
+│  Workers AI   ←── [ai] 绑定（M7：provider=workers_ai 的模型）  │
+│  Cron         ←── 每小时自愈（M8：assignment 回收 + 楔住恢复） │
+│                                                                │
+└────────────────────────────────────────────────────────────────┘
+
+packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
+  构建产物 → packages/web/dist → 由 Worker 静态托管，/api 走同源
+```
+
+- 单包全栈部署：前端 `vite build` 产物由 Worker 的 `[assets]` 托管，无独立静态站点。
+- 多租户行级隔离：所有业务表带 `tenant_id`，请求经中间件强制注入租户条件（自部署默认单租户）。
+- 认证：邮箱 + 密码（argon2id），session 存 KV；首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
+
+**状态机简述**：
+
+- 轮次：`draft → rating → done`；搜索源轮次先经 `collecting`（队列抓取中）再翻 `draft`；出现分歧仲裁时 `rating ↔ arbitrating`；done 轮次重评翻案回 `arbitrating` 再回 `done`
+- 比对对：`pending → rating → arbitration → finalized`；指纹变质的复用候选进 `invalidated` 失效确认队列（清空才能启动轮次）
+- 黄金标签：版本化（version 递增、每 (project, query, product) 至多一条 active），任何指标数字可回溯到判定明细
+
+### 技术栈与要求
+
+- Node.js >= 20（见 `.nvmrc`），pnpm 10
+- Cloudflare Workers + D1 + KV + Queues + Cron，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
+- Worker：Hono + Drizzle ORM + zod；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
+
+## 开发
+
+```bash
+# 首次（或重置 .wrangler/state 后）：应用本地 D1 迁移
+pnpm --filter worker exec wrangler d1 migrations apply DB --local
+
+# 终端 1：Worker API（Miniflare 本地运行 D1/KV/Queues）
+pnpm --filter worker dev        # http://localhost:8787
+
+# 终端 2：前端开发服务器（/api 代理到 8787）
+pnpm --filter web dev           # http://localhost:5173
+```
+
+常用命令：
+
+```bash
+pnpm -r test                    # 全部测试（worker 为 cloudflare vitest 池）
+pnpm --filter web build         # 前端构建到 packages/web/dist
+pnpm --filter worker exec drizzle-kit generate   # schema 变更后生成新迁移（drizzle/）
+```
+
+- 贡献流程与规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 设计文档与各里程碑实施计划：`docs/2026-11-25-search-relevance-evaluation-design.md`、`docs/superpowers/plans/`；打磨清单（backlog）见 `docs/backlog.md`。
+
+### 目录结构
+
+```
+packages/worker    Hono API，wrangler.toml、drizzle/ 迁移、cloudflare vitest 测试
+packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
+docs/              设计文档与各里程碑实施计划
+.github/workflows/ CI（test + build-web + tag 触发的 deploy）
+```
+
 ## 已知限制
 
-- 标注任务无过期重派机制，领取后长期未交会一直占用名额。
+- 标注任务领取后 24 小时内仍占用名额；超时未提交由每小时 Cron 标记为 expired 并释放给其他评分员。原评分员的 expired 行会保留，因此不会被重派同一 pair。
 - 单项目假设：标注台 / 仲裁台默认使用租户的第一个项目，暂无项目切换入口（API 已按项目隔离）。
-- 提交崩溃楔住：判分提交先原子置 assignment 为 submitted 再写 judgment，两步之间崩溃会使该 pair 永久差一份判定且无法重交，需人工恢复；自动恢复路径列为后续里程碑计划。
 - 仲裁 A/B 排序不持久化，同一案件刷新后 A/B 可能换位（盲仲裁的有意设计）。
 - 失效队列的上一快照查找是"最近同指纹快照"启发式，跨轮次复用同一商品时以最晚捕获者为准。
 - 熔断 action=alert 的触发事件不落独立表，QC 面板的 alerts 由作答记录按当前 breaker 配置重放推导；调整配置后历史事件的重放口径随之变化（suspend 记录不受影响）。
@@ -271,19 +397,17 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 - Element Plus 目前全量引入，未做按需加载优化。
 - 搜索抓取不翻页：`{{offset}}` 恒 0，只抓 Top-N 一页结果；需要更深召回时调大 `top_n`（上限 100）。
 - 响应映射是最小 JSONPath 子集（`.key` / `[n]` / `[*]` / `['key']`），不支持过滤器、递归下降、并集等完整语法；复杂响应结构需先用文件导入兜底或后续换映射库。
-- fetch job attempts≥3 即永久 failed：无死信队列、无自动告警，需人工 `fetch/retry` 复活（队列消费指标的 Cron 告警属 M8）。
+- fetch job attempts≥3 即永久 failed：无死信队列、无自动告警，需人工 `fetch/retry` 复活。
 - retry/建轮次"先行后消息"两步之间崩溃（或队列 max_retries 耗尽）会让 pending job 无消息可消费、轮次停在 collecting——**已有救回通道**：`POST /api/rounds/:id/fetch/retry` 会把 updated_at 超过 10 分钟的 pending job 视为搁浅并连同 failed job 一起重置重投（正常消费秒级完成，10 分钟未完成即视为搁浅）；系统性异常（如 D1 故障）则由消费者对消息 `retry()` 走队列重投覆盖。残余窗口仅剩"10 分钟超龄判定前"的等待时间。
 - collecting 轮次与文件导入互斥（import/start 均 409）：想混合两路数据需等抓取完成后另建轮次。
 - LLM 入队只挂在三个钩子时点（结果导入 / 抓取收尾 / 失效 rejudge）：钩子之后才创建或启用的 LLM 配置不会给存量 pending pair 补票（rejudge 会重新入队），需要时请另建轮次。
 - Workers AI 本地 dev 限制（见"部署注意（M7）"）：本地开发与走查请用 `openai_compatible` 配置。
 - LLM 票暂无 Kappa / 一致率统计：QC 面板双人一致率仍只按双人 initial 判定计算；human_llm 的人机一致率、llm_panel 的双机一致率留待后续版本。
-- human_llm 轮次的 pair 只有 1 个人工名额：标注员领取后长期不交会占满该 pair 的人工票（既有"assignment 无过期重派"限制在 hvr=1 下的形态；fallback 不回收已领取但未提交的人工作业）。
+- human_llm 轮次的 pair 只有 1 个人工名额：标注员领取后长期不交会占满该 pair 的人工票（既有"assignment 无过期重派"限制在 hvr=1 下的形态；fallback 不回收已领取但未提交的人工作业；M8 Cron 回收超 24h 领取后此窗口收敛为 24h）。
+- 项目全量导出为同步生成：单项目数据量超过 20MB（gzip 前）返回 413 `export_too_large`；异步导出（R2 暂存 + 下载链接）列入后续版本。
 
-## 目录结构
+## License
 
-```
-packages/worker    Hono API，wrangler.toml、drizzle/ 迁移、cloudflare vitest 测试
-packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
-docs/              设计文档
-.github/workflows/ CI（test + build-web + tag 触发的 deploy）
-```
+本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布，全文见 [LICENSE](LICENSE)。Copyright (c) 2026 RelevanceEvaluation contributors。
+
+本项目同时提供商业双许可：如果你希望在不适用 AGPL-3.0 条款的场景（如闭源商业产品）中使用本项目，请联系项目维护者获取商业授权。贡献者协议见 [CONTRIBUTING.md](CONTRIBUTING.md)。

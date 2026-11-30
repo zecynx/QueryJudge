@@ -218,6 +218,21 @@ describe("project CRUD with tenant scoping", () => {
     expect(await after.json()).toEqual({ error: "not_found" });
   });
 
+  it("answers a zod-invalid body with the unified invalid_params envelope", async () => {
+    // M8: zod validation failures speak the global `{ error }` shape
+    // (`{ error: "invalid_params", issues }`), not `{ success: false }`.
+    const res = await fetchProjects("", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: 42 }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: unknown[] };
+    expect(body.error).toBe("invalid_params");
+    expect(Array.isArray(body.issues)).toBe(true);
+    expect(body.issues.length).toBeGreaterThan(0);
+  });
+
   it("deletes a project and its project-scoped memberships atomically", async () => {
     const created = await fetchProjects("", {
       method: "POST",

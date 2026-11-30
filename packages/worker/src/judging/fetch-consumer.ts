@@ -169,8 +169,12 @@ async function markJob(
  *  and release the round from collecting to draft. Safe to call after every
  *  message: re-runs before completion see pending > 0 and return
  *  immediately; on an already-draft round (e.g. a redelivered message) it
- *  is a cheap no-op. */
-async function finalizeRoundIfComplete(
+ *  is a cheap no-op.
+ *
+ *  Exported for the fetch/retry endpoint's endgame rescue: a round stuck
+ *  collecting with every job resolved has no retryable job to redispatch,
+ *  so the endpoint re-runs this finalize directly (M6 final-review item). */
+export async function finalizeRoundIfComplete(
   db: Db,
   env: Env,
   roundId: string,

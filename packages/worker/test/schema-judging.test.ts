@@ -346,6 +346,131 @@ describe("judging schema", () => {
     await expect(insertGold(0)).resolves.toBeDefined();
   });
 
+  it("enforces partial unique index on arbitrations (active = 1 only)", async () => {
+    const { userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+
+    const insertArbitration = (active: number) =>
+      db.insert(arbitrations).values({
+        id: crypto.randomUUID(),
+        pairId,
+        arbitratorId: userId,
+        grade: 3,
+        reason: "override",
+        overruledAssignmentIds: "[]",
+        active,
+      });
+
+    // Two ACTIVE rulings for the same pair must fail — this is the
+    // concurrency backstop that turns two racing arbitration submits into
+    // one winner instead of duplicate committed rulings.
+    await insertArbitration(1);
+    await expect(insertArbitration(1)).rejects.toThrow();
+
+    // A closed (overturned) episode + a fresh active one is allowed, so a
+    // re-arbitration after a resample overturn can write its own row.
+    await expect(insertArbitration(0)).resolves.toBeDefined();
+
+    // Multiple inactive (historical) rows for the same pair are allowed.
+    await expect(insertArbitration(0)).resolves.toBeDefined();
+  });
+
+  it("enforces partial unique index on judgments (one resample judgment per assignment)", async () => {
+    const { tenantId, userId, projectId } = await seedScope();
+    const queryId = crypto.randomUUID();
+    await db
+      .insert(queries)
+      .values({ id: queryId, projectId, text: "q", hash: "h" });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({ id: roundId, projectId, name: "R" });
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId,
+      productId: "p1",
+      title: "T",
+      fingerprint: "fp",
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId,
+      productId: "p1",
+      snapshotId,
+      rank: 1,
+    });
+    const assignmentId = crypto.randomUUID();
+    await db.insert(assignments).values({ id: assignmentId, pairId, userId, seq: 1 });
+
+    const insertResample = (assignment: string | null) =>
+      db.insert(judgments).values({
+        id: crypto.randomUUID(),
+        pairId,
+        assignmentId: assignment,
+        source: "resample",
+        grade: 2,
+        judgeId: userId,
+      });
+
+    // A second resample judgment for the SAME assignment must fail — the
+    // concurrent-retry backstop.
+    await insertResample(assignmentId);
+    await expect(insertResample(assignmentId)).rejects.toThrow();
+
+    // A different assignment (a later re-resample, necessarily by a
+    // different rater — one assignment per pair per user) is allowed.
+    const otherUserId = crypto.randomUUID();
+    await db.insert(users).values({
+      id: otherUserId,
+      tenantId,
+      email: `${otherUserId}@example.com`,
+      name: "R2",
+      passwordHash: "hash",
+    });
+    const otherAssignmentId = crypto.randomUUID();
+    await db
+      .insert(assignments)
+      .values({ id: otherAssignmentId, pairId, userId: otherUserId, seq: 2 });
+    await expect(insertResample(otherAssignmentId)).resolves.toBeDefined();
+
+    // Non-resample sources are not constrained by this index.
+    await expect(
+      db.insert(judgments).values({
+        id: crypto.randomUUID(),
+        pairId,
+        assignmentId,
+        source: "human",
+        grade: 2,
+        judgeId: userId,
+      }),
+    ).resolves.toBeDefined();
+  });
+
   it("rejects product_snapshot without a title", async () => {
     const { projectId } = await seedScope();
     const snapshotId = crypto.randomUUID();

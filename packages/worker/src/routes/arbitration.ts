@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   arbitrations,
@@ -33,6 +34,7 @@ async function loadPairContext(db: Db, pairId: string, tenantId: string) {
     .select({
       pair: pairs,
       roundId: evalRounds.id,
+      projectId: projects.id,
       gradingConfig: projects.gradingConfig,
     })
     .from(pairs)
@@ -61,6 +63,24 @@ async function loadVoteJudgments(db: Db, pairId: string) {
     // sees exactly the first two ballots that resolved the pair.
     .orderBy(asc(judgments.createdAt), asc(judgments.id))
     .limit(2);
+}
+
+/** True when `err` is the D1 unique-constraint rejection from the
+ *  arbitrations partial unique index — i.e. a concurrent submit committed
+ *  the pair's active ruling first. Drizzle wraps D1 errors as "Failed
+ *  query: ..." with the real message in the cause chain, so walk it. */
+function isActiveArbitrationConflict(err: unknown): boolean {
+  const messages: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error) {
+    messages.push(current.message);
+    current = current.cause;
+  }
+  const text = messages.join("\n");
+  return (
+    text.includes("UNIQUE constraint failed") &&
+    text.includes("arbitrations.pair_id")
+  );
 }
 
 /** Fisher–Yates shuffle; the A/B order is deliberately NOT persisted, so
@@ -244,25 +264,37 @@ app.post(
       .map((j) => j.assignmentId)
       .filter((id): id is string => id !== null);
 
-    await db.batch([
-      db.insert(arbitrations).values({
-        id: crypto.randomUUID(),
-        pairId,
-        arbitratorId: userId,
-        grade,
-        reason,
-        overruledAssignmentIds: JSON.stringify(overruled),
-      }),
-      db.insert(judgments).values({
-        id: crypto.randomUUID(),
-        pairId,
-        assignmentId: null,
-        source: "arbitration",
-        grade,
-        reason,
-        judgeId: userId,
-      }),
-    ]);
+    const arbitrationId = crypto.randomUUID();
+    try {
+      await db.batch([
+        db.insert(arbitrations).values({
+          id: arbitrationId,
+          pairId,
+          arbitratorId: userId,
+          grade,
+          reason,
+          overruledAssignmentIds: JSON.stringify(overruled),
+        }),
+        db.insert(judgments).values({
+          id: crypto.randomUUID(),
+          pairId,
+          assignmentId: null,
+          source: "arbitration",
+          grade,
+          reason,
+          judgeId: userId,
+        }),
+      ]);
+    } catch (error) {
+      // A concurrent submit won the race and committed the pair's active
+      // ruling first: the partial unique index rejected this whole batch
+      // (arbitration row AND judgment roll back together). Answer with the
+      // established duplicate-submit contract instead of a bare 500.
+      if (isActiveArbitrationConflict(error)) {
+        return c.json({ error: "not_arbitration" }, 409);
+      }
+      throw error;
+    }
 
     const finalization = await finalizePair(db, pairId, grade, "arbitration");
     if (finalization.alreadyFinalized) {
@@ -272,6 +304,15 @@ app.post(
       return c.json({ error: "not_arbitration" }, 409);
     }
     await syncRoundStatus(db, ctx.roundId);
+    await auditLog(db, {
+      tenantId,
+      projectId: ctx.projectId,
+      userId,
+      action: "arbitration.submit",
+      entity: "arbitration",
+      entityId: arbitrationId,
+      detail: { pair_id: pairId, grade },
+    });
     return c.json({ result: "arbitrated" });
   },
 );

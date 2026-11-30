@@ -1,7 +1,8 @@
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { memberships, projects } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -115,6 +116,16 @@ app.patch(
     if (body.qcConfig !== undefined) patch.qcConfig = JSON.stringify(body.qcConfig);
 
     await db.update(projects).set(patch).where(eq(projects.id, id));
+
+    await auditLog(db, {
+      tenantId,
+      projectId: id,
+      userId: c.get("session").userId,
+      action: "project.update",
+      entity: "project",
+      entityId: id,
+      detail: { fields: Object.keys(body) },
+    });
 
     const rows = await db.select().from(projects).where(eq(projects.id, id));
     return c.json(serialize(rows[0]));

@@ -46,6 +46,10 @@ const imageFailed = ref(false);
 const gradeOptions = computed(() => Array.from({ length: props.levels }, (_, i) => i));
 const attrs = computed(() => Object.entries(props.product?.attrs ?? {}));
 
+/** Highest selectable grade for the keyboard hint; falls back to the
+ *  conventional 4-level scale when a caller has no levels data. */
+const gradeHintMax = computed(() => Math.max((props.levels || 4) - 1, 0));
+
 /** Local interception of the low-grade-reason rule; the request is never
  * sent without a reason when one is required. */
 const reasonMissing = computed(
@@ -97,7 +101,7 @@ function onKeydown(e: KeyboardEvent): void {
     return;
   }
   if (isEditableTarget(e.target)) return;
-  if (e.key >= "0" && e.key <= "3") {
+  if (e.key >= "0" && e.key <= "9") {
     const grade = Number(e.key);
     if (grade < props.levels) selectGrade(grade);
   }
@@ -187,7 +191,7 @@ onBeforeUnmount(() => {
         {{ gradeLabel(grade) }}
       </el-button>
     </div>
-    <div class="grade-hint">{{ t("page.rating.gradeHint") }}</div>
+    <div class="grade-hint">{{ t("page.rating.gradeHint", { max: gradeHintMax }) }}</div>
 
     <template v-if="selectedGrade !== null && reasonRequired(selectedGrade)">
       <div class="reason-label">{{ reasonLabel }}</div>

@@ -343,6 +343,53 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
     });
   });
 
+  it("handles two concurrent agreeing submissions without a 500 and writes exactly one gold label", async () => {
+    // M2 backlog: concurrent finalization of the same pair used to race past
+    // the active-label read and collide on gold_labels_active_key_unique,
+    // surfacing a bare D1 500. The M7 finalize claim guard serializes the
+    // race (one winner writes the label, the loser returns alreadyFinalized),
+    // so both submissions now succeed and exactly one label version exists.
+    const { roundId, pairId, assignmentA, assignmentB } = await makePair(
+      "p-concurrent-agree",
+      true,
+    );
+
+    const [resA, resB] = await Promise.all([
+      submit(cookieA, assignmentA, { grade: 3 }),
+      submit(cookieB, assignmentB, { grade: 3 }),
+    ]);
+
+    // Neither submission may surface a bare D1 500; both are accepted (one
+    // may record while the other agrees, or both agree — either is correct).
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    const results = [await resA.json(), await resB.json()];
+    for (const body of results) {
+      expect(["recorded", "agreed"]).toContain((body as { result: string }).result);
+    }
+
+    // The pair finalized exactly once: one active version-1 gold label.
+    expect((await pairRow(pairId)).status).toBe("finalized");
+    const labels = await db
+      .select()
+      .from(goldLabels)
+      .where(
+        and(
+          eq(goldLabels.projectId, projectId),
+          eq(goldLabels.queryId, queryId),
+          eq(goldLabels.productId, "p-concurrent-agree"),
+        ),
+      );
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, version: 1, active: 1 });
+
+    const rounds = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(rounds[0].status).toBe("done");
+  });
+
   it("sends a disagreeing pair to arbitration and moves a fully-disputed round to arbitrating", async () => {
     // The round's only pair: once it hits arbitration, nothing remains open.
     const { roundId, pairId, assignmentA, assignmentB } = await makePair("p-split", true);

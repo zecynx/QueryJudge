@@ -1,0 +1,68 @@
+# Changelog
+
+本项目的所有重要变更都记录在此文件。
+
+格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
+
+## [1.0.0] - 2026-11-30
+
+首个正式发布。从系统骨架到判定闭环、增量复用、三层质控、指标报表、搜索源接入、LLM 评分员、绩效审计导出的完整里程碑汇总。
+
+### M1 · 系统骨架
+
+- Monorepo（`packages/worker` Hono API + `packages/web` Vue 3 SPA），Cloudflare Workers + D1 + KV 单包全栈部署
+- 自建认证：argon2id 密码哈希、KV session（7 天滑动过期）、首个注册用户自动成为租户管理员、此后邀请制
+- 租户/项目/成员管理：全业务表 `tenant_id` 行级隔离，角色门禁（tenant_admin / project_manager / rater / arbitrator）
+- tag 触发的 CI/CD 部署流水线（测试 → 前端构建 → `wrangler deploy`）
+
+### M2 · 判定闭环
+
+- 查询/结果 CSV、JSONL 导入（规范化文本哈希去重、幂等比对对落库）
+- 轮次生命周期（draft → rating → done）与双人盲评原子派发（判分 0–3、低分理由必填）
+- 分歧盲仲裁：A/B 匿名随机排序、不能仲裁自己判过的对、理由必填
+- 黄金标签版本化：finalizePair 原子落库、version 递增、每 (project, query, product) 至多一条 active 标签
+- 标注台 / 仲裁台 / 轮次详情前端
+
+### M3 · 增量复用
+
+- 黄金标签指纹复用：快照指纹一致即自动复用定稿（`reuse_flag=1`），零人力、不产生新标签版本
+- 失效确认队列：指纹变质 pair 入队暂存旧判分，批量 rejudge / 豁免处置，队列清空才能启动轮次
+- 复用率统计三分类（reused / fresh_judged / invalidated_pending）
+- 下架语义：本轮缺席商品不动历史标签、不参与统计
+
+### M4 · 质量控制
+
+- 黄金题库（手动录入 / 从完结比对对收录）与准入考试（合格才能取题，admin/PM 不豁免）
+- 任务内混入黄金题 + 熔断（alert / suspend 两档，最近连续全错或窗口正确率过低触发）
+- 双人一致率与 Cohen's Kappa QC 面板
+- 抽样重评与翻案回流：done 轮次抽样派给未参与者重评，翻案回仲裁写下一版黄金标签
+
+### M5 · 指标报表
+
+- 轮次 NDCG@k / Precision@k / MRR@k 实时计算，overall + by_category + by_query_type 三层聚合
+- 版本对比升降榜：固定口径逐 query delta，单侧缺席为 null 不 coerce
+- 钻取追溯：指标数字 → query → pair → 判定明细全链路可回溯
+- 覆盖率分桶（reused / human_agreed / arbitration + resample 翻案审计行）
+
+### M6 · 搜索源接入
+
+- 通用 REST 连接器 + generic / Elasticsearch / Solr 三套预置模板（请求模板占位符 + 最小 JSONPath 子集响应映射）
+- 凭证 AES-256-GCM 加密落库（`CREDENTIAL_KEY`，缺钥 fail-closed），API 响应恒脱敏
+- 建轮次经 `search-fetch` 队列自动抓取召回：业务失败行级重试、系统性异常队列重投、搁浅 job 超时救回
+- 连接测试端点与抓取进度可见（fetch 块 + 复用三分类）
+
+### M7 · LLM 评分员
+
+- 多 LLM 配置：OpenAI 兼容（base URL 自动拼 `/chat/completions`）与 Workers AI（零配置 `[ai]` 绑定）两 provider，api_key 加密落库
+- 判定模式三选：human（双人盲评）/ human_llm（1 人 + 1 机，省一半人力）/ llm_panel（双机一致零人力），分歧仍走匿名仲裁
+- 故障语义：annotate/retry 重置重投、annotate/fallback 降级为双人（部分或全部 LLM 故障都有人工完成路径）
+- 按模型黄金题校准（选型工作流）与覆盖率五桶、prompt 模板版本留痕
+
+### M8 · 绩效 · 审计 · 导出 · 发布打磨
+
+- 绩效报表：标注员 / 仲裁员 / LLM 评分员三视角绩效指标（完成量、一致率、推翻率、维持率等 11 项）+ CSV 导出，前端排行榜页
+- 审计日志：22 个动作埋点全覆盖（判定/仲裁/失效/熔断/配置/轮次/成员/导出/Cron），best-effort 不阻塞业务，查询端点带过滤分页
+- 项目全量导出：tar.gz（18 实体 JSONL + manifest，凭证导出密文原文）与权威标签 CSV
+- Cron 自愈：每小时回收超 24h 未答 assignment、恢复提交崩溃楔住的 pair
+- backlog 分诊修复：仲裁/重评唯一索引、compare 自比 400、collecting 轮询收敛、members 路由守卫、zod 错误包络统一等
+- 发布门面：AGPL-3.0 LICENSE、README 重组（快速开始/部署/接入指南）、CONTRIBUTING（含双许可 CLA 声明）

@@ -194,6 +194,31 @@ export const llmCalibrationItems = sqliteTable(
   ],
 );
 
+// M8: append-only audit trail (§11). One row per auditable action; detail is
+// a JSON blob of non-sensitive metadata (never credentials or passwords).
+// Deliberately NO foreign keys: audit rows must survive the deletion of the
+// entities they describe, and must never block a business delete.
+export const auditLogs = sqliteTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id").notNull(),
+    // Null for tenant-level actions (member management).
+    projectId: text("project_id"),
+    // Null for system actions (e.g. the hourly cron recovery).
+    userId: text("user_id"),
+    action: text("action").notNull(),
+    entity: text("entity").notNull(),
+    entityId: text("entity_id"),
+    detail: text("detail"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("audit_logs_tenant_id_created_at_idx").on(t.tenantId, t.createdAt),
+    index("audit_logs_project_id_created_at_idx").on(t.projectId, t.createdAt),
+  ],
+);
+
 export * from "./schema-judging";
 
 // Referenced in a lazy `.references(() => …)` callback above; importing from

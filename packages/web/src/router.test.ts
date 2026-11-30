@@ -6,7 +6,7 @@ vi.mock("./api/client", () => ({
 }));
 
 import { api } from "./api/client";
-import { requireAuthGuard } from "./router";
+import { requireAuthGuard, router } from "./router";
 import { useAuthStore } from "./stores/auth";
 
 const apiMock = vi.mocked(api);
@@ -77,5 +77,49 @@ describe("requireAuthGuard", () => {
     await store.login("a@b.com", "password123");
 
     await expect(requireAuthGuard(to("/projects"), {} as never, {} as never)).resolves.toBe(true);
+  });
+
+  it("redirects to /403 when the route requires a role the user lacks", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const members = {
+      path: "/members",
+      fullPath: "/members",
+      meta: { roles: ["tenant_admin"] },
+    } as never;
+    await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
+
+  it("redirects raters away from the performance route", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const path = "/projects/project-1/performance";
+    const performance = {
+      path,
+      fullPath: path,
+      meta: router.resolve(path).meta,
+    } as never;
+    await expect(requireAuthGuard(performance, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
+
+  it("allows a role-gated route when the user has a required role", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["tenant_admin"] },
+    });
+
+    const members = {
+      path: "/members",
+      fullPath: "/members",
+      meta: { roles: ["tenant_admin"] },
+    } as never;
+    await expect(requireAuthGuard(members, {} as never, {} as never)).resolves.toBe(true);
   });
 });

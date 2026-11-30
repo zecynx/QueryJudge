@@ -9,10 +9,13 @@ import {
   queue as llmAnnotateQueue,
   type LlmMessageBody,
 } from "./llm/annotate-consumer";
+import { runHourlyRecovery } from "./judging/recovery";
 import { setupState } from "./db/schema";
 import authRoutes from "./routes/auth";
 import arbitrationRoutes from "./routes/arbitration";
+import auditRoutes from "./routes/audit";
 import examRoutes from "./routes/exam";
+import exportRoutes from "./routes/export";
 import goldenRoutes from "./routes/golden";
 import invalidationsRoutes from "./routes/invalidations";
 import judgmentsRoutes from "./routes/judgments";
@@ -20,6 +23,7 @@ import llmConfigsRoutes from "./routes/llm-configs";
 import llmCalibrationsRoutes from "./routes/llm-calibrations";
 import membersRoutes from "./routes/members";
 import metricsRoutes from "./routes/metrics";
+import performanceRoutes from "./routes/performance";
 import projectsRoutes from "./routes/projects";
 import qcRoutes from "./routes/qc";
 import queriesRoutes from "./routes/queries";
@@ -58,12 +62,15 @@ app.route("/api/projects/:id/llm-calibrations", llmCalibrationsRoutes);
 app.route("/api", roundsRoutes);
 app.route("/api", qcRoutes);
 app.route("/api", metricsRoutes);
+app.route("/api", performanceRoutes);
 app.route("/api", resampleRoutes);
 app.route("/api", invalidationsRoutes);
 app.route("/api", tasksRoutes);
 app.route("/api", judgmentsRoutes);
 app.route("/api", examRoutes);
 app.route("/api", arbitrationRoutes);
+app.route("/api", auditRoutes);
+app.route("/api", exportRoutes);
 
 // M6/M7: queue consumers live outside the Hono app — Workers dispatch queue
 // events to the exported `queue` handler, which routes by queue name.
@@ -88,5 +95,13 @@ export default {
     for (const message of batch.messages) {
       message.ack();
     }
+  },
+  // M8: hourly self-healing sweep (wrangler.toml [triggers]). Reclaims
+  // assignments left unanswered past their TTL and unwedges pairs stuck at
+  // 'submitted' without a judgment. The cron carries no tenant context, so
+  // runHourlyRecovery scans table-wide and attributes audit rows per
+  // project. waitUntil keeps the isolate alive until the sweep finishes.
+  scheduled: async (_event, env, ctx) => {
+    ctx.waitUntil(runHourlyRecovery(createDb(env), new Date()));
   },
 } satisfies ExportedHandler<Env>;

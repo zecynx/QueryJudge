@@ -980,6 +980,29 @@ describe("POST /api/rounds/:id/fetch/retry", () => {
     expect(await roundStatus(seed.roundId)).toBe("collecting");
   });
 
+  it("rescues a round stuck collecting with every job resolved: nothing to redispatch, so the finalize runs", async () => {
+    const seed = await seedRound({ queryTexts: ["coffee maker"] });
+    const admin = await makeCookie(seed.tenantId, "project_manager");
+    // Endgame: the job resolved (success) but the round's finalize never ran
+    // (a systemic failure outlived the queue's retries) — the round is stuck
+    // collecting with zero pending/failed jobs, so there is nothing to
+    // redispatch. The retry endpoint is the rescue path: it must re-run the
+    // finalize instead of leaving the round stranded.
+    const jobs = await jobsOf(seed.roundId);
+    await db
+      .update(fetchJobs)
+      .set({ status: "success", attempts: 1, error: null })
+      .where(eq(fetchJobs.id, jobs[0].id));
+    expect(await roundStatus(seed.roundId)).toBe("collecting");
+
+    const res = await postRetry(seed.roundId, admin);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ retried: 0 });
+
+    // The re-run finalize released the round to draft.
+    expect(await roundStatus(seed.roundId)).toBe("draft");
+  });
+
   it("rejects rounds that are not collecting/draft (409 round_not_retryable)", async () => {
     const seed = await seedRound({ queryTexts: ["coffee maker"] });
     const admin = await makeCookie(seed.tenantId, "tenant_admin");

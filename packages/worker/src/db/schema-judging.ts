@@ -201,22 +201,52 @@ export const judgments = sqliteTable(
     llmConfigId: text("llm_config_id").references(() => llmConfigs.id),
     createdAt: createdAt(),
   },
-  (t) => [index("judgments_pair_id_idx").on(t.pairId)],
+  (t) => [
+    index("judgments_pair_id_idx").on(t.pairId),
+    // M8: at most one resample judgment per assignment. The resample
+    // recovery path (submitResample) checks for an existing judgment OUTSIDE
+    // the write batch, so two concurrent retries of a crashed claim could
+    // both pass the check and double-write. This partial unique index is the
+    // backstop: the second batch violates it and rolls back atomically
+    // (taking the duplicate resample_records row with it). It is scoped to
+    // the assignment — NOT to resample_records.pair_id — because a pair may
+    // legitimately be resampled again later (a fresh assignment → a fresh
+    // record), so a pair-level unique index would break re-resampling.
+    uniqueIndex("judgments_assignment_id_resample_unique")
+      .on(t.assignmentId)
+      .where(sql`source = 'resample' AND assignment_id IS NOT NULL`),
+  ],
 );
 
-export const arbitrations = sqliteTable("arbitrations", {
-  id: text("id").primaryKey(),
-  pairId: text("pair_id")
-    .notNull()
-    .references(() => pairs.id),
-  arbitratorId: text("arbitrator_id")
-    .notNull()
-    .references(() => users.id),
-  grade: integer("grade").notNull(),
-  reason: text("reason").notNull(),
-  overruledAssignmentIds: text("overruled_assignment_ids").notNull(),
-  createdAt: createdAt(),
-});
+export const arbitrations = sqliteTable(
+  "arbitrations",
+  {
+    id: text("id").primaryKey(),
+    pairId: text("pair_id")
+      .notNull()
+      .references(() => pairs.id),
+    arbitratorId: text("arbitrator_id")
+      .notNull()
+      .references(() => users.id),
+    grade: integer("grade").notNull(),
+    reason: text("reason").notNull(),
+    overruledAssignmentIds: text("overruled_assignment_ids").notNull(),
+    // M8: at most one ACTIVE ruling per pair (partial unique index below),
+    // the concurrency backstop for two racing arbitration submits. A
+    // resample overturn closes the pair's current arbitration episode
+    // (active = 0) so a later re-arbitration writes a fresh active row —
+    // historical rulings are kept for audit, never rewritten.
+    active: integer("active").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Partial unique index: at most one ACTIVE arbitration per pair_id;
+    // inactive (closed-episode) rows may share the key.
+    uniqueIndex("arbitrations_pair_id_active_unique")
+      .on(t.pairId)
+      .where(sql`active = 1`),
+  ],
+);
 
 export const goldLabels = sqliteTable(
   "gold_labels",

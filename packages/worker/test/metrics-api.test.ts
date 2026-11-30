@@ -970,6 +970,15 @@ describe("GET /api/rounds/:a/compare/:b", () => {
     }
   });
 
+  it("rejects comparing a round with itself with 400 invalid_params", async () => {
+    const res = await fetchCompare(cmpRoundAId, cmpRoundAId, pmCookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "invalid_params",
+      detail: "cannot compare a round with itself",
+    });
+  });
+
   it("returns 404 for cross-project rounds, cross-tenant callers, or unknown ids", async () => {
     // mainRoundId lives in project metrics-main, cmpRoundAId in metrics-compare.
     const crossProject = await fetchCompare(mainRoundId, cmpRoundAId, pmCookie);

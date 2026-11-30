@@ -1,8 +1,9 @@
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { memberships, projects, users } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -162,6 +163,17 @@ members.post(
       throw err;
     }
 
+    // Tenant-level action (project_id stays null); the initial password is
+    // never audited.
+    await auditLog(db, {
+      tenantId,
+      userId: c.get("session").userId,
+      action: "member.invite",
+      entity: "user",
+      entityId: userId,
+      detail: { email, role, ...(projectId !== undefined ? { project_id: projectId } : {}) },
+    });
+
     return c.json(
       {
         user: { id: userId, email, name, status: "active", roles: [role] },
@@ -278,6 +290,15 @@ members.post("/:id/reset-password", requireRole("tenant_admin"), async (c) => {
     .update(users)
     .set({ passwordHash: await hashPassword(initialPassword) })
     .where(eq(users.id, id));
+
+  // The new password is never audited.
+  await auditLog(db, {
+    tenantId,
+    userId: c.get("session").userId,
+    action: "member.reset_password",
+    entity: "user",
+    entityId: id,
+  });
 
   return c.json({ initialPassword });
 });

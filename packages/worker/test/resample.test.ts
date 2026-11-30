@@ -665,6 +665,54 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     expect(records).toHaveLength(1);
   });
 
+  it("stays consistent under concurrent recovery retries of a crashed resample claim", async () => {
+    const ctx = await makeProject("Resample Concurrent Recovery");
+    const a = await makeRater("rcr-a", ctx.projectId);
+    const b = await makeRater("rcr-b", ctx.projectId);
+    const c = await makeRater("rcr-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId);
+    const { pairId } = await finalizePairViaApi(ctx, roundId, "rcr1", 1, a, b);
+
+    await triggerResample(roundId);
+    const created = await resampleAssignmentsForRound(roundId);
+    expect(created).toHaveLength(1);
+    const assignmentId = created[0].id;
+
+    // Simulate the crashed first attempt: the assignment was claimed
+    // (status='submitted') but the atomic write batch never committed, so
+    // there is no judgment and no record. Both concurrent retries below
+    // observe this exact state and resume it (the existence check is outside
+    // the batch, so without a guard both can pass it).
+    await db
+      .update(assignments)
+      .set({ status: "submitted", submittedAt: new Date() })
+      .where(eq(assignments.id, assignmentId));
+
+    const [r1, r2] = await Promise.all([
+      submitGrade(c.cookie, assignmentId, { grade: 1, reason: "completely irrelevant" }),
+      submitGrade(c.cookie, assignmentId, { grade: 1, reason: "completely irrelevant" }),
+    ]);
+
+    // Exactly one resume succeeds and the loser receives a clean 409; neither
+    // retry may surface a bare 500.
+    expect([r1.status, r2.status].sort()).toEqual([200, 409]);
+
+    // Exactly one resample judgment and one record may exist for the
+    // assignment — a concurrent retry must not double-write.
+    const judgmentRows = await db
+      .select({ id: judgments.id })
+      .from(judgments)
+      .where(
+        and(eq(judgments.assignmentId, assignmentId), eq(judgments.source, "resample")),
+      );
+    expect(judgmentRows).toHaveLength(1);
+    const recordRows = await db
+      .select({ id: resampleRecords.id })
+      .from(resampleRecords)
+      .where(eq(resampleRecords.pairId, pairId));
+    expect(recordRows).toHaveLength(1);
+  });
+
   it("non-overturn leaves labels, pair, round and QC stats untouched (Review Focus 2)", async () => {
     const ctx = await makeProject("Resample Hold");
     const a = await makeRater("rh-a", ctx.projectId);
@@ -983,6 +1031,72 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     expect(finalBody.status).toBe("done");
     expect(finalBody.finalized).toBe(1);
     expect(finalBody.percent).toBe(100);
+  });
+
+  it("re-arbitration after a resample overturn closes the prior ruling and writes a fresh active one", async () => {
+    const ctx = await makeProject("Re-Arbitration");
+    const a = await makeRater("ra-a", ctx.projectId);
+    const b = await makeRater("ra-b", ctx.projectId);
+    const resampler = await makeRater("ra-c", ctx.projectId);
+    const arb1 = await makeUser(uniqueEmail("ra-arb1"), ["arbitrator"]);
+    const arb2 = await makeUser(uniqueEmail("ra-arb2"), ["arbitrator"]);
+    const roundId = await makeRound(ctx.projectId);
+
+    // Dispute → first arbitration → finalized, round done.
+    const { pairId } = await finalizePairViaApi(ctx, roundId, "ra1", 1, a, b, 3, 1);
+    expect(await pairStatus(pairId)).toBe("arbitration");
+    const first = await arbitrate(arb1.cookie, pairId, {
+      grade: 2,
+      reason: "first ruling",
+    });
+    expect(first.status).toBe(200);
+    expect(await roundStatus(roundId)).toBe("done");
+
+    // Resample overturn reflows the pair back to arbitration.
+    const trigger = await triggerResample(roundId);
+    expect(trigger.status).toBe(200);
+    const created = await resampleAssignmentsForRound(roundId);
+    expect(created).toHaveLength(1);
+    expect(created[0].userId).toBe(resampler.userId);
+    const overturn = await submitGrade(resampler.cookie, created[0].id, {
+      grade: 0,
+      reason: "completely irrelevant",
+    });
+    expect(overturn.status).toBe(200);
+    expect(await pairStatus(pairId)).toBe("arbitration");
+
+    // The overturn closed the first ruling: it is now inactive history.
+    const afterOverturn = await db
+      .select()
+      .from(arbitrations)
+      .where(eq(arbitrations.pairId, pairId));
+    expect(afterOverturn).toHaveLength(1);
+    expect(afterOverturn[0]).toMatchObject({ arbitratorId: arb1.userId, active: 0 });
+
+    // Re-arbitration writes a fresh ACTIVE ruling alongside the historical
+    // one — the partial unique index permits it because the prior episode
+    // was closed.
+    const second = await arbitrate(arb2.cookie, pairId, {
+      grade: 1,
+      reason: "second ruling",
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ result: "arbitrated" });
+
+    const all = await db
+      .select()
+      .from(arbitrations)
+      .where(eq(arbitrations.pairId, pairId));
+    expect(all).toHaveLength(2);
+    const active = all.filter((r) => r.active === 1);
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({ arbitratorId: arb2.userId, grade: 1 });
+    expect(all.find((r) => r.active === 0)).toMatchObject({
+      arbitratorId: arb1.userId,
+      grade: 2,
+    });
+    expect(await pairStatus(pairId)).toBe("finalized");
+    expect(await roundStatus(roundId)).toBe("done");
   });
 });
 

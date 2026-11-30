@@ -15,7 +15,7 @@
 // prompt_version is automatic history: a PATCH that changes prompt_template
 // bumps it; any other patch leaves it alone.
 
-import { zValidator } from "@hono/zod-validator";
+import { zValidator } from "../validation";
 import { and, asc, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -25,6 +25,7 @@ import {
   encryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
+import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
   evalRounds,
@@ -279,6 +280,16 @@ app.post(
       updatedAt: now,
     };
     await db.insert(llmConfigs).values(row);
+    // Audit metadata only — never the api_key.
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "llm_config.create",
+      entity: "llm_config",
+      entityId: row.id,
+      detail: { name: row.name, provider: row.provider, model: row.model },
+    });
     return c.json(serialize(row), 201);
   },
 );
@@ -346,6 +357,20 @@ app.patch(
 
     await db.update(llmConfigs).set(patch).where(eq(llmConfigs.id, cid));
     const updated = await findConfig(db, cid, projectId);
+    // Audit metadata only — field NAMES may include api_key, values never.
+    await auditLog(db, {
+      tenantId,
+      projectId,
+      userId: c.get("session").userId,
+      action: "llm_config.update",
+      entity: "llm_config",
+      entityId: cid,
+      detail: {
+        name: updated!.name,
+        provider: updated!.provider,
+        fields: Object.keys(body),
+      },
+    });
     return c.json(serialize(updated!));
   },
 );
@@ -362,7 +387,8 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
   if (!(await findOwningProject(db, projectId, tenantId))) {
     return c.json({ error: "not_found" }, 404);
   }
-  if (!(await findConfig(db, cid, projectId))) {
+  const existing = await findConfig(db, cid, projectId);
+  if (!existing) {
     return c.json({ error: "not_found" }, 404);
   }
 
@@ -408,6 +434,15 @@ app.delete("/:cid", requireRole("tenant_admin", "project_manager"), async (c) =>
   }
 
   await db.delete(llmConfigs).where(eq(llmConfigs.id, cid));
+  await auditLog(db, {
+    tenantId,
+    projectId,
+    userId: c.get("session").userId,
+    action: "llm_config.delete",
+    entity: "llm_config",
+    entityId: cid,
+    detail: { name: existing.name, provider: existing.provider },
+  });
   return c.body(null, 204);
 });
 
@@ -518,11 +553,7 @@ app.post(
 app.post(
   "/:cid/test",
   requireRole("tenant_admin", "project_manager"),
-  zValidator("json", testSchema, (result, c) => {
-    if (!result.success) {
-      return c.json({ error: "invalid_params" }, 400);
-    }
-  }),
+  zValidator("json", testSchema),
   async (c) => {
     const db = createDb(c.env);
     const projectId = c.req.param("id") ?? "";

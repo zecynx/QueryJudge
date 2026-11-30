@@ -162,6 +162,9 @@ onMounted(() => {
         <el-button v-if="canManageGolden" @click="router.push(`/projects/${projectId}/llm-configs`)">
           {{ t("page.projectDetail.llmConfigsEntry") }}
         </el-button>
+        <el-button v-if="canManageGolden" @click="router.push(`/projects/${projectId}/performance`)">
+          {{ t("page.projectDetail.performanceEntry") }}
+        </el-button>
         <el-button
           v-if="canManageGolden"
           type="primary"
