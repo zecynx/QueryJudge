@@ -274,6 +274,12 @@ app.get(
     const aId = c.req.param("a") ?? "";
     const bId = c.req.param("b") ?? "";
 
+    // Self-comparison is meaningless (every delta degenerates to 0); reject
+    // it as a parameter error before touching the database.
+    if (aId === bId) {
+      return invalidParams(c, "cannot compare a round with itself");
+    }
+
     const [foundA, foundB] = await Promise.all([
       findOwningRound(db, aId, tenantId),
       findOwningRound(db, bId, tenantId),
