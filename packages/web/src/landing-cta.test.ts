@@ -3,18 +3,18 @@ import { describe, expect, it } from "vitest";
 import { resolveLandingCta } from "./landing-cta";
 
 describe("resolveLandingCta", () => {
-  it("sends logged-in users to the console regardless of instance type", () => {
+  it("always offers the role entries on a demo instance — even logged in, so visitors can switch roles", () => {
     expect(resolveLandingCta({ loggedIn: true, demo: true, needsSetup: false })).toEqual({
-      kind: "console",
+      kind: "demo",
     });
-    expect(resolveLandingCta({ loggedIn: true, demo: false, needsSetup: false })).toEqual({
-      kind: "console",
+    expect(resolveLandingCta({ loggedIn: false, demo: true, needsSetup: false })).toEqual({
+      kind: "demo",
     });
   });
 
-  it("offers the demo login on a demo instance", () => {
-    expect(resolveLandingCta({ loggedIn: false, demo: true, needsSetup: false })).toEqual({
-      kind: "demo",
+  it("sends logged-in users to the console on self-hosted instances", () => {
+    expect(resolveLandingCta({ loggedIn: true, demo: false, needsSetup: false })).toEqual({
+      kind: "console",
     });
   });
 

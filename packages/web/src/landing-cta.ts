@@ -14,8 +14,10 @@ export function resolveLandingCta(input: {
   demo: boolean;
   needsSetup: boolean;
 }): LandingCta {
-  if (input.loggedIn) return { kind: "console" };
+  // The demo instance always offers the two role entries: logging in as a
+  // role replaces any existing session, which is how visitors switch roles.
   if (input.demo) return { kind: "demo" };
+  if (input.loggedIn) return { kind: "console" };
   if (input.needsSetup) return { kind: "setup" };
   return { kind: "login" };
 }

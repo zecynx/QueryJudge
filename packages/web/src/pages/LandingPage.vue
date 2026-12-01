@@ -8,6 +8,7 @@ import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
 import { resolveLandingCta } from "../landing-cta";
 import { useAuthStore } from "../stores/auth";
+import { useCurrentProjectStore } from "../stores/currentProject";
 
 const { t, tm } = useI18n();
 const router = useRouter();
@@ -90,13 +91,17 @@ async function onCta(): Promise<void> {
 }
 
 /** Demo instance only: logs straight into the chosen demo role and lands on
- * /projects, whose guard routes each role to its home page. */
+ * /projects, whose guard routes each role to its home page. Logging in as a
+ * different role replaces the current session — that IS the role switch. */
 async function enterAs(role: DemoRole): Promise<void> {
   entering.value = true;
   enterError.value = false;
   try {
     const { email, password } = demoCredentials(role);
     await auth.login(email, password);
+    // A role switch is an account switch: drop the previous account's
+    // in-memory project context before the guard re-resolves it.
+    useCurrentProjectStore().reset();
     await router.push("/projects");
   } catch {
     enterError.value = true;
