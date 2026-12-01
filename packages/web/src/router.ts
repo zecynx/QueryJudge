@@ -13,6 +13,7 @@ import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import MembersPage from "./pages/MembersPage.vue";
+import MyRecordsPage from "./pages/MyRecordsPage.vue";
 import PerformancePage from "./pages/PerformancePage.vue";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
 import ProjectManagementPage from "./pages/ProjectManagementPage.vue";
@@ -110,6 +111,7 @@ export const router = createRouter({
         { path: "projects/:id", redirect: (to) => `/projects/${to.params.id}/rounds` },
         { path: "projects/:id/tasks", component: RatingPage },
         { path: "projects/:id/arbitration", component: ArbitrationPage },
+        { path: "projects/:id/my", component: MyRecordsPage },
         { path: "projects/:id/queries", component: QueriesPage },
         { path: "projects/:id/rounds", component: RoundsPage },
         { path: "projects/:id/rounds/:roundId", component: RoundDetailPage },

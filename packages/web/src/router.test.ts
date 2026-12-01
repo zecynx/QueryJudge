@@ -275,3 +275,9 @@ describe("project management route", () => {
     });
   });
 });
+
+describe("my records route", () => {
+  it("has a project-scoped my-records route", () => {
+    expect(router.resolve("/projects/p1/my").matched.length).toBeGreaterThan(0);
+  });
+});

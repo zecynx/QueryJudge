@@ -15,10 +15,10 @@ describe("buildNavSections", () => {
     expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage"]);
   });
 
-  it("groups: rater sees 标注台/准入考试/查询集/轮次, no admin items", () => {
+  it("groups: rater sees 标注台/我的记录/准入考试/查询集/轮次, no admin items", () => {
     const sections = buildNavSections(["rater"], "p1");
     expect(sections.map((s) => s.key)).toEqual(["work", "data"]);
-    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "exam", "queries", "rounds"]);
+    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "myRecords", "exam", "queries", "rounds"]);
   });
 
   it("shows the arbitration desk to arbitrator, PM, and admin but not rater", () => {
@@ -52,5 +52,25 @@ describe("buildNavSections", () => {
       "llm",
       "projectManage",
     ]);
+  });
+});
+
+describe("my records nav item", () => {
+  it("shows myRecords to raters between rating and exam", () => {
+    const keys = itemKeys(["rater"], "p1");
+    expect(keys).toContain("myRecords");
+    expect(keys.indexOf("rating")).toBeLessThan(keys.indexOf("myRecords"));
+    expect(keys.indexOf("myRecords")).toBeLessThan(keys.indexOf("exam"));
+  });
+
+  it("does not show myRecords to PM/admin", () => {
+    expect(itemKeys(["project_manager"], "p1")).not.toContain("myRecords");
+    expect(itemKeys(["tenant_admin"], "p1")).not.toContain("myRecords");
+    expect(itemKeys(["arbitrator"], "p1")).not.toContain("myRecords");
+  });
+
+  it("builds the my-records path with the project id", () => {
+    const items = buildNavSections(["rater"], "p1").flatMap((s) => s.items);
+    expect(items.find((i) => i.key === "myRecords")?.path).toBe("/projects/p1/my");
   });
 });

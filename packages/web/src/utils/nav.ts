@@ -34,6 +34,9 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
     if (has(...ARBITRATE)) {
       work.push({ key: "arbitration", path: `${p}/arbitration`, labelKey: "layout.navArbitration" });
     }
+    if (roles.includes("rater")) {
+      work.push({ key: "myRecords", path: `${p}/my`, labelKey: "layout.navMyRecords" });
+    }
     if (has(...EXAM_TAKERS)) {
       work.push({ key: "exam", path: `${p}/exam`, labelKey: "layout.navExam" });
     }
