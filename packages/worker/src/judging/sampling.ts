@@ -8,8 +8,8 @@
 // Task 2 landed the shared type contracts (consumed verbatim by Tasks
 // 3–5), the mulberry32 PRNG, filter/frame handling and the "random"
 // method. Task 3 implements the stratified branch (auto_quantile / manual
-// with an unknown-frequency stratum). The pps branch stays a placeholder
-// throwing SamplingError("invalid_spec") until Task 4.
+// with an unknown-frequency stratum). Task 4 implements the pps branch
+// (Efraimidis–Spirakis weighted sampling without replacement).
 
 export interface LibraryQuery {
   id: string;
@@ -123,8 +123,7 @@ export function drawSample(
     case "stratified":
       return drawStratified(spec, frame);
     case "pps":
-      // Placeholder — Task 4 replaces this branch.
-      throw new SamplingError("invalid_spec");
+      return drawPps(spec, frame);
   }
 }
 
@@ -168,6 +167,68 @@ function drawRandom(
     stats: {
       frameSize: frame.length,
       excludedNullFrequency: 0,
+      strata: [],
+    },
+  };
+}
+
+/**
+ * PPS draw (Task 4): probability-proportional-to-size sampling without
+ * replacement via the Efraimidis–Spirakis scheme. One seeded RNG assigns
+ * every eligible query a key
+ *
+ *   k = rand()^(1 / frequency)
+ *
+ * and the `size` largest keys win. Larger frequencies make k
+ * stochastically larger, so selection is proportional to frequency in
+ * expectation; a single pass over the frame costs one rand() per eligible
+ * query. Key ties break by query id (lexicographic asc) so the draw stays
+ * deterministic even on exact floating-point key collisions.
+ *
+ * Eligibility: only frequency > 0 queries participate; null AND zero
+ * frequencies are both excluded and both counted in
+ * stats.excludedNullFrequency. When size >= eligible count every eligible
+ * query is drawn with inclusionProb exactly 1 (certain inclusion);
+ * otherwise inclusionProb = min(1, size * frequency / Σf) with Σf summed
+ * over ALL eligible queries, not just the drawn ones.
+ */
+function drawPps(
+  spec: Extract<SamplingSpec, { method: "pps" }>,
+  frame: LibraryQuery[],
+): DrawResult {
+  const eligible = frame.filter(
+    (q): q is LibraryQuery & { frequency: number } =>
+      q.frequency !== null && q.frequency > 0,
+  );
+  const excludedNullFrequency = frame.length - eligible.length;
+  if (spec.size > 0 && eligible.length === 0) {
+    throw new SamplingError("empty_frame");
+  }
+
+  const rng = mulberry32(spec.seed);
+  const keyed = eligible.map((q) => ({
+    q,
+    key: Math.pow(rng(), 1 / q.frequency),
+  }));
+  keyed.sort(
+    (a, b) =>
+      b.key - a.key || (a.q.id < b.q.id ? -1 : a.q.id > b.q.id ? 1 : 0),
+  );
+
+  const take = Math.min(spec.size, eligible.length);
+  const totalFrequency = eligible.reduce((sum, q) => sum + q.frequency, 0);
+  return {
+    members: keyed.slice(0, take).map(({ q }) => ({
+      queryId: q.id,
+      stratum: null,
+      inclusionProb:
+        take === eligible.length
+          ? 1
+          : Math.min(1, (spec.size * q.frequency) / totalFrequency),
+    })),
+    stats: {
+      frameSize: frame.length,
+      excludedNullFrequency,
       strata: [],
     },
   };

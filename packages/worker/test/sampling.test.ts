@@ -511,11 +511,136 @@ describe("drawSample / stratified / manual", () => {
   });
 });
 
-describe("drawSample / placeholders", () => {
-  it("throws invalid_spec for pps until Task 4", () => {
+describe("drawSample / pps", () => {
+  function makePpsLibrary(
+    entries: [id: string, frequency: number | null][],
+  ): LibraryQuery[] {
+    return entries.map(([id, frequency]) => ({
+      id,
+      frequency,
+      category: null,
+      queryType: null,
+    }));
+  }
+
+  it("excludes null- and zero-frequency queries and counts both in excludedNullFrequency", () => {
+    const library = makePpsLibrary([
+      ...Array.from({ length: 5 }, (_, i): [string, number] => [`p${i}`, (i + 1) * 10]),
+      ...Array.from({ length: 3 }, (_, i): [string, null] => [`n${i}`, null]),
+      ...Array.from({ length: 2 }, (_, i): [string, number] => [`z${i}`, 0]),
+    ]);
+    const result = drawSample({ method: "pps", size: 3, seed: 42 }, library);
+    expect(result.stats.frameSize).toBe(10);
+    expect(result.stats.excludedNullFrequency).toBe(5);
+    expect(result.stats.strata).toEqual([]);
+    expect(result.members).toHaveLength(3);
+    const eligibleIds = new Set(["p0", "p1", "p2", "p3", "p4"]);
+    for (const m of result.members) {
+      expect(eligibleIds.has(m.queryId)).toBe(true);
+      expect(m.stratum).toBeNull();
+    }
+  });
+
+  it("draws the high-frequency group more often than the low-frequency group", () => {
+    // 50 queries at frequency 1000 vs 50 at frequency 1, drawing 50: the
+    // expected split is ~50/0, so the fixed seed makes high > low a
+    // deterministic assertion, not a statistical flake.
+    const library = makePpsLibrary([
+      ...Array.from({ length: 50 }, (_, i): [string, number] => [`high${i}`, 1000]),
+      ...Array.from({ length: 50 }, (_, i): [string, number] => [`low${i}`, 1]),
+    ]);
+    const result = drawSample({ method: "pps", size: 50, seed: 42 }, library);
+    expect(result.members).toHaveLength(50);
+    const high = result.members.filter((m) =>
+      m.queryId.startsWith("high"),
+    ).length;
+    const low = result.members.filter((m) => m.queryId.startsWith("low")).length;
+    expect(high).toBeGreaterThan(low);
+  });
+
+  it("computes inclusionProb = min(1, size * frequency / Σf) over all eligible queries", () => {
+    const library = makePpsLibrary([
+      ["f10", 10],
+      ["f20", 20],
+      ["f30", 30],
+      ["f40", 40],
+    ]);
+    // Σf = 100, size = 2: expected probs 0.2 / 0.4 / 0.6 / 0.8.
+    const expected: Record<string, number> = {
+      f10: 0.2,
+      f20: 0.4,
+      f30: 0.6,
+      f40: 0.8,
+    };
+    const result = drawSample({ method: "pps", size: 2, seed: 42 }, library);
+    expect(result.members).toHaveLength(2);
+    for (const m of result.members) {
+      expect(m.inclusionProb).toBe(expected[m.queryId]);
+    }
+  });
+
+  it("caps inclusionProb at 1", () => {
+    const library = makePpsLibrary([
+      ["big", 100],
+      ["s1", 1],
+      ["s2", 1],
+      ["s3", 1],
+    ]);
+    // size 3 < eligible 4, so the formula applies; "big" is certainly drawn
+    // and 3 * 100 / 103 > 1 must cap to exactly 1.
+    const result = drawSample({ method: "pps", size: 3, seed: 42 }, library);
+    const big = result.members.find((m) => m.queryId === "big");
+    expect(big).toBeDefined();
+    expect(big!.inclusionProb).toBe(1);
+    for (const m of result.members) {
+      if (m.queryId !== "big") {
+        expect(m.inclusionProb).toBeCloseTo(3 / 103, 12);
+      }
+    }
+  });
+
+  it("is deterministic: same spec + seed + library yields identical members", () => {
+    const library = makeLibrary(100);
+    const spec: SamplingSpec = { method: "pps", size: 20, seed: 42 };
+    const first = drawSample(spec, library);
+    const second = drawSample(spec, library);
+    expect(second.members).toEqual(first.members);
+  });
+
+  it("draws every eligible query with inclusionProb exactly 1 when size >= eligible count", () => {
+    const library = makePpsLibrary([
+      ...Array.from({ length: 5 }, (_, i): [string, number] => [`p${i}`, i + 1]),
+      ["n0", null],
+      ["z0", 0],
+    ]);
+    for (const size of [5, 50]) {
+      const result = drawSample({ method: "pps", size, seed: 42 }, library);
+      expect(result.members).toHaveLength(5);
+      expect(new Set(result.members.map((m) => m.queryId))).toEqual(
+        new Set(["p0", "p1", "p2", "p3", "p4"]),
+      );
+      for (const m of result.members) {
+        expect(m.inclusionProb).toBe(1);
+      }
+    }
+  });
+
+  it("throws empty_frame when no eligible query exists and size > 0", () => {
     expectSamplingError(
-      () => drawSample({ method: "pps", size: 5, seed: 1 }, makeLibrary(10)),
-      "invalid_spec",
+      () => drawSample({ method: "pps", size: 5, seed: 1 }, []),
+      "empty_frame",
+    );
+    // A frame with only null/zero frequencies has nothing to PPS-draw from.
+    expectSamplingError(
+      () =>
+        drawSample(
+          { method: "pps", size: 5, seed: 1 },
+          makePpsLibrary([
+            ["n0", null],
+            ["z0", 0],
+          ]),
+        ),
+      "empty_frame",
     );
   });
 });
