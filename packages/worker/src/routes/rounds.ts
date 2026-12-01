@@ -45,8 +45,10 @@ const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
 const MAX_SAMPLES = 20;
 
 /** Queue sendBatch accepts at most 100 messages per call (same cap as
- *  enqueue.ts) — a round-wide LLM outage can fail more jobs than that. */
-const RETRY_SEND_CHUNK_SIZE = 100;
+ *  enqueue.ts) — set-based round creation and round-wide retries both
+ *  exceed it, so every dispatch in this file loops over ≤100-message
+ *  slices. */
+const SEND_CHUNK_SIZE = 100;
 
 // M7: per-round judging mode. Absent → the human default, so M1-M6 clients
 // and rounds are naturally equivalent. Semantic validation (id counts per
@@ -358,15 +360,19 @@ app.post(
           queryId: q.id,
         });
       }
-      // One sendBatch for the whole query set narrows the row→message
-      // window to a single dispatch (per-message sends could crash
-      // mid-loop; any jobs still stranded are rescued by fetch/retry's
-      // stale-pending sweep).
-      await searchFetch.sendBatch(
-        queryRows.map((q) => ({
-          body: { round_id: round.id, query_id: q.id },
-        })),
-      );
+      // Queue messages go out in ≤100-message sendBatch chunks (the
+      // Cloudflare Queues cap) — set-based rounds make >100 the normal
+      // case, and one over-cap call would throw after the round/job rows
+      // persist but before the audit row. Chunked dispatch still narrows
+      // the row→message window to one tight loop (per-message sends could
+      // crash mid-loop; any jobs still stranded are rescued by
+      // fetch/retry's stale-pending sweep).
+      const messages = queryRows.map((q) => ({
+        body: { round_id: round.id, query_id: q.id },
+      }));
+      for (let i = 0; i < messages.length; i += SEND_CHUNK_SIZE) {
+        await searchFetch.sendBatch(messages.slice(i, i + SEND_CHUNK_SIZE));
+      }
 
       await auditLog(db, {
         tenantId,
@@ -883,11 +889,14 @@ app.post(
         .set({ status: "collecting" })
         .where(eq(evalRounds.id, roundId));
     }
-    await searchFetch.sendBatch(
-      retryable.map((job) => ({
-        body: { round_id: roundId, query_id: job.queryId },
-      })),
-    );
+    // ≤100 messages per sendBatch (Queues cap) — a round-wide failure can
+    // leave more retryable jobs than that.
+    const messages = retryable.map((job) => ({
+      body: { round_id: roundId, query_id: job.queryId },
+    }));
+    for (let i = 0; i < messages.length; i += SEND_CHUNK_SIZE) {
+      await searchFetch.sendBatch(messages.slice(i, i + SEND_CHUNK_SIZE));
+    }
 
     return c.json({ retried: retryable.length });
   },
@@ -968,8 +977,8 @@ app.post(
         job_id: job.id,
       },
     }));
-    for (let i = 0; i < messages.length; i += RETRY_SEND_CHUNK_SIZE) {
-      await llmAnnotate.sendBatch(messages.slice(i, i + RETRY_SEND_CHUNK_SIZE));
+    for (let i = 0; i < messages.length; i += SEND_CHUNK_SIZE) {
+      await llmAnnotate.sendBatch(messages.slice(i, i + SEND_CHUNK_SIZE));
     }
 
     return c.json({ retried: retryable.length });

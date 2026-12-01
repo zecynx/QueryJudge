@@ -330,6 +330,14 @@ describe("preview", () => {
 });
 
 describe("create", () => {
+  // Atomicity note: the set row and its member chunks land in one db.batch
+  // (see query-sets.ts), so a mid-write failure rolls back instead of
+  // stranding a frozen set with silently incomplete members. There is
+  // deliberately no mid-batch failure test: member query ids come from the
+  // server-side draw, so an FK violation cannot be injected through the
+  // HTTP boundary without contorting the code for testability. The tests
+  // below pin the batch's observable result — set and exact member set
+  // persisted together.
   it("(c) persists the same draw preview announced, reproducibly per seed", async () => {
     const prev = await preview(adminCookie, { spec: STRATIFIED_SPEC });
     expect(prev.status).toBe(200);

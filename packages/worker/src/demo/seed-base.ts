@@ -20,6 +20,8 @@ import {
   productSnapshots,
   projects,
   queries,
+  querySetMembers,
+  querySets,
   raterQualifications,
   resampleRecords,
   searchSources,
@@ -69,6 +71,10 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
     .from(evalRounds)
     .where(inArray(evalRounds.projectId, projectIds));
   const pairIds = db.select({ id: pairs.id }).from(pairs).where(inArray(pairs.roundId, roundIds));
+  const setIds = db
+    .select({ id: querySets.id })
+    .from(querySets)
+    .where(inArray(querySets.projectId, projectIds));
   const goldenTaskIds = db
     .select({ id: goldenTasks.id })
     .from(goldenTasks)
@@ -104,6 +110,12 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
     db.delete(pairs).where(inArray(pairs.roundId, roundIds)),
     db.delete(productSnapshots).where(inArray(productSnapshots.projectId, projectIds)),
     db.delete(evalRounds).where(inArray(evalRounds.projectId, projectIds)),
+    // eval_rounds.query_set_id references query_sets, so the rounds delete
+    // must land first; query_set_members references both query_sets and
+    // queries, so members go before their set and before the queries
+    // delete. A visitor-drawn set otherwise wedges the reseed on the FK.
+    db.delete(querySetMembers).where(inArray(querySetMembers.querySetId, setIds)),
+    db.delete(querySets).where(inArray(querySets.projectId, projectIds)),
     db.delete(goldLabels).where(inArray(goldLabels.projectId, projectIds)),
     db.delete(queries).where(inArray(queries.projectId, projectIds)),
     db.delete(searchSources).where(inArray(searchSources.projectId, projectIds)),

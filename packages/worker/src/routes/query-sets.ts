@@ -1,4 +1,5 @@
 import { and, asc, count, countDistinct, desc, eq } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
@@ -38,9 +39,11 @@ import { zValidator } from "../validation";
 //   library row count — a client-sent value is never trusted), drawn_at
 //   (ISO) and, for stratified, the effective numeric strata.boundaries:
 //   auto_quantile cuts are materialized by the core, manual boundaries are
-//   echoed min_freq-descending (design: "boundaries 落成数值存档"). Members
-//   are inserted with source="sampled" in 12-row chunks (D1's 100-bound-
-//   variable statement cap, same convention as queries.ts).
+//   echoed min_freq-descending (design: "boundaries 落成数值存档"). The set
+//   row and its members (source="sampled", inserted in 12-row chunks under
+//   D1's 100-bound-variable statement cap, same convention as queries.ts)
+//   land in one atomic db.batch — a mid-write failure cannot leave a frozen
+//   set with silently incomplete members.
 //
 // GET /api/projects/:id/query-sets — list the project's sets, newest first
 //   (created_at desc, id desc). Each entry carries member_count and
@@ -85,9 +88,14 @@ type Db = ReturnType<typeof createDb>;
  * stratified quota total alike). */
 const MAX_SET_MEMBERS = 50000;
 
-/** D1 caps bound variables per statement at 100; 6 columns per member row
+/** D1 caps bound variables per statement at 100; 5 columns per member row
  * keeps a chunk well under it. */
 const INSERT_CHUNK_SIZE = 12;
+
+/** db.batch() is itself statement-capped per call; slice the set+members
+ * batch conservatively (same "well under the limit" convention as
+ * demo/seed-base.ts). */
+const BATCH_STATEMENT_LIMIT = 100;
 
 const filtersSchema = z
   .object({
@@ -410,7 +418,6 @@ app.post(
       createdBy: c.get("session").userId,
       createdAt,
     };
-    await db.insert(querySets).values(setRow);
 
     const memberRows = result.members.map((m) => ({
       querySetId: setRow.id,
@@ -419,10 +426,28 @@ app.post(
       inclusionProb: m.inclusionProb,
       source: "sampled" as const,
     }));
+    // Set row + member chunks in one atomic db.batch: a mid-write failure
+    // rolls everything back instead of stranding a frozen set with
+    // silently incomplete members. All statements are built up front (set
+    // insert first, then the 12-row chunks) and the batch call itself is
+    // sliced under D1's per-batch statement cap. The audit write stays
+    // after the batch (audit-last convention), so a crash between the two
+    // remains detectable as a set with no audit row.
+    const memberChunks: (typeof memberRows)[] = [];
     for (let i = 0; i < memberRows.length; i += INSERT_CHUNK_SIZE) {
-      await db
-        .insert(querySetMembers)
-        .values(memberRows.slice(i, i + INSERT_CHUNK_SIZE));
+      memberChunks.push(memberRows.slice(i, i + INSERT_CHUNK_SIZE));
+    }
+    const statements: BatchItem<"sqlite">[] = [
+      db.insert(querySets).values(setRow),
+      ...memberChunks.map((chunk) => db.insert(querySetMembers).values(chunk)),
+    ];
+    for (let i = 0; i < statements.length; i += BATCH_STATEMENT_LIMIT) {
+      await db.batch(
+        statements.slice(i, i + BATCH_STATEMENT_LIMIT) as [
+          BatchItem<"sqlite">,
+          ...BatchItem<"sqlite">[],
+        ],
+      );
     }
 
     await auditLog(db, {

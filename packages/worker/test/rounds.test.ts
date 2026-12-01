@@ -1330,13 +1330,19 @@ describe("query-set rounds (Task 7)", () => {
 
   /** A queue binding that records messages instead of dispatching them:
    *  keeps the big-fixture tests deterministic (no background consumer
-   *  storm) while still exercising the handler's full dispatch logic. */
-  function makeRecordingQueue(sent: Array<{ round_id: string; query_id: string }>) {
+   *  storm) while still exercising the handler's full dispatch logic.
+   *  `calls` additionally records each sendBatch invocation's message
+   *  count so tests can pin the ≤100-messages-per-call chunking. */
+  function makeRecordingQueue(
+    sent: Array<{ round_id: string; query_id: string }>,
+    calls?: number[],
+  ) {
     return {
       send: async () => {},
       sendBatch: async (
         messages: Array<{ body: { round_id: string; query_id: string } }>,
       ) => {
+        calls?.push(messages.length);
         sent.push(...messages.map((m) => m.body));
       },
     } as unknown as Env["SEARCH_FETCH"];
@@ -1638,10 +1644,11 @@ describe("query-set rounds (Task 7)", () => {
     // dispatch to the real consumer in the background); the stub also pins
     // the dispatch order — member query id ascending.
     const sent: Array<{ round_id: string; query_id: string }> = [];
+    const calls: number[] = [];
     const okRes = await app.request(
       `${BASE}/api/projects/${capProjectId}/rounds`,
       init,
-      { ...env, SEARCH_FETCH: makeRecordingQueue(sent) } as Env,
+      { ...env, SEARCH_FETCH: makeRecordingQueue(sent, calls) } as Env,
     );
     expect(okRes.status).toBe(201);
     const okBody = (await okRes.json()) as {
@@ -1657,6 +1664,9 @@ describe("query-set rounds (Task 7)", () => {
     expect(new Set(jobs.map((j) => j.queryId))).toEqual(new Set(queryIds));
     expect(sent.map((m) => m.query_id)).toEqual([...queryIds].sort());
     for (const m of sent) expect(m.round_id).toBe(okBody.round.id);
+    // 2001 messages leave as 21 sendBatch calls, each within the
+    // 100-message Cloudflare Queues cap.
+    expect(calls).toEqual([...Array(20).fill(100), 1]);
   }, 60_000);
 
   it("(e) keeps the legacy full-library behavior when query_set_id is absent", async () => {
@@ -1731,5 +1741,74 @@ describe("query-set rounds (Task 7)", () => {
       expect(round).not.toHaveProperty("query_set");
       expect(round).not.toHaveProperty("judging");
     }
+  });
+
+  it("(g) chunks a >100-member creation dispatch into ≤100-message sendBatch calls, order preserved", async () => {
+    // A 250-member set just over two queue chunks; direct inserts keep the
+    // fixture cheap (same ruling as the 2001-member cap fixture above).
+    const db = createDb(env as Env);
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "chunked-dispatch-project" }),
+    });
+    const chunkProjectId = ((await created.json()) as { id: string }).id;
+    const chunkSourceId = await makeSearchSource(chunkProjectId);
+
+    const queryIds: string[] = [];
+    for (let i = 0; i < 250; i++) queryIds.push(crypto.randomUUID());
+    for (let i = 0; i < queryIds.length; i += 20) {
+      await db.insert(queries).values(
+        queryIds.slice(i, i + 20).map((id, j) => ({
+          id,
+          projectId: chunkProjectId,
+          text: `chunk-query-${i + j}`,
+          hash: `chunk-hash-${i + j}`,
+        })),
+      );
+    }
+    const chunkSetId = crypto.randomUUID();
+    await db.insert(querySets).values({
+      id: chunkSetId,
+      projectId: chunkProjectId,
+      name: "Chunk Set",
+      method: "random",
+      spec: "{}",
+      createdBy: adminUserId,
+    });
+    for (let i = 0; i < queryIds.length; i += 20) {
+      await db.insert(querySetMembers).values(
+        queryIds.slice(i, i + 20).map((queryId) => ({
+          querySetId: chunkSetId,
+          queryId,
+          inclusionProb: 1,
+        })),
+      );
+    }
+
+    const sent: Array<{ round_id: string; query_id: string }> = [];
+    const calls: number[] = [];
+    const res = await app.request(
+      `${BASE}/api/projects/${chunkProjectId}/rounds`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          name: "Chunked Round",
+          search_source_id: chunkSourceId,
+          query_set_id: chunkSetId,
+        }),
+      },
+      { ...env, SEARCH_FETCH: makeRecordingQueue(sent, calls) } as Env,
+    );
+    expect(res.status).toBe(201);
+    const roundId = ((await res.json()) as { round: { id: string } }).round.id;
+
+    // 250 messages leave as three sendBatch calls, each within the
+    // 100-message Cloudflare Queues cap, total order preserved (member
+    // query id ascending).
+    expect(calls).toEqual([100, 100, 50]);
+    expect(sent.map((m) => m.query_id)).toEqual([...queryIds].sort());
+    for (const m of sent) expect(m.round_id).toBe(roundId);
   });
 });

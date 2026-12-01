@@ -4,8 +4,8 @@ import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext 
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { assignments, goldLabels, goldenTasks, judgments, pairs, projects, users } from "../src/db/schema";
-import { DEMO_PROJECT_ID, DEMO_RATER_USER_ID, DEMO_TENANT_ID } from "../src/demo/constants";
+import { assignments, evalRounds, goldLabels, goldenTasks, judgments, pairs, projects, queries, querySetMembers, querySets, users } from "../src/db/schema";
+import { DEMO_ADMIN_USER_ID, DEMO_PROJECT_ID, DEMO_RATER_USER_ID, DEMO_TENANT_ID } from "../src/demo/constants";
 import { seedDemoBase, wipeDemoTenant } from "../src/demo/seed-base";
 import type { Env } from "../src/env";
 import worker, { app } from "../src/index";
@@ -153,5 +153,45 @@ describe("wipeDemoTenant FK safety", () => {
 
     expect(await db.select().from(assignments).where(eq(assignments.id, "demo-a-wipe"))).toHaveLength(0);
     expect(await db.select().from(goldenTasks).where(eq(goldenTasks.id, goldenTaskId))).toHaveLength(0);
+  });
+
+  it("wipes cleanly when a visitor created a query set referenced by a round", async () => {
+    const db = createDb(env as Env);
+    await seedDemoBase(db);
+
+    // A visitor (the demo project_manager account) draws a set and creates
+    // a round from it: query_set_members → query_sets → projects/queries
+    // and eval_rounds.query_set_id → query_sets must all unwind FK-safely.
+    const setId = "demo-qs-wipe";
+    const roundId = "demo-round-qs-wipe";
+    await db.insert(querySets).values({
+      id: setId,
+      projectId: DEMO_PROJECT_ID,
+      name: "访客建的集合",
+      method: "random",
+      spec: "{}",
+      createdBy: DEMO_ADMIN_USER_ID,
+    });
+    await db.insert(querySetMembers).values({
+      querySetId: setId,
+      queryId: "demo-q-1",
+      inclusionProb: 1,
+    });
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId: DEMO_PROJECT_ID,
+      name: "集合轮次",
+      status: "collecting",
+      config: "{}",
+      querySetId: setId,
+    });
+
+    await wipeDemoTenant(db); // must not throw
+
+    // All four tables come back empty for the demo tenant.
+    expect(await db.select().from(querySetMembers)).toHaveLength(0);
+    expect(await db.select().from(querySets)).toHaveLength(0);
+    expect(await db.select().from(evalRounds)).toHaveLength(0);
+    expect(await db.select().from(queries)).toHaveLength(0);
   });
 });
