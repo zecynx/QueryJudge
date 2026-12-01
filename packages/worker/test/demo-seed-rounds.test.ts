@@ -14,7 +14,7 @@ import {
   pairs,
   productSnapshots,
 } from "../src/db/schema";
-import { DEMO_RATER_IDS, DEMO_RATER_USER_ID } from "../src/demo/constants";
+import { DEMO_ADMIN_USER_ID, DEMO_RATER_IDS, DEMO_RATER_USER_ID } from "../src/demo/constants";
 import { seedDemoData } from "../src/demo/seed";
 import type { Env } from "../src/env";
 
@@ -143,5 +143,65 @@ describe("demo seed rounds", () => {
       (DEMO_RATER_IDS as readonly string[]).includes(j.judgeId ?? ""),
     );
     expect(fakeVotes.length + demoAssignments.length).toBe(round1Judgments.length);
+  });
+});
+
+describe("demo seed round-3 work queues", () => {
+  it("seeds arbitration-pending cases with two disagreeing votes and no admin vote", async () => {
+    const db = createDb(env as Env);
+    await seedDemoData(db);
+
+    const pending = await db
+      .select()
+      .from(pairs)
+      .where(and(eq(pairs.roundId, "demo-round-3"), eq(pairs.status, "arbitration")));
+    expect(pending.length).toBeGreaterThanOrEqual(5);
+
+    for (const pair of pending) {
+      const votes = await db
+        .select()
+        .from(judgments)
+        .where(and(eq(judgments.pairId, pair.id), eq(judgments.source, "human")));
+      expect(votes).toHaveLength(2);
+      expect(votes[0].grade).not.toBe(votes[1].grade);
+      expect(votes.some((v) => v.judgeId === DEMO_ADMIN_USER_ID)).toBe(false);
+    }
+  });
+
+  it("seeds invalidated pairs with staged previous data and a diffable previous snapshot", async () => {
+    const db = createDb(env as Env);
+    await seedDemoData(db);
+
+    const invalidated = await db
+      .select()
+      .from(pairs)
+      .where(and(eq(pairs.roundId, "demo-round-3"), eq(pairs.status, "invalidated")));
+    expect(invalidated.length).toBeGreaterThanOrEqual(2);
+
+    for (const pair of invalidated) {
+      expect(pair.prevGrade).not.toBeNull();
+      expect(pair.prevFingerprint).not.toBeNull();
+
+      // The previous snapshot exists in another round, so the queue can
+      // render a per-field diff instead of "无历史快照".
+      const prevSnaps = await db
+        .select()
+        .from(productSnapshots)
+        .where(
+          and(
+            eq(productSnapshots.productId, pair.productId),
+            eq(productSnapshots.fingerprint, pair.prevFingerprint!),
+          ),
+        );
+      expect(prevSnaps.some((s) => s.roundId !== "demo-round-3")).toBe(true);
+
+      // The current snapshot's fingerprint differs — that is why the pair
+      // was invalidated.
+      const current = await db
+        .select()
+        .from(productSnapshots)
+        .where(eq(productSnapshots.id, pair.snapshotId));
+      expect(current[0].fingerprint).not.toBe(pair.prevFingerprint);
+    }
   });
 });

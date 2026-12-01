@@ -15,6 +15,7 @@ import {
   productSnapshots,
 } from "../db/schema";
 import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
+import { productFingerprint } from "../judging/fingerprint";
 import { detectReuse } from "../judging/reuse";
 import { DEFAULT_PROMPT_TEMPLATE } from "../llm/prompt";
 import {
@@ -146,10 +147,11 @@ interface RoundWrites {
   labels: (typeof goldLabels.$inferInsert)[];
   finalizedPairIds: string[];
   ratingPairIds: string[];
+  arbitrationPairIds: string[];
 }
 
 function emptyWrites(): RoundWrites {
-  return { assignments: [], judgments: [], arbitrations: [], labels: [], finalizedPairIds: [], ratingPairIds: [] };
+  return { assignments: [], judgments: [], arbitrations: [], labels: [], finalizedPairIds: [], ratingPairIds: [], arbitrationPairIds: [] };
 }
 
 async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
@@ -163,6 +165,9 @@ async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
     ),
     ...w.ratingPairIds.map((id) =>
       db.update(pairs).set({ status: "rating" }).where(eq(pairs.id, id)),
+    ),
+    ...w.arbitrationPairIds.map((id) =>
+      db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, id)),
     ),
   ];
   await batchInChunks(db, statements);
@@ -562,6 +567,58 @@ async function seedRound3(db: DrizzleDb): Promise<void> {
       continue; // untouched pending — claimable by the demo visitor
     }
     const queryText = QUERY_TEXT.get(pair.queryId)!;
+    if (p % 6 === 4) {
+      // Arbitration-pending: two disagreeing votes waiting for the demo
+      // admin, so the arbitration desk has real cases to rule on.
+      const raterA = DEMO_RATER_IDS[p % DEMO_RATER_IDS.length];
+      const raterB = DEMO_RATER_IDS[(p + 1) % DEMO_RATER_IDS.length];
+      const gradeA = baseGrade(queryText, pair.productId);
+      const gradeB = differ(gradeA);
+      const a1 = `demo-r3-a-${p}-1`;
+      const a2 = `demo-r3-a-${p}-2`;
+      w.assignments.push(
+        {
+          id: a1,
+          pairId: pair.id,
+          userId: raterA,
+          kind: "initial",
+          seq: 1,
+          status: "submitted",
+          submittedAt: new Date(),
+        },
+        {
+          id: a2,
+          pairId: pair.id,
+          userId: raterB,
+          kind: "initial",
+          seq: 2,
+          status: "submitted",
+          submittedAt: new Date(),
+        },
+      );
+      w.judgments.push(
+        {
+          id: `demo-r3-j-${p}-1`,
+          pairId: pair.id,
+          assignmentId: a1,
+          source: "human",
+          grade: gradeA,
+          reason: reasonFor(gradeA),
+          judgeId: raterA,
+        },
+        {
+          id: `demo-r3-j-${p}-2`,
+          pairId: pair.id,
+          assignmentId: a2,
+          source: "human",
+          grade: gradeB,
+          reason: reasonFor(gradeB),
+          judgeId: raterB,
+        },
+      );
+      w.arbitrationPairIds.push(pair.id);
+      continue;
+    }
     const raterA = DEMO_RATER_IDS[p % DEMO_RATER_IDS.length];
     const gradeA = baseGrade(queryText, pair.productId);
     const a1 = `demo-r3-a-${p}-1`;
@@ -621,11 +678,99 @@ async function seedRound3(db: DrizzleDb): Promise<void> {
     }
   }
   await flushRoundWrites(db, w);
+  await seedInvalidations(db);
 
   await db
     .update(evalRounds)
     .set({ status: "rating" })
     .where(eq(evalRounds.id, DEMO_ROUND_3_ID));
+}
+
+/**
+ * Seeds the invalidation review queue: two products that carry an active
+ * gold label from rounds 1–2 resurface in round 3 with altered attributes
+ * (price bump → new fingerprint), staged against their previous label so
+ * the queue can render a per-field diff. Deterministic (first two labeled
+ * products) and idempotent via the fixed ids.
+ */
+async function seedInvalidations(db: DrizzleDb): Promise<void> {
+  const labels = await db
+    .select()
+    .from(goldLabels)
+    .where(and(eq(goldLabels.projectId, DEMO_PROJECT_ID), eq(goldLabels.active, 1)))
+    .orderBy(asc(goldLabels.queryId), asc(goldLabels.productId));
+
+  // Only products absent from round 3 qualify: the invalidated pair needs a
+  // fresh "current" snapshot, and (round_id, product_id) is unique.
+  const picked: typeof labels = [];
+  for (const label of labels) {
+    if (picked.length >= 2) break;
+    if (label.fingerprint === null) continue;
+    const inRound3 = await db
+      .select({ id: productSnapshots.id })
+      .from(productSnapshots)
+      .where(
+        and(
+          eq(productSnapshots.roundId, DEMO_ROUND_3_ID),
+          eq(productSnapshots.productId, label.productId),
+        ),
+      )
+      .limit(1);
+    if (inRound3.length === 0) {
+      picked.push(label);
+    }
+  }
+
+  for (let i = 0; i < picked.length; i++) {
+    const label = picked[i];
+    const prevSnaps = await db
+      .select()
+      .from(productSnapshots)
+      .where(
+        and(
+          eq(productSnapshots.productId, label.productId),
+          eq(productSnapshots.fingerprint, label.fingerprint!),
+        ),
+      )
+      .limit(1);
+    const base = prevSnaps[0];
+    if (!base) continue;
+
+    const alteredPrice = String(Number(base.price ?? "0") + 20);
+    const fingerprint = await productFingerprint(FINGERPRINT_FIELDS, {
+      title: base.title,
+      category: base.category ?? "",
+      image_url: base.imageUrl ?? "",
+      price: alteredPrice,
+      attrs: base.attrs ? JSON.parse(base.attrs) : undefined,
+      product_id: label.productId,
+    });
+    const snapshotId = `demo-r3-inv-snap-${i}`;
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId: DEMO_PROJECT_ID,
+      roundId: DEMO_ROUND_3_ID,
+      productId: label.productId,
+      title: base.title,
+      category: base.category,
+      imageUrl: base.imageUrl,
+      price: alteredPrice,
+      attrs: base.attrs,
+      fingerprint,
+    });
+    await db.insert(pairs).values({
+      id: `demo-r3-inv-${i}`,
+      roundId: DEMO_ROUND_3_ID,
+      queryId: label.queryId,
+      productId: label.productId,
+      snapshotId,
+      rank: 90 + i,
+      status: "invalidated",
+      prevGrade: label.grade,
+      prevFingerprint: label.fingerprint,
+      skipReuseDetection: 1,
+    });
+  }
 }
 
 const R1_OFFSETS = [0, 2, 4, 6, 8];
