@@ -30,6 +30,7 @@ import performanceRoutes from "./routes/performance";
 import projectsRoutes from "./routes/projects";
 import qcRoutes from "./routes/qc";
 import queriesRoutes from "./routes/queries";
+import querySetsRoutes from "./routes/query-sets";
 import resampleRoutes from "./routes/resample";
 import roundsRoutes from "./routes/rounds";
 import searchSourcesRoutes, {
@@ -60,6 +61,7 @@ app.route("/api/demo", demoRoutes);
 app.route("/api", membersRoutes);
 app.route("/api/projects", projectsRoutes);
 app.route("/api/projects/:id/queries", queriesRoutes);
+app.route("/api/projects/:id/query-sets", querySetsRoutes);
 app.route("/api/projects/:id/golden-tasks", goldenRoutes);
 app.route("/api/search-source-templates", searchSourceTemplatesRoutes);
 app.route("/api/projects/:id/search-sources", searchSourcesRoutes);
