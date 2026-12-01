@@ -10,6 +10,7 @@ import {
   evalRounds,
   goldenResults,
   goldenTasks,
+  judgments,
   memberships,
   pairs,
   productSnapshots,
@@ -874,5 +875,178 @@ describe("GET /api/projects/:id/tasks/next — M4 golden mixing", () => {
       .where(eq(assignments.id, task!.assignment_id));
     expect(rows[0].kind).toBe("golden");
     expect(rows[0].goldenTaskId).toBe(lowUseId);
+  });
+});
+
+describe("GET /api/projects/:id/my/assignments", () => {
+  let myProject = "";
+  let raterA: { userId: string; cookie: string };
+  let raterB: { userId: string; cookie: string };
+  let a1 = ""; // pair initial, submitted (oldest)
+  let a2 = ""; // pair resample, assigned
+  let a3 = ""; // golden, submitted (newest)
+  let pair1 = "";
+  const t1 = new Date("2026-11-01T08:00:00Z");
+  const t2 = new Date("2026-11-02T08:00:00Z");
+  const t3 = new Date("2026-11-03T08:00:00Z");
+
+  interface MyRow {
+    assignment_id: string;
+    status: string;
+    source: string;
+    query_text: string;
+    product_title: string | null;
+    grade: number | null;
+    reason: string | null;
+    assigned_at: string;
+    submitted_at: string | null;
+  }
+
+  async function fetchMine(
+    cookie: string,
+    qs: string = "",
+  ): Promise<{ status: number; body: { assignments: MyRow[]; total: number } }> {
+    const res = await SELF.fetch(`${BASE}/api/projects/${myProject}/my/assignments${qs}`, {
+      headers: { cookie },
+    });
+    return { status: res.status, body: (await res.json()) as { assignments: MyRow[]; total: number } };
+  }
+
+  beforeAll(async () => {
+    myProject = await createProject("my-records");
+    raterA = await makeUser("myrec-a@example.com", "rater", tenantId);
+    raterB = await makeUser("myrec-b@example.com", "rater", tenantId);
+
+    const roundId = await createStartedRound("myrec round", ["myrec-1", "myrec-2"], myProject);
+    const pairIds = await pairIdsInDispatchOrder(roundId);
+    pair1 = pairIds[0];
+    const pair2 = pairIds[1];
+
+    a1 = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: a1,
+      pairId: pair1,
+      userId: raterA.userId,
+      kind: "initial",
+      seq: 1,
+      status: "submitted",
+      assignedAt: t1,
+      submittedAt: t1,
+    });
+    await db.insert(judgments).values({
+      id: crypto.randomUUID(),
+      pairId: pair1,
+      assignmentId: a1,
+      source: "human",
+      grade: 3,
+      reason: "标题与查询完全匹配",
+      judgeId: raterA.userId,
+    });
+
+    a2 = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: a2,
+      pairId: pair2,
+      userId: raterA.userId,
+      kind: "resample",
+      seq: 1,
+      status: "assigned",
+      assignedAt: t2,
+    });
+
+    const goldenProductId = "myrec-gold";
+    await insertSnapshot(myProject, goldenProductId, "Gold Product");
+    const gt = await makeGoldenTask(myProject, await queryIdOf(myProject), goldenProductId, 2);
+    a3 = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: a3,
+      pairId: null,
+      userId: raterA.userId,
+      kind: "golden",
+      seq: 1,
+      status: "submitted",
+      assignedAt: t3,
+      submittedAt: t3,
+      goldenTaskId: gt,
+    });
+    await db.insert(goldenResults).values({
+      id: crypto.randomUUID(),
+      goldenTaskId: gt,
+      userId: raterA.userId,
+      assignmentId: a3,
+      grade: 2,
+      correct: 0,
+      context: "in_task",
+    });
+
+    // Another rater's rows must never leak into A's history.
+    await db.insert(assignments).values({
+      id: crypto.randomUUID(),
+      pairId: pair1,
+      userId: raterB.userId,
+      kind: "initial",
+      seq: 1,
+      status: "submitted",
+      assignedAt: t2,
+      submittedAt: t2,
+    });
+  });
+
+  it("returns only the caller's assignments, newest first", async () => {
+    const { status, body } = await fetchMine(raterA.cookie);
+    expect(status).toBe(200);
+    expect(body.total).toBe(3);
+    expect(body.assignments.map((r) => r.assignment_id)).toEqual([a3, a2, a1]);
+
+    const first = body.assignments[2];
+    const expectedTitle = (
+      await db
+        .select({ title: productSnapshots.title })
+        .from(pairs)
+        .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+        .where(eq(pairs.id, pair1))
+        .limit(1)
+    )[0].title;
+    expect(first).toMatchObject({
+      status: "submitted",
+      source: "initial",
+      query_text: "coffee maker",
+      product_title: expectedTitle,
+      grade: 3,
+      reason: "标题与查询完全匹配",
+    });
+
+    const asB = await fetchMine(raterB.cookie);
+    expect(asB.body.total).toBe(1);
+    expect(asB.body.assignments[0].assignment_id).not.toBe(a1);
+  });
+
+  it("folds golden rows into source=initial with grade from golden_results and no correct field", async () => {
+    const { body } = await fetchMine(raterA.cookie);
+    const golden = body.assignments.find((r) => r.assignment_id === a3)!;
+    expect(golden.source).toBe("initial");
+    expect(golden.grade).toBe(2);
+    expect(golden.reason).toBeNull();
+    expect(golden.product_title).toBe("Gold Product");
+
+    const keys = new Set<string>();
+    collectKeys(body, keys);
+    expect(keys.has("correct")).toBe(false);
+    expect(keys.has("kind")).toBe(false);
+  });
+
+  it("paginates across the pair+golden union without gaps or duplicates", async () => {
+    const page1 = await fetchMine(raterA.cookie, "?limit=2&offset=0");
+    const page2 = await fetchMine(raterA.cookie, "?limit=2&offset=2");
+    expect(page1.body.total).toBe(3);
+    expect(page1.body.assignments.map((r) => r.assignment_id)).toEqual([a3, a2]);
+    expect(page2.body.assignments.map((r) => r.assignment_id)).toEqual([a1]);
+  });
+
+  it("filters by status on both sources", async () => {
+    const submitted = await fetchMine(raterA.cookie, "?status=submitted");
+    expect(submitted.body.assignments.map((r) => r.assignment_id)).toEqual([a3, a1]);
+    const assigned = await fetchMine(raterA.cookie, "?status=assigned");
+    expect(assigned.body.assignments.map((r) => r.assignment_id)).toEqual([a2]);
   });
 });

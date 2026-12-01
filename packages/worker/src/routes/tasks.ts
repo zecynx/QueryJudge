@@ -1,11 +1,14 @@
 import { and, asc, desc, eq, gte, inArray, ne, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { z } from "zod";
+import { zValidator } from "../validation";
 import { createDb } from "../db/client";
 import {
   assignments,
   evalRounds,
   goldenResults,
   goldenTasks,
+  judgments,
   pairs,
   productSnapshots,
   projects,
@@ -488,5 +491,134 @@ app.get("/projects/:id/tasks/next", async (c) => {
 
   return c.json(await claimTask(db, projectId, userId, levels, candidate));
 });
+
+const myAssignmentsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  status: z.enum(["assigned", "submitted", "expired"]).optional(),
+});
+
+/**
+ * The caller's own assignment history in a project (spec §E): pair-bound
+ * initial/resample rows plus golden rows. Golden tasks are folded into
+ * source="initial" and their `correct` flag is never selected — the rater
+ * must not be able to tell probes apart from real work (anti-pollution).
+ * Grades come from judgments (pair rows) or golden_results (golden rows);
+ * golden_results has no reason column, so golden rows report reason=null.
+ */
+app.get(
+  "/projects/:id/my/assignments",
+  zValidator("query", myAssignmentsQuerySchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+    const userId = c.get("session").userId;
+    const { limit, offset, status } = c.req.valid("query");
+
+    const owned = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+      .limit(1);
+    if (owned.length === 0) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const pairConds = [
+      eq(assignments.userId, userId),
+      inArray(assignments.kind, ["initial", "resample"]),
+      eq(evalRounds.projectId, projectId),
+    ];
+    if (status) pairConds.push(eq(assignments.status, status));
+    const pairRows = await db
+      .select({
+        assignmentId: assignments.id,
+        status: assignments.status,
+        kind: assignments.kind,
+        assignedAt: assignments.assignedAt,
+        submittedAt: assignments.submittedAt,
+        queryText: queries.text,
+        productTitle: productSnapshots.title,
+        grade: judgments.grade,
+        reason: judgments.reason,
+      })
+      .from(assignments)
+      .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+      .leftJoin(
+        judgments,
+        and(
+          eq(judgments.assignmentId, assignments.id),
+          inArray(judgments.source, ["human", "resample"]),
+        ),
+      )
+      .where(and(...pairConds));
+
+    const goldenConds = [
+      eq(assignments.userId, userId),
+      eq(assignments.kind, "golden"),
+      eq(goldenTasks.projectId, projectId),
+    ];
+    if (status) goldenConds.push(eq(assignments.status, status));
+    const goldenRows = await db
+      .select({
+        assignmentId: assignments.id,
+        status: assignments.status,
+        assignedAt: assignments.assignedAt,
+        submittedAt: assignments.submittedAt,
+        queryText: queries.text,
+        productId: goldenTasks.productId,
+        grade: goldenResults.grade,
+      })
+      .from(assignments)
+      .innerJoin(goldenTasks, eq(assignments.goldenTaskId, goldenTasks.id))
+      .innerJoin(queries, eq(goldenTasks.queryId, queries.id))
+      .leftJoin(goldenResults, eq(goldenResults.assignmentId, assignments.id))
+      .where(and(...goldenConds));
+
+    const goldenMapped = await Promise.all(
+      goldenRows.map(async (r) => ({
+        assignment_id: r.assignmentId,
+        status: r.status,
+        source: "initial" as const,
+        query_text: r.queryText,
+        product_title: (await latestSnapshot(db, projectId, r.productId))?.title ?? null,
+        grade: r.grade,
+        reason: null,
+        assigned_at: r.assignedAt,
+        submitted_at: r.submittedAt,
+      })),
+    );
+
+    const merged = [
+      ...pairRows.map((r) => ({
+        assignment_id: r.assignmentId,
+        status: r.status,
+        source: r.kind as "initial" | "resample",
+        query_text: r.queryText,
+        product_title: r.productTitle as string | null,
+        grade: r.grade,
+        reason: r.reason,
+        assigned_at: r.assignedAt,
+        submitted_at: r.submittedAt,
+      })),
+      ...goldenMapped,
+    ].sort((x, y) => {
+      const t = y.assigned_at.getTime() - x.assigned_at.getTime();
+      return t !== 0 ? t : x.assignment_id < y.assignment_id ? -1 : 1;
+    });
+
+    const total = merged.length;
+    const page = merged.slice(offset, offset + limit).map((r) => ({
+      ...r,
+      assigned_at: r.assigned_at.toISOString(),
+      submitted_at: r.submitted_at ? r.submitted_at.toISOString() : null,
+    }));
+    return c.json({ assignments: page, total });
+  },
+);
 
 export default app;
