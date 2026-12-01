@@ -13,6 +13,12 @@
 - 标注台 / 仲裁台按当前项目领题（删除"取第一个项目"的单项目假设）；`GET /api/projects` 排序固定，`GET /api/rounds/:id` 新增（成员可读的轮次基础信息）
 - Demo 双账号：`demo-rater@queryjudge.dev`（纯标注员，预置第一轮标注历史）与 `demo-admin@queryjudge.dev`（PM+仲裁），落地页双身份入口；写守卫覆盖两个账号
 
+### 数据可见性（阶段2）
+
+- 我的记录：`GET /api/projects/:id/my/assignments` + 标注台平级页面——本人领取/提交历史（状态筛选、分页），金标任务并入但不暴露身份（source 折叠、不回显正误）
+- 判定明细：`GET /api/projects/:id/judgments`（PM/admin）+ 绩效页明细区——按人/按轮次过滤全员判定（含 LLM 票，judge 回退显示配置名）
+- 查询结果浏览：查询集页选查询后按轮次切换查看判定结果（复用钻取端点，PM/admin；标注员无入口，防判分污染）
+
 ## [1.1.0] - 2026-11-30
 
 ### 演示实例与公开主页
