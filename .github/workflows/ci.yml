@@ -48,6 +48,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r test
       - run: pnpm --filter web build
+      - name: Apply D1 migrations (demo)
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        # Code and schema must ship together: a deploy without the latest
+        # migration breaks writes that reference new columns (e.g. 0013's
+        # golden_results.reason). Mirrors scripts/deploy.sh ordering.
+        run: pnpm --filter worker exec wrangler d1 migrations apply queryjudge --remote --env demo
       - name: Deploy to Cloudflare Workers
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         # The public instance of this repo IS the demo: deploy the demo
