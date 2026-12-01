@@ -64,6 +64,9 @@ export const evalRounds = sqliteTable("eval_rounds", {
   // Nullable (M6): set for rounds collected from a search source; null for
   // file-imported rounds.
   searchSourceId: text("search_source_id").references(() => searchSources.id),
+  // Nullable: set when the round draws its queries from a query set; null
+  // for rounds populated without one. Lazy-referenced like search_source_id.
+  querySetId: text("query_set_id").references(() => querySets.id),
   createdAt: createdAt(),
 });
 
@@ -423,5 +426,6 @@ export const resampleRecords = sqliteTable("resample_records", {
 });
 
 // Referenced in lazy `.references(() => …)` callbacks above; importing from
-// ./schema (which re-exports this file) is safe because access is deferred.
-import { llmConfigs, projects, searchSources, users } from "./schema";
+// ./schema (which re-exports this file and ./schema-query-sets) is safe
+// because access is deferred.
+import { llmConfigs, projects, querySets, searchSources, users } from "./schema";

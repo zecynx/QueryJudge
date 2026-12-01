@@ -99,6 +99,13 @@
       "when": 1796107428868,
       "tag": "0013_golden_results_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1796118588801,
+      "tag": "0014_rapid_professor_monster",
+      "breakpoints": true
     }
   ]
 }

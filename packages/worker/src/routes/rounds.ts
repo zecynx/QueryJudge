@@ -273,6 +273,8 @@ app.post(
         // replaces them.
         config: JSON.stringify({ top_n, judging }),
         searchSourceId: search_source_id,
+        // Search-source rounds draw from the full library, not a query set.
+        querySetId: null,
         createdAt: new Date(),
       };
       await db.insert(evalRounds).values(round);
@@ -316,6 +318,8 @@ app.post(
       config: JSON.stringify({ judging }),
       // File-imported round; search-source rounds arrive with M6 Task 5.
       searchSourceId: null,
+      // File-imported round; query-set rounds arrive with the sampling API.
+      querySetId: null,
       createdAt: new Date(),
     };
     await db.insert(evalRounds).values(round);

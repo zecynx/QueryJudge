@@ -225,3 +225,5 @@ export * from "./schema-judging";
 // ./schema-judging (which this file re-exports) is safe because access is
 // deferred — the same pattern schema-judging.ts uses for ./schema.
 import { goldenTasks } from "./schema-judging";
+
+export * from "./schema-query-sets";
