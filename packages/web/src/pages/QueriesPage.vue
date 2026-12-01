@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import JudgmentDrilldown from "../components/JudgmentDrilldown.vue";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
+import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import { useAuthStore } from "../stores/auth";
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const projectId = route.params.id as string;
 
@@ -40,6 +42,11 @@ const queriesPageSize = 20;
 const queriesLoading = ref(false);
 const queriesError = ref("");
 const importDialogVisible = ref(false);
+const wizardVisible = ref(false);
+
+function goQuerySets(): void {
+  void router.push(`/projects/${projectId}/query-sets`);
+}
 
 // --- Results browsing (PM/admin) ---
 const rounds = ref<Round[]>([]);
@@ -122,9 +129,17 @@ onMounted(() => {
         <span class="total-text">
           {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
         </span>
-        <el-button type="primary" @click="importDialogVisible = true">
-          {{ t("page.projectDetail.queries.import") }}
-        </el-button>
+        <div class="toolbar-actions">
+          <template v-if="canManage">
+            <el-button @click="goQuerySets">{{ t("page.queries.sets") }}</el-button>
+            <el-button type="primary" @click="wizardVisible = true">
+              {{ t("page.querySets.create") }}
+            </el-button>
+          </template>
+          <el-button type="primary" @click="importDialogVisible = true">
+            {{ t("page.projectDetail.queries.import") }}
+          </el-button>
+        </div>
       </div>
       <el-alert v-if="queriesError" type="error" :title="queriesError" class="tab-error" />
       <el-table
@@ -156,6 +171,7 @@ onMounted(() => {
       :project-id="projectId"
       @imported="loadQueries"
     />
+    <QuerySetWizardDialog v-model="wizardVisible" :project-id="projectId" />
     <JudgmentDrilldown
       v-if="drill.queryId && drill.roundId"
       :round-id="drill.roundId"
@@ -185,6 +201,11 @@ onMounted(() => {
   justify-content: space-between;
   margin-bottom: 12px;
 }
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+}
+
 .total-text {
   font-size: 13px;
   color: #606266;

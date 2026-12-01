@@ -13,6 +13,7 @@ vi.mock("element-plus", async (importOriginal) => {
 import { ElMessage } from "element-plus";
 import { api } from "./api/client";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
+import QuerySetsPage from "./pages/QuerySetsPage.vue";
 import { projectContextGuard, requireAuthGuard, resolveRoundPath, router } from "./router";
 import { useAuthStore } from "./stores/auth";
 import { useCurrentProjectStore } from "./stores/currentProject";
@@ -156,6 +157,14 @@ describe("project-scoped routes", () => {
     for (const path of ["/projects/p1/queries", "/projects/p1/rounds", "/projects/p1/rounds/r1"]) {
       expect(router.resolve(path).matched.length, path).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("query sets route", () => {
+  it("matches /projects/:id/query-sets to QuerySetsPage", () => {
+    const resolved = router.resolve("/projects/p1/query-sets");
+    expect(resolved.matched.length).toBeGreaterThan(0);
+    expect(resolved.matched.at(-1)?.components?.default).toBe(QuerySetsPage);
   });
 });
 

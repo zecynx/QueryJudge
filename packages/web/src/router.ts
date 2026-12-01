@@ -18,6 +18,7 @@ import PerformancePage from "./pages/PerformancePage.vue";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
 import ProjectManagementPage from "./pages/ProjectManagementPage.vue";
 import QueriesPage from "./pages/QueriesPage.vue";
+import QuerySetsPage from "./pages/QuerySetsPage.vue";
 import RatingPage from "./pages/RatingPage.vue";
 import RoundDetailPage from "./pages/RoundDetailPage.vue";
 import RoundRedirectPage from "./pages/RoundRedirectPage.vue";
@@ -113,6 +114,7 @@ export const router = createRouter({
         { path: "projects/:id/arbitration", component: ArbitrationPage },
         { path: "projects/:id/my", component: MyRecordsPage },
         { path: "projects/:id/queries", component: QueriesPage },
+        { path: "projects/:id/query-sets", component: QuerySetsPage },
         { path: "projects/:id/rounds", component: RoundsPage },
         { path: "projects/:id/rounds/:roundId", component: RoundDetailPage },
         { path: "projects/:id/golden", component: GoldenBankPage },
