@@ -14,8 +14,11 @@ import {
   pairs,
   projects,
   queries,
+  querySetMembers,
+  querySets,
   searchSources,
 } from "../db/schema";
+import { DEMO_ROUND_QUERY_CAP, isDemoMode } from "../demo/gate";
 import { queryHash } from "../judging/fingerprint";
 import { finalizeRoundIfComplete } from "../judging/fetch-consumer";
 import { parseDelimited } from "../judging/parse";
@@ -61,9 +64,14 @@ const createSchema = z
     name: z.string().min(1).max(200),
     // M6: create the round against a search source instead of waiting for a
     // file import. The round starts 'collecting' and one fetch job +
-    // queue message is created per project query; the fetch consumer flips
-    // the round to 'draft' when all jobs resolve.
+    // queue message is created per project query (or per query-set member
+    // when query_set_id is given); the fetch consumer flips the round to
+    // 'draft' when all jobs resolve.
     search_source_id: z.string().min(1).optional(),
+    // Optional query-set reference for search-source rounds: the round draws
+    // its queries from the set's members instead of the full library.
+    // Ignored (not stored, not validated) for file-import rounds.
+    query_set_id: z.string().min(1).optional(),
     // Results kept per query (connector-side top-N). Only meaningful with
     // search_source_id; ignored for file-import rounds.
     top_n: z.number().int().min(1).max(100).default(20),
@@ -92,6 +100,11 @@ function serializeRound(
     PAIR_STATUSES.map((s) => [s, 0]),
   ),
   includeJudging = true,
+  // The round's source query set, pre-loaded by the caller (undefined → the
+  // key is omitted entirely). Like `judging`, the key is management-view
+  // only: the double-blind contract hides from raters whether a round drew
+  // from a named set.
+  querySet?: { id: string; name: string } | null,
 ) {
   return {
     id: row.id,
@@ -100,6 +113,7 @@ function serializeRound(
     status: row.status,
     createdAt: row.createdAt,
     pairCounts,
+    ...(includeJudging && querySet !== undefined ? { query_set: querySet } : {}),
     // PM/admin read back the judging mode (human default for pre-M7 rounds).
     // For judging roles the key is absent, not null: mode and config ids are
     // LLM implementation details hidden by the double-blind contract.
@@ -202,6 +216,31 @@ async function findOwningRound(
   return { round: rows[0].round, fingerprintFields };
 }
 
+/** Loads a query set owned by the project together with its member query ids
+ * (ascending — the dispatch order for fetch jobs and queue messages). A set
+ * id owned by another project is indistinguishable from a missing row
+ * (null), matching the search-source ownership check. */
+async function findSetMembers(
+  db: Db,
+  setId: string,
+  projectId: string,
+): Promise<{ id: string; name: string; memberQueryIds: string[] } | null> {
+  const setRows = await db
+    .select({ id: querySets.id, name: querySets.name })
+    .from(querySets)
+    .where(and(eq(querySets.id, setId), eq(querySets.projectId, projectId)))
+    .limit(1);
+  if (setRows.length === 0) {
+    return null;
+  }
+  const members = await db
+    .select({ queryId: querySetMembers.queryId })
+    .from(querySetMembers)
+    .where(eq(querySetMembers.querySetId, setId))
+    .orderBy(asc(querySetMembers.queryId));
+  return { ...setRows[0], memberQueryIds: members.map((m) => m.queryId) };
+}
+
 app.post(
   "/projects/:id/rounds",
   requireRole("tenant_admin", "project_manager"),
@@ -215,7 +254,7 @@ app.post(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const { name, search_source_id, top_n, judging: judgingInput } =
+    const { name, search_source_id, query_set_id, top_n, judging: judgingInput } =
       c.req.valid("json");
     const judging: RoundJudging = judgingInput ?? {
       mode: "human",
@@ -247,13 +286,44 @@ app.post(
         return c.json({ error: "queue_not_configured" }, 503);
       }
 
-      // The round's query set is the project's full query library (the M2
-      // file-import flow matches import rows against the same library).
-      const queryRows = await db
-        .select({ id: queries.id })
-        .from(queries)
-        .where(eq(queries.projectId, projectId))
-        .orderBy(asc(queries.createdAt), asc(queries.id));
+      // Task 7: with query_set_id the round draws its queries from that
+      // set's members instead of the full library. The set must belong to
+      // this project, hold at least one member, and — on demo deployments
+      // only — stay under the demo round cap. All checks run before any
+      // round/job row or queue message exists (the FK on
+      // eval_rounds.query_set_id is only the backstop).
+      let querySet: { id: string; name: string } | null = null;
+      let memberQueryIds: string[] | null = null;
+      if (query_set_id !== undefined) {
+        const set = await findSetMembers(db, query_set_id, projectId);
+        if (!set) {
+          return c.json({ error: "not_found" }, 404);
+        }
+        if (set.memberQueryIds.length === 0) {
+          return c.json({ error: "empty_set" }, 409);
+        }
+        if (
+          isDemoMode(c.env) &&
+          set.memberQueryIds.length > DEMO_ROUND_QUERY_CAP
+        ) {
+          return c.json({ error: "demo_round_too_large" }, 409);
+        }
+        querySet = { id: set.id, name: set.name };
+        memberQueryIds = set.memberQueryIds;
+      }
+
+      // The round's query set is the referenced set's members when
+      // query_set_id was given, otherwise the project's full query library
+      // (the M2 file-import flow matches import rows against the same
+      // library).
+      const queryRows =
+        memberQueryIds !== null
+          ? memberQueryIds.map((id) => ({ id }))
+          : await db
+              .select({ id: queries.id })
+              .from(queries)
+              .where(eq(queries.projectId, projectId))
+              .orderBy(asc(queries.createdAt), asc(queries.id));
 
       // An empty library would deadlock the round: zero jobs and zero
       // messages means finalizeRoundIfComplete never runs, so the round
@@ -273,8 +343,8 @@ app.post(
         // replaces them.
         config: JSON.stringify({ top_n, judging }),
         searchSourceId: search_source_id,
-        // Search-source rounds draw from the full library, not a query set.
-        querySetId: null,
+        // Set-based rounds store the reference; full-library rounds keep null.
+        querySetId: querySet ? querySet.id : null,
         createdAt: new Date(),
       };
       await db.insert(evalRounds).values(round);
@@ -307,7 +377,12 @@ app.post(
         entityId: round.id,
         detail: { name, search_source_id },
       });
-      return c.json({ round: serializeRound(round) }, 201);
+      // Management-only route (requireRole above), so the query_set key —
+      // the referenced set or null for full-library rounds — is safe to emit.
+      return c.json(
+        { round: serializeRound(round, undefined, true, querySet) },
+        201,
+      );
     }
 
     const round: Round = {
@@ -318,7 +393,8 @@ app.post(
       config: JSON.stringify({ judging }),
       // File-imported round; search-source rounds arrive with M6 Task 5.
       searchSourceId: null,
-      // File-imported round; query-set rounds arrive with the sampling API.
+      // File-import rounds ignore query_set_id (not stored, not validated):
+      // the field only has meaning for search-source rounds.
       querySetId: null,
       createdAt: new Date(),
     };
@@ -332,7 +408,7 @@ app.post(
       entityId: round.id,
       detail: { name },
     });
-    return c.json({ round: serializeRound(round) }, 201);
+    return c.json({ round: serializeRound(round, undefined, true, null) }, 201);
   },
 );
 
@@ -380,9 +456,35 @@ app.get("/projects/:id/rounds", async (c) => {
     session.userId,
     session.tenantId,
   );
+  // Management also sees which query set (if any) each round drew from. One
+  // inArray lookup for the whole list — no per-round queries. Raters never
+  // receive the key (serializeRound's includeJudging gate), so the lookup is
+  // skipped for them.
+  const querySetById = new Map<string, { id: string; name: string }>();
+  if (includeJudging) {
+    const setIds = [
+      ...new Set(
+        rows.map((r) => r.querySetId).filter((id): id is string => id !== null),
+      ),
+    ];
+    if (setIds.length > 0) {
+      const setRows = await db
+        .select({ id: querySets.id, name: querySets.name })
+        .from(querySets)
+        .where(inArray(querySets.id, setIds));
+      for (const s of setRows) {
+        querySetById.set(s.id, s);
+      }
+    }
+  }
   return c.json({
     rounds: rows.map((r) =>
-      serializeRound(r, countsByRound.get(r.id), includeJudging),
+      serializeRound(
+        r,
+        countsByRound.get(r.id),
+        includeJudging,
+        r.querySetId ? (querySetById.get(r.querySetId) ?? null) : null,
+      ),
     ),
     total: rows.length,
   });
@@ -1026,7 +1128,20 @@ app.post(
       .from(evalRounds)
       .where(eq(evalRounds.id, roundId))
       .limit(1);
-    return c.json({ round: serializeRound(current[0]) });
+    // This route is management-only (requireRole above — raters get 403), so
+    // the query_set key is safe to emit here.
+    let querySet: { id: string; name: string } | null = null;
+    if (current[0].querySetId !== null) {
+      const setRows = await db
+        .select({ id: querySets.id, name: querySets.name })
+        .from(querySets)
+        .where(eq(querySets.id, current[0].querySetId))
+        .limit(1);
+      querySet = setRows[0] ?? null;
+    }
+    return c.json({
+      round: serializeRound(current[0], undefined, true, querySet),
+    });
   },
 );
 

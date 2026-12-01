@@ -15,12 +15,15 @@ import {
   productSnapshots,
   projects,
   queries,
+  querySetMembers,
+  querySets,
   searchSources,
   tenants,
   users,
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { app } from "../src/index";
 import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
 import { finalizePair } from "../src/judging/finalize";
 import { productFingerprint } from "../src/judging/fingerprint";
@@ -1299,5 +1302,434 @@ describe("search-source rounds (M6)", () => {
     const pbody = (await progress.json()) as Record<string, unknown>;
     expect(pbody.status).toBe("collecting");
     expect(pbody.fetch).toEqual({ total: 1, pending: 1, success: 0, failed: 0 });
+  });
+});
+
+describe("query-set rounds (Task 7)", () => {
+  let setProjectId = "";
+  let setId = "";
+  let setName = "";
+  let memberQueryIds: string[] = [];
+  let adminUserId = "";
+
+  afterEach(() => {
+    setConsumerFetchImpl(null);
+  });
+
+  function createRoundIn(
+    pid: string,
+    cookie: string,
+    body: unknown,
+  ): Promise<Response> {
+    return SELF.fetch(`${BASE}/api/projects/${pid}/rounds`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** A queue binding that records messages instead of dispatching them:
+   *  keeps the big-fixture tests deterministic (no background consumer
+   *  storm) while still exercising the handler's full dispatch logic. */
+  function makeRecordingQueue(sent: Array<{ round_id: string; query_id: string }>) {
+    return {
+      send: async () => {},
+      sendBatch: async (
+        messages: Array<{ body: { round_id: string; query_id: string } }>,
+      ) => {
+        sent.push(...messages.map((m) => m.body));
+      },
+    } as unknown as Env["SEARCH_FETCH"];
+  }
+
+  beforeAll(async () => {
+    const db = createDb(env as Env);
+    const adminRows = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    adminUserId = adminRows[0].id;
+
+    // A project with a 6-query library (the main projectId library is pinned
+    // at 3 queries by the M6 tests above, so it cannot host a 5-member set).
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "query-set-rounds" }),
+    });
+    expect(created.status).toBe(201);
+    setProjectId = ((await created.json()) as { id: string }).id;
+
+    const imported = await SELF.fetch(
+      `${BASE}/api/projects/${setProjectId}/queries/import`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          format: "csv",
+          content: "text\nset-q1\nset-q2\nset-q3\nset-q4\nset-q5\nset-q6\n",
+        }),
+      },
+    );
+    expect(imported.status).toBe(201);
+
+    // A 5-member set drawn through the real sampling API.
+    const setRes = await SELF.fetch(
+      `${BASE}/api/projects/${setProjectId}/query-sets`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          name: "Five Member Set",
+          spec: { method: "random", size: 5, seed: 7 },
+        }),
+      },
+    );
+    expect(setRes.status).toBe(201);
+    const setBody = (await setRes.json()) as {
+      set: { id: string; name: string };
+    };
+    setId = setBody.set.id;
+    setName = setBody.set.name;
+
+    const members = await db
+      .select({ queryId: querySetMembers.queryId })
+      .from(querySetMembers)
+      .where(eq(querySetMembers.querySetId, setId));
+    memberQueryIds = members.map((m) => m.queryId);
+    expect(memberQueryIds).toHaveLength(5);
+  });
+
+  it("(a) draws fetch jobs from the set's members and exposes query_set to management", async () => {
+    const sourceId = await makeSearchSource(setProjectId);
+    setConsumerFetchImpl(
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [{ id: "sq1", title: "Fetched One", category: "kitchen" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+
+    const res = await createRoundIn(setProjectId, adminCookie, {
+      name: "Set Round",
+      search_source_id: sourceId,
+      query_set_id: setId,
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      round: { id: string; status: string; query_set: unknown };
+    };
+    expect(body.round.status).toBe("collecting");
+    expect(body.round.query_set).toEqual({ id: setId, name: setName });
+    const roundId = body.round.id;
+
+    const db = createDb(env as Env);
+    const roundRows = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, roundId));
+    expect(roundRows[0].querySetId).toBe(setId);
+
+    // fetch_jobs cover exactly the set members — not the 6-query library.
+    const jobs = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.roundId, roundId));
+    expect(jobs).toHaveLength(5);
+    expect(new Set(jobs.map((j) => j.queryId))).toEqual(
+      new Set(memberQueryIds),
+    );
+
+    // The full M6 pipeline still runs off a set-sourced job list.
+    await waitFor(async () => {
+      const rows = await db
+        .select({ status: evalRounds.status })
+        .from(evalRounds)
+        .where(eq(evalRounds.id, roundId));
+      return rows[0]?.status === "draft";
+    });
+    const roundPairs = await db
+      .select()
+      .from(pairs)
+      .where(eq(pairs.roundId, roundId));
+    expect(roundPairs).toHaveLength(5);
+
+    // Management list and start responses carry the set reference too.
+    const list = await SELF.fetch(
+      `${BASE}/api/projects/${setProjectId}/rounds`,
+      { headers: { cookie: adminCookie } },
+    );
+    const listBody = (await list.json()) as {
+      rounds: Array<{ id: string; query_set: unknown }>;
+    };
+    expect(listBody.rounds.find((r) => r.id === roundId)?.query_set).toEqual({
+      id: setId,
+      name: setName,
+    });
+
+    const started = await startRound(roundId, adminCookie);
+    expect(started.status).toBe(200);
+    expect(
+      ((await started.json()) as { round: { query_set: unknown } }).round
+        .query_set,
+    ).toEqual({ id: setId, name: setName });
+  });
+
+  it("(b) 404s for an unknown set id or a set owned by another project", async () => {
+    const sourceId = await makeSearchSource(setProjectId);
+
+    const missing = await createRoundIn(setProjectId, adminCookie, {
+      name: "No Such Set",
+      search_source_id: sourceId,
+      query_set_id: crypto.randomUUID(),
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "not_found" });
+
+    // A set of a different project in the same tenant is still a 404.
+    const otherSet = await SELF.fetch(
+      `${BASE}/api/projects/${projectId}/query-sets`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          name: "Other Project Set",
+          spec: { method: "random", size: 2, seed: 3 },
+        }),
+      },
+    );
+    expect(otherSet.status).toBe(201);
+    const otherSetId = ((await otherSet.json()) as { set: { id: string } }).set
+      .id;
+
+    const foreign = await createRoundIn(setProjectId, adminCookie, {
+      name: "Foreign Set",
+      search_source_id: sourceId,
+      query_set_id: otherSetId,
+    });
+    expect(foreign.status).toBe(404);
+    expect(await foreign.json()).toEqual({ error: "not_found" });
+  });
+
+  it("(c) 409s empty_set for a 0-member set without persisting anything", async () => {
+    // An all-zero quota stratified draw is the one API path that persists a
+    // valid set with zero members.
+    const zero = await SELF.fetch(
+      `${BASE}/api/projects/${setProjectId}/query-sets`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          name: "Zero Member Set",
+          spec: {
+            method: "stratified",
+            seed: 1,
+            strata: { mode: "auto_quantile", quota: {} },
+          },
+        }),
+      },
+    );
+    expect(zero.status).toBe(201);
+    const zeroSetId = ((await zero.json()) as { set: { id: string } }).set.id;
+
+    const db = createDb(env as Env);
+    const members = await db
+      .select()
+      .from(querySetMembers)
+      .where(eq(querySetMembers.querySetId, zeroSetId));
+    expect(members).toHaveLength(0);
+
+    const sourceId = await makeSearchSource(setProjectId);
+    const jobsBefore = await db.select({ id: fetchJobs.id }).from(fetchJobs);
+    const res = await createRoundIn(setProjectId, adminCookie, {
+      name: "Empty Set Round",
+      search_source_id: sourceId,
+      query_set_id: zeroSetId,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "empty_set" });
+
+    // Rejected before any round/job row (and therefore any queue message).
+    const rounds = await db
+      .select()
+      .from(evalRounds)
+      .where(
+        and(
+          eq(evalRounds.projectId, setProjectId),
+          eq(evalRounds.name, "Empty Set Round"),
+        ),
+      );
+    expect(rounds).toHaveLength(0);
+    const jobsAfter = await db.select({ id: fetchJobs.id }).from(fetchJobs);
+    expect(jobsAfter).toHaveLength(jobsBefore.length);
+  });
+
+  it("(d) caps set-based rounds at 2000 queries in demo mode only", async () => {
+    // 2001-member fixture via direct chunked inserts (per the task ruling —
+    // drawing it through the sampling API would need a 2001-query library).
+    const db = createDb(env as Env);
+    const created = await SELF.fetch(`${BASE}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({ name: "demo-cap-project" }),
+    });
+    const capProjectId = ((await created.json()) as { id: string }).id;
+    const capSourceId = await makeSearchSource(capProjectId);
+
+    const queryIds: string[] = [];
+    for (let i = 0; i < 2001; i++) queryIds.push(crypto.randomUUID());
+    for (let i = 0; i < queryIds.length; i += 20) {
+      await db.insert(queries).values(
+        queryIds.slice(i, i + 20).map((id, j) => ({
+          id,
+          projectId: capProjectId,
+          text: `cap-query-${i + j}`,
+          hash: `cap-hash-${i + j}`,
+        })),
+      );
+    }
+    const capSetId = crypto.randomUUID();
+    await db.insert(querySets).values({
+      id: capSetId,
+      projectId: capProjectId,
+      name: "Cap Set",
+      method: "random",
+      spec: "{}",
+      createdBy: adminUserId,
+    });
+    for (let i = 0; i < queryIds.length; i += 20) {
+      await db.insert(querySetMembers).values(
+        queryIds.slice(i, i + 20).map((queryId) => ({
+          querySetId: capSetId,
+          queryId,
+          inclusionProb: 1,
+        })),
+      );
+    }
+
+    const init = {
+      method: "POST",
+      headers: { "Content-Type": "application/json", cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Cap Round",
+        search_source_id: capSourceId,
+        query_set_id: capSetId,
+      }),
+    };
+
+    // Demo deployment: hard reject before anything is persisted.
+    const demoRes = await app.request(
+      `${BASE}/api/projects/${capProjectId}/rounds`,
+      init,
+      { ...env, DEMO_MODE: "true" } as Env,
+    );
+    expect(demoRes.status).toBe(409);
+    expect(await demoRes.json()).toEqual({ error: "demo_round_too_large" });
+    const capRounds = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.projectId, capProjectId));
+    expect(capRounds).toHaveLength(0);
+
+    // Identical request on a normal deployment: 201. The queue binding is
+    // stubbed so the test stays deterministic (2001 messages would otherwise
+    // dispatch to the real consumer in the background); the stub also pins
+    // the dispatch order — member query id ascending.
+    const sent: Array<{ round_id: string; query_id: string }> = [];
+    const okRes = await app.request(
+      `${BASE}/api/projects/${capProjectId}/rounds`,
+      init,
+      { ...env, SEARCH_FETCH: makeRecordingQueue(sent) } as Env,
+    );
+    expect(okRes.status).toBe(201);
+    const okBody = (await okRes.json()) as {
+      round: { id: string; query_set: unknown };
+    };
+    expect(okBody.round.query_set).toEqual({ id: capSetId, name: "Cap Set" });
+
+    const jobs = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.roundId, okBody.round.id));
+    expect(jobs).toHaveLength(2001);
+    expect(new Set(jobs.map((j) => j.queryId))).toEqual(new Set(queryIds));
+    expect(sent.map((m) => m.query_id)).toEqual([...queryIds].sort());
+    for (const m of sent) expect(m.round_id).toBe(okBody.round.id);
+  }, 60_000);
+
+  it("(e) keeps the legacy full-library behavior when query_set_id is absent", async () => {
+    const sourceId = await makeSearchSource(projectId);
+    const sent: Array<{ round_id: string; query_id: string }> = [];
+    const res = await app.request(
+      `${BASE}/api/projects/${projectId}/rounds`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          name: "Legacy Full Library",
+          search_source_id: sourceId,
+        }),
+      },
+      { ...env, SEARCH_FETCH: makeRecordingQueue(sent) } as Env,
+    );
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      round: { id: string; status: string; query_set: unknown };
+    };
+    expect(body.round.status).toBe("collecting");
+    expect(body.round.query_set).toBeNull();
+
+    const db = createDb(env as Env);
+    const roundRows = await db
+      .select()
+      .from(evalRounds)
+      .where(eq(evalRounds.id, body.round.id));
+    expect(roundRows[0].querySetId).toBeNull();
+
+    // fetch_jobs still cover the whole 3-query library.
+    const library = await db
+      .select({ id: queries.id })
+      .from(queries)
+      .where(eq(queries.projectId, projectId));
+    expect(library).toHaveLength(3);
+    const jobs = await db
+      .select()
+      .from(fetchJobs)
+      .where(eq(fetchJobs.roundId, body.round.id));
+    expect(jobs).toHaveLength(3);
+    expect(new Set(jobs.map((j) => j.queryId))).toEqual(
+      new Set(library.map((q) => q.id)),
+    );
+    expect(sent).toHaveLength(3);
+
+    // The management list exposes query_set: null for set-less rounds.
+    const list = await SELF.fetch(`${BASE}/api/projects/${projectId}/rounds`, {
+      headers: { cookie: adminCookie },
+    });
+    const listBody = (await list.json()) as {
+      rounds: Array<{ id: string; query_set: unknown }>;
+    };
+    expect(
+      listBody.rounds.find((r) => r.id === body.round.id)?.query_set,
+    ).toBeNull();
+  });
+
+  it("(f) never exposes query_set (or judging) to raters", async () => {
+    // setProjectId holds the (a) round, which DOES reference a set — the
+    // rater view must still not carry the key (double-blind contract).
+    const res = await SELF.fetch(`${BASE}/api/projects/${setProjectId}/rounds`, {
+      headers: { cookie: raterCookie },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      rounds: Array<Record<string, unknown>>;
+    };
+    expect(body.rounds.length).toBeGreaterThan(0);
+    for (const round of body.rounds) {
+      expect(round).not.toHaveProperty("query_set");
+      expect(round).not.toHaveProperty("judging");
+    }
   });
 });
