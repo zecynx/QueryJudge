@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
@@ -12,10 +12,15 @@ const props = defineProps<{
   /** Shown in the dialog header for context — the drilldown payload itself
    * does not carry the round name. */
   roundName: string;
+  /** Optional round switcher (queries-page results browsing). When given,
+   * the header renders a select and switching emits switchRound; callers
+   * that omit it get exactly the old single-round behavior. */
+  rounds?: { id: string; name: string }[];
 }>();
 
 const emit = defineEmits<{
   close: [];
+  switchRound: [roundId: string];
 }>();
 
 interface DrillQuery {
@@ -114,6 +119,12 @@ async function load(): Promise<void> {
 }
 
 onMounted(load);
+watch(
+  () => props.roundId,
+  () => {
+    void load();
+  },
+);
 </script>
 
 <template>
@@ -126,7 +137,15 @@ onMounted(load);
   >
     <template #header>
       <span class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
-      <span class="drill-round-name">{{ roundName }}</span>
+      <el-select
+        v-if="rounds && rounds.length > 0"
+        :model-value="roundId"
+        class="drill-round-switch"
+        @change="(id: string) => emit('switchRound', id)"
+      >
+        <el-option v-for="round in rounds" :key="round.id" :label="round.name" :value="round.id" />
+      </el-select>
+      <span v-else class="drill-round-name">{{ roundName }}</span>
     </template>
 
     <div v-loading="loading" class="drill-body">
@@ -246,6 +265,9 @@ onMounted(load);
 .drill-round-name {
   font-size: 13px;
   color: #909399;
+}
+.drill-round-switch {
+  width: 200px;
 }
 .drill-body {
   min-height: 160px;

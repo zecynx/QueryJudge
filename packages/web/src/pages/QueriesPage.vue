@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 
 import { api } from "../api/client";
+import JudgmentDrilldown from "../components/JudgmentDrilldown.vue";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
+import { useAuthStore } from "../stores/auth";
 
 const { t } = useI18n();
 const route = useRoute();
+const auth = useAuthStore();
 const projectId = route.params.id as string;
+
+// Results browsing is PM/admin only (anti-pollution: raters must not see
+// other judges' grades before rating). The API enforces 403 regardless.
+const canManage = computed(() =>
+  (auth.user?.roles ?? []).some((role) => ["tenant_admin", "project_manager"].includes(role)),
+);
 
 interface Query {
   id: string;
@@ -19,6 +28,11 @@ interface Query {
   createdAt: string;
 }
 
+interface Round {
+  id: string;
+  name: string;
+}
+
 const queries = ref<Query[]>([]);
 const queriesTotal = ref(0);
 const queriesPage = ref(1);
@@ -26,6 +40,13 @@ const queriesPageSize = 20;
 const queriesLoading = ref(false);
 const queriesError = ref("");
 const importDialogVisible = ref(false);
+
+// --- Results browsing (PM/admin) ---
+const rounds = ref<Round[]>([]);
+const drill = reactive<{ queryId: string | null; roundId: string | null }>({
+  queryId: null,
+  roundId: null,
+});
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
@@ -48,16 +69,46 @@ async function loadQueries(): Promise<void> {
   }
 }
 
+async function loadRounds(): Promise<void> {
+  try {
+    const res = await api<{ rounds: Round[] }>(`/api/projects/${projectId}/rounds`);
+    rounds.value = res.rounds;
+  } catch {
+    // The switcher is an enhancement; row clicks still open the latest
+    // round's results once rounds load on retry.
+  }
+}
+
+/** Opens the per-round results for a query (PM/admin only). Defaults to
+ * the latest round (the list arrives createdAt-ascending). */
+function openResults(query: Query): void {
+  if (!canManage.value) return;
+  const latest = rounds.value[rounds.value.length - 1];
+  if (!latest) return;
+  drill.queryId = query.id;
+  drill.roundId = latest.id;
+}
+
+const drillRoundName = computed(
+  () => rounds.value.find((r) => r.id === drill.roundId)?.name ?? "",
+);
+
 watch(queriesPage, loadQueries);
 watch(
   () => route.params.id,
   () => {
     queriesPage.value = 1;
+    drill.queryId = null;
+    drill.roundId = null;
     void loadQueries();
+    if (canManage.value) void loadRounds();
   },
 );
 
-onMounted(loadQueries);
+onMounted(() => {
+  void loadQueries();
+  if (canManage.value) void loadRounds();
+});
 </script>
 
 <template>
@@ -76,7 +127,12 @@ onMounted(loadQueries);
         </el-button>
       </div>
       <el-alert v-if="queriesError" type="error" :title="queriesError" class="tab-error" />
-      <el-table v-loading="queriesLoading" :data="queries">
+      <el-table
+        v-loading="queriesLoading"
+        :data="queries"
+        :row-class-name="canManage ? 'results-clickable' : ''"
+        @row-click="openResults"
+      >
         <el-table-column prop="text" :label="t('page.projectDetail.queries.colText')" min-width="280" show-overflow-tooltip />
         <el-table-column prop="category" :label="t('page.projectDetail.queries.colCategory')" width="140" />
         <el-table-column prop="queryType" :label="t('page.projectDetail.queries.colQueryType')" width="140" />
@@ -99,6 +155,15 @@ onMounted(loadQueries);
       v-model="importDialogVisible"
       :project-id="projectId"
       @imported="loadQueries"
+    />
+    <JudgmentDrilldown
+      v-if="drill.queryId && drill.roundId"
+      :round-id="drill.roundId"
+      :query-id="drill.queryId"
+      :round-name="drillRoundName"
+      :rounds="rounds"
+      @close="drill.queryId = null"
+      @switch-round="(id: string) => (drill.roundId = id)"
     />
   </div>
 </template>
@@ -130,5 +195,8 @@ onMounted(loadQueries);
 .tab-pagination {
   margin-top: 12px;
   justify-content: flex-end;
+}
+:deep(.results-clickable) {
+  cursor: pointer;
 }
 </style>
