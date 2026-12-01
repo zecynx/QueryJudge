@@ -1,9 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import {
+  evalRounds,
   projects,
   queries,
   querySetMembers,
@@ -21,7 +22,7 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { zValidator } from "../validation";
 
-// Query-set sampling endpoints (query-sets + sampling feature, Task 5).
+// Query-set sampling endpoints (query-sets + sampling feature, Tasks 5–6).
 //
 // POST /api/projects/:id/query-sets/preview — dry-run a sampling spec.
 //   Body { spec }; answers 200 { stats, estimated_size } where stats is the
@@ -40,6 +41,28 @@ import { zValidator } from "../validation";
 //   echoed min_freq-descending (design: "boundaries 落成数值存档"). Members
 //   are inserted with source="sampled" in 12-row chunks (D1's 100-bound-
 //   variable statement cap, same convention as queries.ts).
+//
+// GET /api/projects/:id/query-sets — list the project's sets, newest first
+//   (created_at desc, id desc). Each entry carries member_count and
+//   referenced_rounds (the eval_rounds.query_set_id count), both computed
+//   in SQL (COUNT(DISTINCT …) over left joins) — no rows are pulled into
+//   JS for counting. The list payload omits spec (detail-only).
+//
+// GET /api/projects/:id/query-sets/:sid — set detail: the full set payload
+//   (spec included) plus one page of members (?limit default 50, capped at
+//   500; ?offset) ordered query_id asc and joined to queries for the text.
+//   `total` is the set's full member count, not the page size.
+//
+// PATCH /api/projects/:id/query-sets/:sid — name/description only (strict
+//   zod: any other key, e.g. method, is 400 invalid_params; an empty body
+//   is 400 invalid_request, the search-sources convention). Members are
+//   immutable by design (design §5.4), so there is nothing else to patch.
+//   200 returns the updated set in the create response's shape.
+//
+// DELETE /api/projects/:id/query-sets/:sid — 409 set_in_use while any eval
+//   round references the set (design §5.4 freeze semantics); otherwise
+//   deletes the members, then the set, answers 204, and writes a
+//   query_set.delete audit row.
 //
 // Error contract: SamplingError codes pass through verbatim as 400 { error }
 // (empty_frame | quota_exceeds_population | invalid_spec); a requested
@@ -149,6 +172,24 @@ const createSchema = z
     name: z.string().min(1).max(200),
     description: z.string().optional(),
     spec: specSchema,
+  })
+  .strict();
+
+/** Member-page size cap for the detail endpoint (mirrors queries.ts). */
+const MAX_PAGE_LIMIT = 500;
+
+const detailQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+// Members are immutable once drawn (design §5.4); only the label fields
+// are patchable. Strict so a client attempting to rewrite method/spec gets
+// a 400 instead of a silently ignored key.
+const patchSchema = z
+  .object({
+    name: z.string().min(1).max(200).optional(),
+    description: z.string().nullable().optional(),
   })
   .strict();
 
@@ -264,6 +305,30 @@ async function findOwningProject(
   return rows.length > 0;
 }
 
+/** Loads a set scoped to its project; a set id owned by another project is
+ * indistinguishable from a missing row (404), same as cross-tenant ids. */
+async function findSet(
+  db: Db,
+  sid: string,
+  projectId: string,
+): Promise<QuerySet | null> {
+  const rows = await db
+    .select()
+    .from(querySets)
+    .where(and(eq(querySets.id, sid), eq(querySets.projectId, projectId)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** The set's full member count (detail `total`, patch response payload). */
+async function countMembers(db: Db, sid: string): Promise<number> {
+  const rows = await db
+    .select({ n: count() })
+    .from(querySetMembers)
+    .where(eq(querySetMembers.querySetId, sid));
+  return rows[0].n;
+}
+
 app.post(
   "/preview",
   requireRole("tenant_admin", "project_manager"),
@@ -372,5 +437,170 @@ app.post(
     return c.json({ set: serializeSet(setRow, result.members.length) }, 201);
   },
 );
+
+app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
+  const db = createDb(c.env);
+  const projectId = c.req.param("id") ?? "";
+  const tenantId = c.get("tenantId");
+
+  if (!(await findOwningProject(db, projectId, tenantId))) {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  // Both counts stay in SQL: one COUNT(DISTINCT …) per measure over the
+  // two left joins — DISTINCT collapses the member×round fan-out, and NULL
+  // join rows count as 0. No rows cross the wire for counting.
+  const rows = await db
+    .select({
+      id: querySets.id,
+      name: querySets.name,
+      description: querySets.description,
+      method: querySets.method,
+      createdAt: querySets.createdAt,
+      memberCount: countDistinct(querySetMembers.queryId),
+      referencedRounds: countDistinct(evalRounds.id),
+    })
+    .from(querySets)
+    .leftJoin(querySetMembers, eq(querySetMembers.querySetId, querySets.id))
+    .leftJoin(evalRounds, eq(evalRounds.querySetId, querySets.id))
+    .where(eq(querySets.projectId, projectId))
+    .groupBy(querySets.id)
+    .orderBy(desc(querySets.createdAt), desc(querySets.id));
+
+  return c.json({
+    sets: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      method: row.method,
+      member_count: row.memberCount,
+      referenced_rounds: row.referencedRounds,
+      created_at: row.createdAt,
+    })),
+  });
+});
+
+app.get(
+  "/:sid",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("query", detailQuerySchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const sid = c.req.param("sid") ?? "";
+    const tenantId = c.get("tenantId");
+
+    if (!(await findOwningProject(db, projectId, tenantId))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const set = await findSet(db, sid, projectId);
+    if (!set) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const { limit, offset } = c.req.valid("query");
+    const pageSize = Math.min(limit, MAX_PAGE_LIMIT);
+    const total = await countMembers(db, sid);
+    const members = await db
+      .select({
+        queryId: querySetMembers.queryId,
+        text: queries.text,
+        stratum: querySetMembers.stratum,
+        inclusionProb: querySetMembers.inclusionProb,
+        source: querySetMembers.source,
+      })
+      .from(querySetMembers)
+      .innerJoin(queries, eq(querySetMembers.queryId, queries.id))
+      .where(eq(querySetMembers.querySetId, sid))
+      .orderBy(asc(querySetMembers.queryId))
+      .limit(pageSize)
+      .offset(offset);
+
+    return c.json({
+      set: serializeSet(set, total),
+      members: members.map((m) => ({
+        query_id: m.queryId,
+        text: m.text,
+        stratum: m.stratum,
+        inclusion_prob: m.inclusionProb,
+        source: m.source,
+      })),
+      total,
+    });
+  },
+);
+
+app.patch(
+  "/:sid",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("json", patchSchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const sid = c.req.param("sid") ?? "";
+    const tenantId = c.get("tenantId");
+
+    if (!(await findOwningProject(db, projectId, tenantId))) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    const set = await findSet(db, sid, projectId);
+    if (!set) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const body = c.req.valid("json");
+    if (Object.keys(body).length === 0) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+
+    const patch: Partial<QuerySet> = {};
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.description !== undefined) patch.description = body.description;
+    await db.update(querySets).set(patch).where(eq(querySets.id, sid));
+
+    const updated = await findSet(db, sid, projectId);
+    return c.json({ set: serializeSet(updated!, await countMembers(db, sid)) });
+  },
+);
+
+app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) => {
+  const db = createDb(c.env);
+  const projectId = c.req.param("id") ?? "";
+  const sid = c.req.param("sid") ?? "";
+  const tenantId = c.get("tenantId");
+
+  if (!(await findOwningProject(db, projectId, tenantId))) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const set = await findSet(db, sid, projectId);
+  if (!set) {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  // Freeze semantics (design §5.4): a referenced set is immutable history —
+  // rounds compare against exactly the members they were created with.
+  const refs = await db
+    .select({ id: evalRounds.id })
+    .from(evalRounds)
+    .where(eq(evalRounds.querySetId, sid))
+    .limit(1);
+  if (refs.length > 0) {
+    return c.json({ error: "set_in_use" }, 409);
+  }
+
+  // Members first, then the set (D1 has no cascading FK).
+  await db.delete(querySetMembers).where(eq(querySetMembers.querySetId, sid));
+  await db.delete(querySets).where(eq(querySets.id, sid));
+  await auditLog(db, {
+    tenantId,
+    projectId,
+    userId: c.get("session").userId,
+    action: "query_set.delete",
+    entity: "query_set",
+    entityId: sid,
+    detail: { name: set.name, method: set.method },
+  });
+  return c.body(null, 204);
+});
 
 export default app;

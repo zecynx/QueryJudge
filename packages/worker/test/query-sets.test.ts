@@ -7,6 +7,7 @@ import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
 import {
   auditLogs,
+  evalRounds,
   memberships,
   queries,
   querySetMembers,
@@ -228,6 +229,31 @@ describe("role gate", () => {
       body: JSON.stringify({ spec: { method: "random", size: 5, seed: 1 } }),
     });
     expect(prev.status).toBe(401);
+  });
+
+  it("(e) returns 403 for a rater on list/detail/patch/delete", async () => {
+    const list = await fetchQuerySets("", { cookie: raterCookie });
+    expect(list.status).toBe(403);
+    expect(await list.json()).toEqual({ error: "forbidden" });
+
+    const detail = await fetchQuerySets("/some-set", { cookie: raterCookie });
+    expect(detail.status).toBe(403);
+    expect(await detail.json()).toEqual({ error: "forbidden" });
+
+    const patch = await fetchQuerySets("/some-set", {
+      method: "PATCH",
+      cookie: raterCookie,
+      body: JSON.stringify({ name: "x" }),
+    });
+    expect(patch.status).toBe(403);
+    expect(await patch.json()).toEqual({ error: "forbidden" });
+
+    const del = await fetchQuerySets("/some-set", {
+      method: "DELETE",
+      cookie: raterCookie,
+    });
+    expect(del.status).toBe(403);
+    expect(await del.json()).toEqual({ error: "forbidden" });
   });
 });
 
@@ -618,5 +644,395 @@ describe("spec validation", () => {
       spec: { method: "random", size: 5, seed: 1 },
     });
     expect(overlong.status).toBe(400);
+  });
+});
+
+describe("list", () => {
+  it("(a) returns member_count and referenced_rounds per set, ordered created_at desc, id desc", async () => {
+    const resA = await createSet(adminCookie, {
+      name: "list-a",
+      spec: { method: "random", size: 3, seed: 21 },
+    });
+    expect(resA.status).toBe(201);
+    const setA = ((await resA.json()) as { set: { id: string } }).set;
+    const resB = await createSet(adminCookie, {
+      name: "list-b",
+      description: "second",
+      spec: { method: "pps", size: 2, seed: 22 },
+    });
+    expect(resB.status).toBe(201);
+    const setB = ((await resB.json()) as { set: { id: string } }).set;
+
+    // A round referencing set A, seeded directly — the round-creation API
+    // only learns query_set_id in Task 7.
+    const db = createDb(env as Env);
+    await db.insert(evalRounds).values({
+      id: crypto.randomUUID(),
+      projectId,
+      name: "list-ref",
+      querySetId: setA.id,
+    });
+
+    const res = await fetchQuerySets("", { cookie: adminCookie });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      sets: {
+        id: string;
+        name: string;
+        description: string | null;
+        method: string;
+        member_count: number;
+        referenced_rounds: number;
+        created_at: string;
+      }[];
+    };
+
+    const a = body.sets.find((s) => s.id === setA.id);
+    const b = body.sets.find((s) => s.id === setB.id);
+    expect(a).toMatchObject({
+      name: "list-a",
+      description: null,
+      method: "random",
+      member_count: 3,
+      referenced_rounds: 1,
+    });
+    expect(b).toMatchObject({
+      name: "list-b",
+      description: "second",
+      method: "pps",
+      member_count: 2,
+      referenced_rounds: 0,
+    });
+    // The list payload carries no spec (detail-only field).
+    expect(a).not.toHaveProperty("spec");
+
+    // Ordering: created_at desc, ties broken by id desc (created_at has
+    // second precision, so same-second creations must not flake the test).
+    const expected = [...body.sets].sort(
+      (x, y) =>
+        y.created_at.localeCompare(x.created_at) || y.id.localeCompare(x.id),
+    );
+    expect(body.sets.map((s) => s.id)).toEqual(expected.map((s) => s.id));
+  });
+});
+
+interface DetailMember {
+  query_id: string;
+  text: string;
+  stratum: string | null;
+  inclusion_prob: number;
+  source: string;
+}
+
+interface DetailBody {
+  set: {
+    id: string;
+    name: string;
+    description: string | null;
+    method: string;
+    spec: Record<string, unknown>;
+    member_count: number;
+    created_at: string;
+  };
+  members: DetailMember[];
+  total: number;
+}
+
+describe("detail", () => {
+  it("(b) paginates members (limit/offset/total) with query text, ordered query_id asc", async () => {
+    const created = await createSet(adminCookie, {
+      name: "detail-set",
+      spec: { method: "random", size: 5, seed: 31 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    // Default page (limit 50) covers all 5 members.
+    const all = await fetchQuerySets(`/${set.id}`, { cookie: adminCookie });
+    expect(all.status).toBe(200);
+    const allBody = (await all.json()) as DetailBody;
+    expect(allBody.total).toBe(5);
+    expect(allBody.members).toHaveLength(5);
+    expect(allBody.set).toMatchObject({
+      id: set.id,
+      name: "detail-set",
+      description: null,
+      method: "random",
+      member_count: 5,
+    });
+    expect(allBody.set.spec).toMatchObject({
+      method: "random",
+      size: 5,
+      seed: 31,
+      library_size: LIBRARY_SIZE,
+    });
+
+    // Members carry the query text and arrive ordered query_id asc.
+    const ids = allBody.members.map((m) => m.query_id);
+    expect([...ids].sort()).toEqual(ids);
+    const db = createDb(env as Env);
+    const queryRows = await db
+      .select({ id: queries.id, text: queries.text })
+      .from(queries)
+      .where(eq(queries.projectId, projectId));
+    const textById = new Map(queryRows.map((q) => [q.id, q.text]));
+    for (const m of allBody.members) {
+      expect(m.text).toBe(textById.get(m.query_id));
+      expect(m.stratum).toBeNull();
+      expect(m.inclusion_prob).toBeCloseTo(5 / LIBRARY_SIZE, 10);
+      expect(m.source).toBe("sampled");
+    }
+
+    // Pages tile the full ordered list without overlap or gaps.
+    const pageIds: string[] = [];
+    for (const offset of [0, 2, 4]) {
+      const page = await fetchQuerySets(
+        `/${set.id}?limit=2&offset=${offset}`,
+        { cookie: adminCookie },
+      );
+      expect(page.status).toBe(200);
+      const pageBody = (await page.json()) as DetailBody;
+      expect(pageBody.total).toBe(5);
+      pageIds.push(...pageBody.members.map((m) => m.query_id));
+    }
+    expect(pageIds).toEqual(ids);
+
+    // Offset past the end: empty page, total unchanged.
+    const past = await fetchQuerySets(`/${set.id}?offset=10`, {
+      cookie: adminCookie,
+    });
+    expect(past.status).toBe(200);
+    const pastBody = (await past.json()) as DetailBody;
+    expect(pastBody.members).toHaveLength(0);
+    expect(pastBody.total).toBe(5);
+  });
+});
+
+describe("patch", () => {
+  it("(c) updates name/description; extra keys are rejected by strict zod", async () => {
+    const created = await createSet(adminCookie, {
+      name: "patch-me",
+      description: "before",
+      spec: { method: "random", size: 2, seed: 41 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    const res = await fetchQuerySets(`/${set.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "patched", description: null }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      set: {
+        id: string;
+        name: string;
+        description: string | null;
+        method: string;
+        member_count: number;
+      };
+    };
+    expect(body.set).toMatchObject({
+      id: set.id,
+      name: "patched",
+      description: null,
+      method: "random",
+      member_count: 2,
+    });
+
+    const db = createDb(env as Env);
+    const rows = await db.select().from(querySets).where(eq(querySets.id, set.id));
+    expect(rows[0].name).toBe("patched");
+    expect(rows[0].description).toBeNull();
+
+    // method is not patchable — the strict schema rejects the unknown key
+    // and the row stays untouched.
+    const bad = await fetchQuerySets(`/${set.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ method: "pps" }),
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toBe(
+      "invalid_params",
+    );
+    const after = await db
+      .select()
+      .from(querySets)
+      .where(eq(querySets.id, set.id));
+    expect(after[0].method).toBe("random");
+
+    const emptyName = await fetchQuerySets(`/${set.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "" }),
+    });
+    expect(emptyName.status).toBe(400);
+
+    // An empty patch is a client error (search-sources convention).
+    const noop = await fetchQuerySets(`/${set.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({}),
+    });
+    expect(noop.status).toBe(400);
+    expect(((await noop.json()) as { error: string }).error).toBe(
+      "invalid_request",
+    );
+  });
+});
+
+describe("delete", () => {
+  it("(d) returns 409 set_in_use while any round references the set", async () => {
+    const created = await createSet(adminCookie, {
+      name: "referenced",
+      spec: { method: "random", size: 2, seed: 51 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    const db = createDb(env as Env);
+    await db.insert(evalRounds).values({
+      id: crypto.randomUUID(),
+      projectId,
+      name: "blocker",
+      querySetId: set.id,
+    });
+
+    const res = await fetchQuerySets(`/${set.id}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "set_in_use" });
+
+    // Nothing was deleted.
+    expect(
+      await db.select().from(querySets).where(eq(querySets.id, set.id)),
+    ).toHaveLength(1);
+    expect(await membersOf(set.id)).toHaveLength(2);
+  });
+
+  it("(d) deletes an unreferenced set with its members and audits query_set.delete", async () => {
+    const created = await createSet(adminCookie, {
+      name: "doomed",
+      spec: { method: "random", size: 3, seed: 52 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    const res = await fetchQuerySets(`/${set.id}`, {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(res.status).toBe(204);
+
+    const db = createDb(env as Env);
+    expect(
+      await db.select().from(querySets).where(eq(querySets.id, set.id)),
+    ).toHaveLength(0);
+    expect(await membersOf(set.id)).toHaveLength(0);
+
+    const logs = await db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, "query_set.delete"),
+          eq(auditLogs.entityId, set.id),
+        ),
+      );
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      tenantId,
+      projectId,
+      entity: "query_set",
+      entityId: set.id,
+    });
+  });
+});
+
+describe("cross-project access", () => {
+  it("(f) returns 404 for another tenant on all four endpoints", async () => {
+    const created = await createSet(adminCookie, {
+      name: "private",
+      spec: { method: "random", size: 2, seed: 61 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    const list = await fetchQuerySets("", { cookie: otherTenantCookie });
+    expect(list.status).toBe(404);
+    expect(await list.json()).toEqual({ error: "not_found" });
+
+    const detail = await fetchQuerySets(`/${set.id}`, {
+      cookie: otherTenantCookie,
+    });
+    expect(detail.status).toBe(404);
+    expect(await detail.json()).toEqual({ error: "not_found" });
+
+    const patch = await fetchQuerySets(`/${set.id}`, {
+      method: "PATCH",
+      cookie: otherTenantCookie,
+      body: JSON.stringify({ name: "stolen" }),
+    });
+    expect(patch.status).toBe(404);
+
+    const del = await fetchQuerySets(`/${set.id}`, {
+      method: "DELETE",
+      cookie: otherTenantCookie,
+    });
+    expect(del.status).toBe(404);
+
+    // The set survived the foreign patch/delete attempts.
+    const db = createDb(env as Env);
+    const rows = await db
+      .select()
+      .from(querySets)
+      .where(eq(querySets.id, set.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].name).toBe("private");
+  });
+
+  it("(f) returns 404 when the set belongs to a different project of the same tenant", async () => {
+    const created = await createSet(adminCookie, {
+      name: "wrong-project",
+      spec: { method: "random", size: 2, seed: 62 },
+    });
+    expect(created.status).toBe(201);
+    const set = ((await created.json()) as { set: { id: string } }).set;
+
+    // emptyProjectId is owned by the same tenant but does not own the set.
+    const detail = await fetchQuerySets(
+      `/${set.id}`,
+      { cookie: adminCookie },
+      emptyProjectId,
+    );
+    expect(detail.status).toBe(404);
+    expect(await detail.json()).toEqual({ error: "not_found" });
+
+    const patch = await fetchQuerySets(
+      `/${set.id}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({ name: "nope" }),
+      },
+      emptyProjectId,
+    );
+    expect(patch.status).toBe(404);
+
+    const del = await fetchQuerySets(
+      `/${set.id}`,
+      { method: "DELETE", cookie: adminCookie },
+      emptyProjectId,
+    );
+    expect(del.status).toBe(404);
+
+    const db = createDb(env as Env);
+    expect(
+      await db.select().from(querySets).where(eq(querySets.id, set.id)),
+    ).toHaveLength(1);
   });
 });
