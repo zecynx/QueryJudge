@@ -502,9 +502,6 @@ onUnmounted(stopPolling);
   <div class="llm-configs-page">
     <div class="page-header">
       <div class="page-header-left">
-        <el-button text class="back-button" @click="router.push(`/projects/${projectId}`)">
-          ← {{ t("page.llmConfigs.backToProject") }}
-        </el-button>
         <h1 class="page-title">{{ t("page.llmConfigs.title") }}</h1>
       </div>
       <div class="page-header-actions">
@@ -809,9 +806,6 @@ onUnmounted(stopPolling);
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.back-button {
-  padding-left: 0;
 }
 .page-title {
   margin: 0;

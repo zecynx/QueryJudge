@@ -265,9 +265,6 @@ onMounted(async () => {
   <div class="golden-bank-page">
     <div class="page-header">
       <div class="page-header-left">
-        <el-button text class="back-button" @click="router.push(`/projects/${projectId}`)">
-          ← {{ t("page.goldenBank.backToProject") }}
-        </el-button>
         <h1 class="page-title">{{ t("page.goldenBank.title") }}</h1>
       </div>
       <el-button type="primary" @click="openAdd">{{ t("page.goldenBank.add") }}</el-button>
@@ -457,9 +454,6 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.back-button {
-  padding-left: 0;
 }
 .page-title {
   margin: 0;

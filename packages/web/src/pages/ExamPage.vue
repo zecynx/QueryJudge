@@ -208,10 +208,6 @@ function goRating(): void {
   void router.push(`/projects/${projectId}/tasks`);
 }
 
-function goProject(): void {
-  void router.push(`/projects/${projectId}`);
-}
-
 onMounted(() => {
   void load();
 });
@@ -221,9 +217,6 @@ onMounted(() => {
   <div class="exam-page">
     <div class="exam-header">
       <div class="exam-header-left">
-        <el-button text class="back-button" @click="goProject">
-          ← {{ t("page.exam.backToProject") }}
-        </el-button>
         <h2 class="exam-title">{{ t("page.exam.title") }}</h2>
       </div>
       <el-tag v-if="phase === 'question'" type="info" effect="plain">
@@ -336,7 +329,6 @@ onMounted(() => {
         <el-button v-else type="primary" :loading="starting" @click="startExam">
           {{ t("page.exam.result.retake") }}
         </el-button>
-        <el-button @click="goProject">{{ t("page.exam.result.backToProject") }}</el-button>
       </template>
     </el-result>
   </div>
@@ -357,9 +349,6 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.back-button {
-  padding-left: 0;
 }
 .exam-title {
   margin: 0;

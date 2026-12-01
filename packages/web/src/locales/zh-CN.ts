@@ -92,7 +92,6 @@ export default {
     },
     roundDetail: {
       title: "轮次详情",
-      backToProjects: "返回项目列表",
       loadError: "轮次进度加载失败，请稍后重试",
       pollingStopped: "连续多次刷新失败，已暂停自动刷新，请手动重试",
       retry: "重试",
@@ -470,7 +469,6 @@ export default {
     },
     searchSources: {
       title: "搜索源",
-      backToProject: "返回项目",
       create: "新建搜索源",
       loadError: "搜索源列表加载失败，请稍后重试",
       empty: "暂无搜索源，请先创建",
@@ -533,7 +531,6 @@ export default {
     },
     llmConfigs: {
       title: "LLM 配置",
-      backToProject: "返回项目",
       create: "新建配置",
       loadError: "LLM 配置列表加载失败，请稍后重试",
       empty: "暂无 LLM 配置，请先创建",
@@ -679,7 +676,6 @@ export default {
     },
     exam: {
       title: "准入考试",
-      backToProject: "返回项目",
       retry: "重试",
       progress: "第 {current} / {total} 题",
       submit: "提交",
@@ -709,12 +705,10 @@ export default {
         failedHint: "正确率未达到 {pass}% 的通过线，可以重新参加考试。",
         goRating: "前往标注台",
         retake: "重新考试",
-        backToProject: "返回项目",
       },
     },
     performance: {
       title: "绩效报表",
-      backToProject: "返回项目",
       loadError: "绩效数据加载失败，请稍后重试",
       csvError: "CSV 下载失败，请稍后重试",
       noValue: "—",
@@ -778,7 +772,6 @@ export default {
     },
     goldenBank: {
       title: "黄金题库",
-      backToProject: "返回项目",
       add: "入库",
       loadError: "题库加载失败，请稍后重试",
       empty: "暂无黄金题，请先入库",

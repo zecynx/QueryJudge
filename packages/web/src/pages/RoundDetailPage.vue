@@ -302,9 +302,6 @@ onUnmounted(stopPolling);
   <div class="round-detail-page">
     <div class="page-header">
       <div class="page-header-left">
-        <el-button text class="back-button" @click="router.push('/projects')">
-          ← {{ t("page.roundDetail.backToProjects") }}
-        </el-button>
         <h1 class="page-title">{{ t("page.roundDetail.title") }}</h1>
         <el-tag v-if="progress" :type="statusType(progress.status)">
           {{ statusLabel(progress.status) }}
@@ -487,9 +484,6 @@ onUnmounted(stopPolling);
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.back-button {
-  padding-left: 0;
 }
 .page-title {
   margin: 0;

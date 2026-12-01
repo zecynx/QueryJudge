@@ -221,9 +221,6 @@ onMounted(() => {
   <div class="performance-page">
     <div class="page-header">
       <div class="page-header-left">
-        <el-button text class="back-button" @click="router.push(`/projects/${projectId}`)">
-          ← {{ t("page.performance.backToProject") }}
-        </el-button>
         <h1 class="page-title">{{ t("page.performance.title") }}</h1>
       </div>
     </div>
@@ -411,9 +408,6 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.back-button {
-  padding-left: 0;
 }
 .page-title {
   margin: 0;
