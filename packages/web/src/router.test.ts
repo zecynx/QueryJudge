@@ -166,6 +166,27 @@ describe("query sets route", () => {
     expect(resolved.matched.length).toBeGreaterThan(0);
     expect(resolved.matched.at(-1)?.components?.default).toBe(QuerySetsPage);
   });
+
+  it("is gated to PM/admin via meta.roles", () => {
+    const resolved = router.resolve("/projects/p1/query-sets");
+    expect(resolved.meta.roles).toEqual(["tenant_admin", "project_manager"]);
+  });
+
+  it("forbids raters via requireAuthGuard", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    const path = "/projects/p1/query-sets";
+    const to = {
+      path,
+      fullPath: path,
+      meta: router.resolve(path).meta,
+    } as never;
+    await expect(requireAuthGuard(to, {} as never, {} as never)).resolves.toEqual({
+      path: "/403",
+    });
+  });
 });
 
 describe("resolveRoundPath", () => {

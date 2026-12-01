@@ -415,6 +415,7 @@ export default {
         submitting: "建集中…",
         success: "集合「{name}」创建成功",
         viewSets: "查看集合列表",
+        close: "关闭",
         error: {
           quotaExceedsPopulation: "存在配额超过层内查询数的分层，请调整配额",
           emptyFrame: "当前过滤条件下没有可抽样的查询",

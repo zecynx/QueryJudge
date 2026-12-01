@@ -139,7 +139,10 @@ function errorText(err: unknown): string {
   return t("page.querySets.wizard.error.generic");
 }
 
-/** Maps the wizard's form state onto Task 8's WizardState for buildSpec. */
+/** Maps the wizard's form state onto Task 8's WizardState for buildSpec.
+ * Boundary keys are trimmed here — the same normalization validBoundaries()
+ * applies for the preview spec — so the previewed and the created spec
+ * never drift apart on whitespace-padded keys (server 400s untrimmed). */
 function wizardState(): WizardState {
   return {
     method: method.value,
@@ -148,7 +151,7 @@ function wizardState(): WizardState {
     size: size.value,
     strataMode: strataMode.value,
     manualBoundaries: manualBoundaries.value.map((b) => ({
-      key: b.key,
+      key: b.key.trim(),
       minFreq: b.minFreq ?? Number.NaN,
     })),
     quota: { ...quota },
@@ -662,7 +665,7 @@ function goSets(): void {
         <el-button type="primary" @click="goSets">
           {{ t("page.querySets.wizard.viewSets") }}
         </el-button>
-        <el-button @click="visible = false">{{ t("page.querySets.wizard.cancel") }}</el-button>
+        <el-button @click="visible = false">{{ t("page.querySets.wizard.close") }}</el-button>
       </template>
       <template v-else-if="step === 0">
         <el-button @click="visible = false">{{ t("page.querySets.wizard.cancel") }}</el-button>

@@ -114,7 +114,11 @@ export const router = createRouter({
         { path: "projects/:id/arbitration", component: ArbitrationPage },
         { path: "projects/:id/my", component: MyRecordsPage },
         { path: "projects/:id/queries", component: QueriesPage },
-        { path: "projects/:id/query-sets", component: QuerySetsPage },
+        {
+          path: "projects/:id/query-sets",
+          component: QuerySetsPage,
+          meta: { roles: ["tenant_admin", "project_manager"] },
+        },
         { path: "projects/:id/rounds", component: RoundsPage },
         { path: "projects/:id/rounds/:roundId", component: RoundDetailPage },
         { path: "projects/:id/golden", component: GoldenBankPage },
