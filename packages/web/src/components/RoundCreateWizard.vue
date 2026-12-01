@@ -12,6 +12,7 @@ import {
   type PreviewFormat,
   type PreviewStats,
 } from "../utils/importPreview";
+import { estimatedPairs, needsSizeWarning } from "../utils/querySetWizard";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -73,6 +74,35 @@ const sourcesLoading = ref(false);
 const sourcesError = ref("");
 const searchForm = reactive({ sourceId: "", topN: 20 });
 const searchCreated = ref(false);
+
+// Task 10: optional query set the round draws from instead of the full
+// library (search mode only; file-import rounds ignore query sets).
+// `""` = 全库 (no query_set_id in the create body). Sets load lazily
+// alongside the source list when the wizard reaches the source step.
+interface QuerySetOption {
+  id: string;
+  name: string;
+  member_count: number;
+}
+const querySets = ref<QuerySetOption[]>([]);
+const querySetsLoading = ref(false);
+const querySetsError = ref("");
+const querySetId = ref("");
+
+const selectedQuerySet = computed(
+  () => querySets.value.find((set) => set.id === querySetId.value) ?? null,
+);
+/** Soft warning (never blocking): the chosen set × top_n would produce an
+ *  oversized judging workload. Reactive to the top_n input; a cleared
+ *  top_n input (undefined) falls back to the server-side default of 20. */
+const querySetSizeWarning = computed(() => {
+  const set = selectedQuerySet.value;
+  if (!set || !needsSizeWarning(set.member_count)) return "";
+  const topN = Number.isFinite(searchForm.topN) ? searchForm.topN : 20;
+  return t("page.projectDetail.roundWizard.querySetSizeWarning", {
+    count: estimatedPairs(set.member_count, topN),
+  });
+});
 
 // M7: judging mode picked at step 2 and sent as `judging` in the create
 // body. configA is the human_llm config / llm_panel's first judge, configB
@@ -170,6 +200,10 @@ function reset(): void {
   searchForm.sourceId = "";
   searchForm.topN = 20;
   searchCreated.value = false;
+  querySets.value = [];
+  querySetsLoading.value = false;
+  querySetsError.value = "";
+  querySetId.value = "";
   judgingForm.mode = "human";
   judgingForm.configA = "";
   judgingForm.configB = "";
@@ -216,6 +250,7 @@ async function submitName(): Promise<void> {
   await nameFormRef.value?.validate();
   if (sourceMode.value === "search") {
     void loadSources();
+    void loadQuerySets();
   }
   step.value = 1;
 }
@@ -235,6 +270,25 @@ async function loadSources(): Promise<void> {
     sourcesError.value = t("page.projectDetail.roundWizard.sourceLoadError");
   } finally {
     sourcesLoading.value = false;
+  }
+}
+
+/** Lists the project's query sets for the step-1 dropdown (search mode).
+ * Non-blocking unlike the source list: a failure leaves 全库 as the only
+ * option and round creation still works. */
+async function loadQuerySets(): Promise<void> {
+  if (querySetsLoading.value) return;
+  querySetsLoading.value = true;
+  querySetsError.value = "";
+  try {
+    const res = await api<{ sets: QuerySetOption[] }>(
+      `/api/projects/${props.projectId}/query-sets`,
+    );
+    querySets.value = res.sets;
+  } catch {
+    querySetsError.value = t("page.projectDetail.roundWizard.querySetLoadError");
+  } finally {
+    querySetsLoading.value = false;
   }
 }
 
@@ -324,6 +378,9 @@ async function proceedFromJudging(): Promise<void> {
       if (sourceMode.value === "search") {
         body.search_source_id = searchForm.sourceId;
         body.top_n = searchForm.topN;
+        if (querySetId.value) {
+          body.query_set_id = querySetId.value;
+        }
       }
       const res = await api<{ round: Round }>(`/api/projects/${props.projectId}/rounds`, {
         method: "POST",
@@ -341,6 +398,10 @@ async function proceedFromJudging(): Promise<void> {
       errorMessage.value = t("page.projectDetail.roundWizard.createQueueNotConfigured");
     } else if (err instanceof ApiError && err.code === "not_found") {
       errorMessage.value = t("page.projectDetail.roundWizard.createSourceNotFound");
+    } else if (err instanceof ApiError && err.code === "demo_round_too_large") {
+      // Mirrors DEMO_ROUND_QUERY_CAP in packages/worker/src/demo/gate.ts;
+      // the 409 body carries no cap value.
+      errorMessage.value = t("page.projectDetail.roundWizard.createDemoRoundTooLarge", { cap: 2000 });
     } else {
       errorMessage.value = t("page.projectDetail.roundWizard.createError");
     }
@@ -589,6 +650,39 @@ async function copySample(text: string, index: number): Promise<void> {
           >
             <el-option v-for="source in sources" :key="source.id" :value="source.id" :label="source.name" />
           </el-select>
+        </el-form-item>
+        <!-- Task 10: optional query set, only for search-source rounds. -->
+        <el-form-item
+          v-if="searchForm.sourceId"
+          :label="t('page.projectDetail.roundWizard.querySetLabel')"
+        >
+          <div class="query-set-field">
+            <el-select v-model="querySetId" :loading="querySetsLoading" class="source-select">
+              <el-option value="" :label="t('page.projectDetail.roundWizard.querySetAll')" />
+              <el-option
+                v-for="set in querySets"
+                :key="set.id"
+                :value="set.id"
+                :label="t('page.projectDetail.roundWizard.querySetOption', { name: set.name, count: set.member_count })"
+              />
+            </el-select>
+            <el-alert
+              v-if="querySetsError"
+              type="error"
+              :title="querySetsError"
+              class="query-set-note"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-if="querySetSizeWarning"
+              type="warning"
+              :title="querySetSizeWarning"
+              class="query-set-note"
+              show-icon
+              :closable="false"
+            />
+          </div>
         </el-form-item>
         <el-form-item :label="t('page.projectDetail.roundWizard.topNLabel')">
           <el-input-number v-model="searchForm.topN" :min="1" :max="100" />
@@ -912,6 +1006,12 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .source-select {
   width: 100%;
+}
+.query-set-field {
+  width: 100%;
+}
+.query-set-note {
+  margin-top: 8px;
 }
 .field-hint {
   font-size: 12px;
