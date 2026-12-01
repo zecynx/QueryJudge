@@ -1,14 +1,15 @@
-// Query-set sampling core (query-sets + sampling feature, Task 2).
+// Query-set sampling core (query-sets + sampling feature, Tasks 2–3).
 //
 // Pure functions over an in-memory query library — no D1, no I/O. The
 // routes (Task 5) persist {spec, seed} and call drawSample; the determinism
 // contract is: same spec + same seed + same library ⇒ identical member
 // list (order included), so any draw can be reproduced or audited later.
 //
-// This task lands the shared type contracts (consumed verbatim by Tasks
+// Task 2 landed the shared type contracts (consumed verbatim by Tasks
 // 3–5), the mulberry32 PRNG, filter/frame handling and the "random"
-// method. The stratified/pps branches are placeholders that throw
-// SamplingError("invalid_spec") until Tasks 3/4 implement their semantics.
+// method. Task 3 implements the stratified branch (auto_quantile / manual
+// with an unknown-frequency stratum). The pps branch stays a placeholder
+// throwing SamplingError("invalid_spec") until Task 4.
 
 export interface LibraryQuery {
   id: string;
@@ -32,7 +33,8 @@ export type SamplingSpec =
     }
   | { method: "pps"; size: number; seed: number; filters?: SampleFilters };
 
-// Declared here so Tasks 3–5 can import it; its semantics arrive in Task 3.
+// Declared in Task 2 so Tasks 3–5 can import it; drawStratified below
+// implements its semantics.
 export type StrataSpec =
   | {
       mode: "auto_quantile";
@@ -55,6 +57,15 @@ export interface DrawStats {
   frameSize: number;
   excludedNullFrequency: number;
   strata: { key: string; population: number; quota: number }[];
+  /**
+   * Effective frequency cut points, present only for stratified draws.
+   * auto_quantile materializes its rank-based cuts into numeric minFreq
+   * values (each tier's actual minimum frequency) so the draw can be
+   * archived and audited; manual echoes the validated, desc-sorted
+   * boundaries. The unknown stratum never appears here — it has no
+   * frequency cut point, only a quota.
+   */
+  boundaries?: { key: string; minFreq: number }[];
 }
 
 export interface DrawResult {
@@ -73,6 +84,13 @@ export class SamplingError extends Error {
     this.name = "SamplingError";
   }
 }
+
+/**
+ * Stratum key reserved for queries whose frequency is null. Null-frequency
+ * queries never enter a frequency stratum and never influence quantile cut
+ * points; they are drawn only via quota[UNKNOWN_STRATUM] (default 0).
+ */
+export const UNKNOWN_STRATUM = "unknown";
 
 /** mulberry32 PRNG: tiny seeded generator, uniform floats in [0, 1). */
 export function mulberry32(seed: number): () => number {
@@ -103,8 +121,9 @@ export function drawSample(
     case "random":
       return drawRandom(spec, frame);
     case "stratified":
+      return drawStratified(spec, frame);
     case "pps":
-      // Placeholders — Tasks 3/4 replace these branches.
+      // Placeholder — Task 4 replaces this branch.
       throw new SamplingError("invalid_spec");
   }
 }
@@ -150,6 +169,172 @@ function drawRandom(
       frameSize: frame.length,
       excludedNullFrequency: 0,
       strata: [],
+    },
+  };
+}
+
+const AUTO_TIER_KEYS = ["head", "mid", "tail"] as const;
+const DEFAULT_TIERS = { head: 0.1, mid: 0.3, tail: 0.6 };
+
+/**
+ * Stratified draw (Task 3). Strata are drawn in a fixed order — boundary
+ * order, then the unknown stratum last — all sharing a single seeded RNG,
+ * so the whole draw is one deterministic sequence.
+ *
+ * Null-frequency policy: queries with frequency === null are excluded from
+ * quantile computation and from every frequency stratum; they form the
+ * UNKNOWN_STRATUM stratum, drawn only via quota[UNKNOWN_STRATUM]
+ * (default 0) with inclusionProb = quota/population like any other stratum.
+ */
+function drawStratified(
+  spec: Extract<SamplingSpec, { method: "stratified" }>,
+  frame: LibraryQuery[],
+): DrawResult {
+  const { strata } = spec;
+
+  // Resolve the ordered frequency-stratum keys and the effective
+  // boundaries, validating the spec. Quota keys must name a known stratum
+  // (∪ {unknown}) in both modes.
+  let keys: string[];
+  let boundaries: { key: string; minFreq: number }[];
+  if (strata.mode === "auto_quantile") {
+    keys = [...AUTO_TIER_KEYS];
+    boundaries = []; // computed from the frame's rank cuts below
+  } else {
+    if (strata.boundaries.length === 0) {
+      throw new SamplingError("invalid_spec");
+    }
+    const seen = new Set<string>();
+    for (const b of strata.boundaries) {
+      // "unknown" is reserved for the null-frequency stratum; a frequency
+      // boundary with that key would make stratum assignment ambiguous.
+      if (seen.has(b.key) || b.key === UNKNOWN_STRATUM || !(b.minFreq >= 0)) {
+        throw new SamplingError("invalid_spec");
+      }
+      seen.add(b.key);
+    }
+    // Boundaries are matched in minFreq-descending order regardless of the
+    // order the caller provided them in (sort is stable for tied minFreq).
+    boundaries = strata.boundaries
+      .slice()
+      .sort((a, b) => b.minFreq - a.minFreq);
+    keys = boundaries.map((b) => b.key);
+  }
+  const validQuotaKeys = new Set([...keys, UNKNOWN_STRATUM]);
+  for (const key of Object.keys(strata.quota)) {
+    if (!validQuotaKeys.has(key)) throw new SamplingError("invalid_spec");
+  }
+  const quotaOf = (key: string): number => strata.quota[key] ?? 0;
+
+  // Split the frame. Null-frequency queries go straight to the unknown
+  // stratum; the rest are sorted into the canonical (frequency desc, id
+  // asc) order — for auto_quantile this IS the rank order used for tier
+  // assignment, and for manual it makes each stratum's draw independent of
+  // the caller's library order.
+  const nullFreq: LibraryQuery[] = [];
+  const nonNull: LibraryQuery[] = [];
+  for (const q of frame) {
+    (q.frequency === null ? nullFreq : nonNull).push(q);
+  }
+  nonNull.sort(
+    (a, b) =>
+      b.frequency! - a.frequency! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  nullFreq.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  // Assign every non-null query to exactly one frequency stratum.
+  const populations = new Map<string, LibraryQuery[]>();
+  if (strata.mode === "auto_quantile") {
+    const tiers = strata.tiers ?? DEFAULT_TIERS;
+    const n = nonNull.length;
+    // Rank-based cuts, never value-based: cumulative tier shares rounded
+    // onto the rank axis. Equal-frequency queries straddling a cut are
+    // split by rank (id asc), so a cut never has to decide between
+    // identical values, and every query gets exactly one stratum. Clamps
+    // keep degenerate custom tiers well-defined.
+    const cut1 = Math.min(n, Math.max(0, Math.round(n * tiers.head)));
+    const cut2 = Math.min(
+      n,
+      Math.max(cut1, Math.round(n * (tiers.head + tiers.mid))),
+    );
+    const ranges: [key: string, start: number, end: number][] = [
+      ["head", 0, cut1],
+      ["mid", cut1, cut2],
+      ["tail", cut2, n],
+    ];
+    for (const [key, start, end] of ranges) {
+      populations.set(key, nonNull.slice(start, end));
+    }
+    boundaries = ranges.map(([key, start, end]) => ({
+      key,
+      // Archived cut point = the tier's actual minimum frequency (sorted
+      // desc, so the last member is the minimum). An empty tier archives
+      // the value at its cut — the first frequency that would have entered
+      // it — or 0 when no lower frequency exists.
+      minFreq:
+        end > start
+          ? nonNull[end - 1].frequency!
+          : start < n
+            ? nonNull[start].frequency!
+            : 0,
+    }));
+  } else {
+    for (const key of keys) populations.set(key, []);
+    for (const q of nonNull) {
+      // First boundary (highest minFreq) whose threshold the query meets;
+      // anything below the smallest threshold falls into the last stratum.
+      const hit =
+        boundaries.find((b) => b.minFreq <= q.frequency!) ??
+        boundaries[boundaries.length - 1];
+      populations.get(hit.key)!.push(q);
+    }
+  }
+  populations.set(UNKNOWN_STRATUM, nullFreq);
+
+  const allKeys = [...keys, UNKNOWN_STRATUM];
+  const totalQuota = allKeys.reduce((sum, key) => sum + quotaOf(key), 0);
+  if (frame.length === 0 && totalQuota > 0) {
+    throw new SamplingError("empty_frame");
+  }
+  // Quotas are hard requirements: never silently truncate a stratum.
+  for (const key of allKeys) {
+    if (quotaOf(key) > populations.get(key)!.length) {
+      throw new SamplingError("quota_exceeds_population");
+    }
+  }
+
+  // One RNG for all strata, drawn in the fixed order above: per stratum a
+  // partial Fisher–Yates from the head (same scheme as the random method),
+  // so quota draws cost quota swaps.
+  const rng = mulberry32(spec.seed);
+  const members: DrawnMember[] = [];
+  for (const key of allKeys) {
+    const pool = populations.get(key)!;
+    const take = quotaOf(key);
+    for (let i = 0; i < take; i++) {
+      const j = i + Math.floor(rng() * (pool.length - i));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    for (let i = 0; i < take; i++) {
+      members.push({
+        queryId: pool[i].id,
+        stratum: key,
+        inclusionProb: take / pool.length,
+      });
+    }
+  }
+
+  return {
+    members,
+    stats: {
+      frameSize: frame.length,
+      excludedNullFrequency: 0,
+      strata: allKeys.map((key) => ({
+        key,
+        population: populations.get(key)!.length,
+        quota: quotaOf(key),
+      })),
+      boundaries,
     },
   };
 }

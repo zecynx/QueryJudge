@@ -4,6 +4,8 @@ import {
   drawSample,
   mulberry32,
   SamplingError,
+  UNKNOWN_STRATUM,
+  type DrawnMember,
   type LibraryQuery,
   type SamplingSpec,
 } from "../src/judging/sampling";
@@ -159,25 +161,357 @@ describe("drawSample / random", () => {
   });
 });
 
-describe("drawSample / placeholders", () => {
-  it("throws invalid_spec for stratified until Task 3", () => {
+describe("drawSample / stratified / auto_quantile", () => {
+  // 100 non-null queries with frequency 1..100 (ids fq1..fq100) plus 30
+  // null-frequency queries (ids nq0..nq29).
+  const nonNullLib: LibraryQuery[] = Array.from({ length: 100 }, (_, i) => ({
+    id: `fq${i + 1}`,
+    frequency: i + 1,
+    category: null,
+    queryType: null,
+  }));
+  const nullLib: LibraryQuery[] = Array.from({ length: 30 }, (_, i) => ({
+    id: `nq${i}`,
+    frequency: null,
+    category: null,
+    queryType: null,
+  }));
+  const mixedLib = [...nonNullLib, ...nullLib];
+  const autoSpec: SamplingSpec = {
+    method: "stratified",
+    seed: 42,
+    strata: {
+      mode: "auto_quantile",
+      quota: { head: 5, mid: 10, tail: 20 },
+    },
+  };
+
+  it("computes quantile boundaries from non-null frequencies only", () => {
+    const withNulls = drawSample(autoSpec, mixedLib);
+    const withoutNulls = drawSample(autoSpec, nonNullLib);
+    // The 30 null-frequency queries must not shift the cut points.
+    expect(withNulls.stats.boundaries).toEqual(withoutNulls.stats.boundaries);
+    // Default tiers {head:0.1, mid:0.3, tail:0.6} over 100 queries cut the
+    // ranks at 10/40; minFreq archives each tier's actual minimum frequency.
+    expect(withNulls.stats.boundaries).toEqual([
+      { key: "head", minFreq: 91 },
+      { key: "mid", minFreq: 61 },
+      { key: "tail", minFreq: 1 },
+    ]);
+  });
+
+  it("assigns every null-frequency query exclusively to the unknown stratum", () => {
+    const result = drawSample(
+      {
+        method: "stratified",
+        seed: 42,
+        strata: {
+          mode: "auto_quantile",
+          quota: { head: 0, mid: 0, tail: 0, unknown: 30 },
+        },
+      },
+      mixedLib,
+    );
+    expect(result.members).toHaveLength(30);
+    expect(new Set(result.members.map((m) => m.queryId))).toEqual(
+      new Set(nullLib.map((q) => q.id)),
+    );
+    for (const m of result.members) {
+      expect(m.stratum).toBe(UNKNOWN_STRATUM);
+      expect(m.inclusionProb).toBe(1); // 30 / 30
+    }
+    // Frequency strata keep their populations; nothing was drawn from them.
+    expect(result.stats.strata).toEqual([
+      { key: "head", population: 10, quota: 0 },
+      { key: "mid", population: 30, quota: 0 },
+      { key: "tail", population: 60, quota: 0 },
+      { key: "unknown", population: 30, quota: 30 },
+    ]);
+  });
+
+  it("draws exactly each stratum's quota with inclusionProb = quota/population", () => {
+    const { members, stats } = drawSample(autoSpec, mixedLib);
+    expect(members).toHaveLength(35);
+    const byStratum = new Map<string, DrawnMember[]>();
+    for (const m of members) {
+      const list = byStratum.get(m.stratum!) ?? [];
+      list.push(m);
+      byStratum.set(m.stratum!, list);
+    }
+    expect(byStratum.get("head")).toHaveLength(5);
+    expect(byStratum.get("mid")).toHaveLength(10);
+    expect(byStratum.get("tail")).toHaveLength(20);
+    expect(byStratum.has(UNKNOWN_STRATUM)).toBe(false);
+    for (const m of byStratum.get("head")!) {
+      expect(m.inclusionProb).toBe(0.5); // 5 / 10
+    }
+    for (const m of byStratum.get("mid")!) {
+      expect(m.inclusionProb).toBe(10 / 30);
+    }
+    for (const m of byStratum.get("tail")!) {
+      expect(m.inclusionProb).toBe(20 / 60);
+    }
+    expect(stats.frameSize).toBe(130);
+    expect(stats.excludedNullFrequency).toBe(0);
+    expect(stats.strata).toEqual([
+      { key: "head", population: 10, quota: 5 },
+      { key: "mid", population: 30, quota: 10 },
+      { key: "tail", population: 60, quota: 20 },
+      { key: "unknown", population: 30, quota: 0 },
+    ]);
+  });
+
+  it("is deterministic: same seed yields identical members, in any library order", () => {
+    const first = drawSample(autoSpec, mixedLib);
+    const second = drawSample(autoSpec, mixedLib);
+    expect(second.members).toEqual(first.members);
+    // Canonical in-stratum ordering makes the draw independent of the
+    // caller's library order.
+    const reordered = [...nullLib].reverse().concat([...nonNullLib].reverse());
+    expect(drawSample(autoSpec, reordered).members).toEqual(first.members);
+  });
+
+  it("throws quota_exceeds_population when a stratum quota exceeds its population", () => {
     expectSamplingError(
       () =>
         drawSample(
           {
             method: "stratified",
-            seed: 1,
-            strata: {
-              mode: "auto_quantile",
-              quota: { head: 1, mid: 1, tail: 1 },
-            },
+            seed: 42,
+            strata: { mode: "auto_quantile", quota: { head: 11 } },
           },
-          makeLibrary(10),
+          mixedLib,
+        ),
+      "quota_exceeds_population",
+    );
+    expectSamplingError(
+      () =>
+        drawSample(
+          {
+            method: "stratified",
+            seed: 42,
+            strata: { mode: "auto_quantile", quota: { unknown: 31 } },
+          },
+          mixedLib,
+        ),
+      "quota_exceeds_population",
+    );
+  });
+
+  it("rejects quota keys outside head/mid/tail/unknown with invalid_spec", () => {
+    expectSamplingError(
+      () =>
+        drawSample(
+          {
+            method: "stratified",
+            seed: 42,
+            strata: { mode: "auto_quantile", quota: { head: 1, vip: 2 } },
+          },
+          mixedLib,
         ),
       "invalid_spec",
     );
   });
 
+  it("assigns tiers by rank, not by frequency value", () => {
+    const tied: LibraryQuery[] = [10, 10, 10, 5, 5].map((frequency, i) => ({
+      id: `t${i}`,
+      frequency,
+      category: null,
+      queryType: null,
+    }));
+    // cut1 = round(5 * 0.4) = 2, cut2 = round(5 * 0.6) = 3: ranks 1-2 head,
+    // rank 3 mid, ranks 4-5 tail. t2 shares frequency 10 with the head
+    // members but lands in mid by rank (id asc breaks the frequency tie).
+    const result = drawSample(
+      {
+        method: "stratified",
+        seed: 1,
+        strata: {
+          mode: "auto_quantile",
+          tiers: { head: 0.4, mid: 0.2, tail: 0.4 },
+          quota: { head: 2, mid: 1, tail: 2 },
+        },
+      },
+      tied,
+    );
+    const stratumOf = new Map(result.members.map((m) => [m.queryId, m.stratum]));
+    expect(stratumOf.get("t0")).toBe("head");
+    expect(stratumOf.get("t1")).toBe("head");
+    expect(stratumOf.get("t2")).toBe("mid");
+    expect(stratumOf.get("t3")).toBe("tail");
+    expect(stratumOf.get("t4")).toBe("tail");
+    expect(result.stats.boundaries).toEqual([
+      { key: "head", minFreq: 10 },
+      { key: "mid", minFreq: 10 },
+      { key: "tail", minFreq: 5 },
+    ]);
+  });
+});
+
+describe("drawSample / stratified / manual", () => {
+  const manualLib: LibraryQuery[] = [
+    { id: "q100", frequency: 100, category: null, queryType: null },
+    { id: "q80", frequency: 80, category: null, queryType: null },
+    { id: "q50", frequency: 50, category: null, queryType: null },
+    { id: "q10", frequency: 10, category: null, queryType: null },
+    { id: "q9", frequency: 9, category: null, queryType: null },
+    { id: "q0", frequency: 0, category: null, queryType: null },
+    { id: "qn", frequency: null, category: null, queryType: null },
+  ];
+  const manualSpec: SamplingSpec = {
+    method: "stratified",
+    seed: 7,
+    strata: {
+      mode: "manual",
+      boundaries: [
+        { key: "vip", minFreq: 80 },
+        { key: "regular", minFreq: 10 },
+      ],
+      quota: { vip: 2, regular: 4, unknown: 1 },
+    },
+  };
+
+  it("assigns each query to the first matching boundary, below-smallest to the last stratum", () => {
+    const { members, stats } = drawSample(manualSpec, manualLib);
+    const stratumOf = new Map(members.map((m) => [m.queryId, m.stratum]));
+    expect(stratumOf.get("q100")).toBe("vip");
+    expect(stratumOf.get("q80")).toBe("vip");
+    expect(stratumOf.get("q50")).toBe("regular");
+    expect(stratumOf.get("q10")).toBe("regular");
+    // Below the smallest boundary (minFreq 10): falls into the last stratum.
+    expect(stratumOf.get("q9")).toBe("regular");
+    expect(stratumOf.get("q0")).toBe("regular");
+    expect(stratumOf.get("qn")).toBe(UNKNOWN_STRATUM);
+    expect(stats.strata).toEqual([
+      { key: "vip", population: 2, quota: 2 },
+      { key: "regular", population: 4, quota: 4 },
+      { key: "unknown", population: 1, quota: 1 },
+    ]);
+    // The effective (desc-sorted) boundaries are archived on the stats.
+    expect(stats.boundaries).toEqual([
+      { key: "vip", minFreq: 80 },
+      { key: "regular", minFreq: 10 },
+    ]);
+  });
+
+  it("sorts boundaries by minFreq desc before assigning", () => {
+    const reversed: SamplingSpec = {
+      method: "stratified",
+      seed: 7,
+      strata: {
+        mode: "manual",
+        boundaries: [
+          { key: "regular", minFreq: 10 },
+          { key: "vip", minFreq: 80 },
+        ],
+        quota: { vip: 2, regular: 4, unknown: 1 },
+      },
+    };
+    expect(drawSample(reversed, manualLib)).toEqual(
+      drawSample(manualSpec, manualLib),
+    );
+  });
+
+  it("omits null-frequency queries when quota.unknown is absent", () => {
+    const spec: SamplingSpec = {
+      method: "stratified",
+      seed: 7,
+      strata: {
+        mode: "manual",
+        boundaries: [
+          { key: "vip", minFreq: 80 },
+          { key: "regular", minFreq: 10 },
+        ],
+        quota: { vip: 2, regular: 4 },
+      },
+    };
+    const { members, stats } = drawSample(spec, manualLib);
+    expect(members.some((m) => m.queryId === "qn")).toBe(false);
+    expect(stats.strata.find((s) => s.key === UNKNOWN_STRATUM)).toEqual({
+      key: UNKNOWN_STRATUM,
+      population: 1,
+      quota: 0,
+    });
+  });
+
+  it("rejects invalid manual specs with invalid_spec", () => {
+    const invalid: SamplingSpec[] = [
+      // boundaries must be non-empty
+      {
+        method: "stratified",
+        seed: 7,
+        strata: { mode: "manual", boundaries: [], quota: { unknown: 1 } },
+      },
+      // boundary keys must be unique
+      {
+        method: "stratified",
+        seed: 7,
+        strata: {
+          mode: "manual",
+          boundaries: [
+            { key: "a", minFreq: 5 },
+            { key: "a", minFreq: 1 },
+          ],
+          quota: {},
+        },
+      },
+      // minFreq must be >= 0
+      {
+        method: "stratified",
+        seed: 7,
+        strata: {
+          mode: "manual",
+          boundaries: [{ key: "a", minFreq: -1 }],
+          quota: {},
+        },
+      },
+      // quota keys must be a subset of the boundary keys ∪ {unknown}
+      {
+        method: "stratified",
+        seed: 7,
+        strata: {
+          mode: "manual",
+          boundaries: [{ key: "a", minFreq: 1 }],
+          quota: { head: 1 },
+        },
+      },
+      // a boundary may not claim the reserved unknown stratum key
+      {
+        method: "stratified",
+        seed: 7,
+        strata: {
+          mode: "manual",
+          boundaries: [{ key: "unknown", minFreq: 1 }],
+          quota: {},
+        },
+      },
+    ];
+    for (const spec of invalid) {
+      expectSamplingError(() => drawSample(spec, manualLib), "invalid_spec");
+    }
+  });
+
+  it("throws empty_frame only when the frame is empty and some quota > 0", () => {
+    expectSamplingError(() => drawSample(manualSpec, []), "empty_frame");
+    const result = drawSample(
+      {
+        method: "stratified",
+        seed: 7,
+        strata: {
+          mode: "manual",
+          boundaries: [{ key: "a", minFreq: 0 }],
+          quota: {},
+        },
+      },
+      [],
+    );
+    expect(result.members).toEqual([]);
+    expect(result.stats.frameSize).toBe(0);
+  });
+});
+
+describe("drawSample / placeholders", () => {
   it("throws invalid_spec for pps until Task 4", () => {
     expectSamplingError(
       () => drawSample({ method: "pps", size: 5, seed: 1 }, makeLibrary(10)),
