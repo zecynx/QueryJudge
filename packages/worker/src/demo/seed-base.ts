@@ -86,9 +86,11 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
     db.delete(llmJobs).where(inArray(llmJobs.roundId, roundIds)),
     db.delete(fetchJobs).where(inArray(fetchJobs.roundId, roundIds)),
     db.delete(goldenResults).where(inArray(goldenResults.goldenTaskId, goldenTaskIds)),
-    db.delete(goldenTasks).where(inArray(goldenTasks.projectId, projectIds)),
     db.delete(judgments).where(inArray(judgments.pairId, pairIds)),
     db.delete(arbitrations).where(inArray(arbitrations.pairId, pairIds)),
+    // assignments.golden_task_id references golden_tasks, so assignments go
+    // first — a visitor's golden rating session otherwise wedges the wipe
+    // (and the daily reseed with it) on the FK.
     db
       .delete(assignments)
       .where(
@@ -98,6 +100,7 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
           inArray(assignments.userId, userIds),
         ),
       ),
+    db.delete(goldenTasks).where(inArray(goldenTasks.projectId, projectIds)),
     db.delete(pairs).where(inArray(pairs.roundId, roundIds)),
     db.delete(productSnapshots).where(inArray(productSnapshots.projectId, projectIds)),
     db.delete(evalRounds).where(inArray(evalRounds.projectId, projectIds)),

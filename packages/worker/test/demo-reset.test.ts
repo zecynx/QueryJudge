@@ -4,8 +4,8 @@ import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext 
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { goldLabels, judgments, pairs, projects, users } from "../src/db/schema";
-import { DEMO_PROJECT_ID, DEMO_TENANT_ID } from "../src/demo/constants";
+import { assignments, goldLabels, goldenTasks, judgments, pairs, projects, users } from "../src/db/schema";
+import { DEMO_PROJECT_ID, DEMO_RATER_USER_ID, DEMO_TENANT_ID } from "../src/demo/constants";
 import { seedDemoBase, wipeDemoTenant } from "../src/demo/seed-base";
 import type { Env } from "../src/env";
 import worker, { app } from "../src/index";
@@ -120,5 +120,38 @@ describe("POST /api/demo/reset", () => {
     );
     await waitOnExecutionContext(plainCtx);
     expect(await db.select().from(users).where(eq(users.tenantId, DEMO_TENANT_ID))).toHaveLength(0);
+  });
+});
+
+describe("wipeDemoTenant FK safety", () => {
+  it("wipes cleanly when golden assignments exist", async () => {
+    const db = createDb(env as Env);
+    await seedDemoBase(db);
+
+    // A visitor rating session claimed a golden task (assignments.golden_task_id
+    // references golden_tasks — the wipe must delete assignments first).
+    const goldenTaskId = "demo-gt-wipe";
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId: DEMO_PROJECT_ID,
+      queryId: "demo-q-1",
+      productId: "P1001",
+      grade: 3,
+      rationale: "r",
+    });
+    await db.insert(assignments).values({
+      id: "demo-a-wipe",
+      pairId: null,
+      userId: DEMO_RATER_USER_ID,
+      kind: "golden",
+      seq: 1,
+      status: "assigned",
+      goldenTaskId,
+    });
+
+    await wipeDemoTenant(db); // must not throw
+
+    expect(await db.select().from(assignments).where(eq(assignments.id, "demo-a-wipe"))).toHaveLength(0);
+    expect(await db.select().from(goldenTasks).where(eq(goldenTasks.id, goldenTaskId))).toHaveLength(0);
   });
 });
