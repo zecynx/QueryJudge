@@ -1,7 +1,18 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
+import { z } from "zod";
+import { zValidator } from "../validation";
 import { createDb } from "../db/client";
-import { evalRounds, projects } from "../db/schema";
+import {
+  evalRounds,
+  judgments,
+  llmConfigs,
+  pairs,
+  productSnapshots,
+  projects,
+  queries,
+  users,
+} from "../db/schema";
 import {
   computePerformance,
   type PerformanceReport,
@@ -184,6 +195,94 @@ app.get(
     return c.body(toCsv(report), 200, {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": 'attachment; filename="performance.csv"',
+    });
+  },
+);
+
+const judgmentsQuerySchema = z.object({
+  user_id: z.string().optional(),
+  round_id: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+/**
+ * GET /api/projects/:id/judgments — the PM/admin drilldown behind the
+ * performance page's 判定明细 section (spec §F): every judgment in the
+ * project, newest first, with judge/round/query/product resolved.
+ * judge_name falls back from the human judge to the LLM config name.
+ */
+app.get(
+  "/projects/:id/judgments",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("query", judgmentsQuerySchema),
+  async (c) => {
+    const db = createDb(c.env);
+    const projectId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+    const { user_id, round_id, limit, offset } = c.req.valid("query");
+
+    const owned = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+      .limit(1);
+    if (owned.length === 0) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const conds = [eq(evalRounds.projectId, projectId)];
+    if (user_id) conds.push(eq(judgments.judgeId, user_id));
+    if (round_id) conds.push(eq(pairs.roundId, round_id));
+
+    const base = db
+      .select({
+        id: judgments.id,
+        judgeName: users.name,
+        llmConfigName: llmConfigs.name,
+        source: judgments.source,
+        grade: judgments.grade,
+        reason: judgments.reason,
+        roundId: pairs.roundId,
+        roundName: evalRounds.name,
+        queryText: queries.text,
+        productTitle: productSnapshots.title,
+        createdAt: judgments.createdAt,
+      })
+      .from(judgments)
+      .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+      .leftJoin(users, eq(judgments.judgeId, users.id))
+      .leftJoin(llmConfigs, eq(judgments.llmConfigId, llmConfigs.id))
+      .where(and(...conds));
+
+    const rows = await base
+      .orderBy(desc(judgments.createdAt), desc(judgments.id))
+      .limit(limit)
+      .offset(offset);
+    const totalRows = await db
+      .select({ n: sql`count(*)` })
+      .from(judgments)
+      .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .where(and(...conds));
+
+    return c.json({
+      judgments: rows.map((r) => ({
+        id: r.id,
+        judge_name: r.judgeName ?? r.llmConfigName,
+        source: r.source,
+        grade: r.grade,
+        reason: r.reason,
+        round_id: r.roundId,
+        round_name: r.roundName,
+        query_text: r.queryText,
+        product_title: r.productTitle,
+        created_at: r.createdAt.toISOString(),
+      })),
+      total: Number(totalRows[0]?.n ?? 0),
     });
   },
 );

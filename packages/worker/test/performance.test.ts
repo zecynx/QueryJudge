@@ -958,3 +958,127 @@ describe("performance at scale", () => {
     }
   });
 });
+
+describe("GET /api/projects/:id/judgments — admin drilldown", () => {
+  let jProject = "";
+  let jRound1 = "";
+  let jRound2 = "";
+  let jRitaId = "";
+  let jRobId = "";
+  let jArbId = "";
+  let jRaterCookie = "";
+  let jPmCookie = "";
+  let jLlmId = "";
+  const t1 = new Date("2026-11-10T08:00:00Z");
+  const t2 = new Date("2026-11-10T09:00:00Z");
+  const t3 = new Date("2026-11-10T10:00:00Z");
+  const t4 = new Date("2026-11-10T11:00:00Z");
+
+  interface JudgmentRow {
+    id: string;
+    judge_name: string | null;
+    source: string;
+    grade: number;
+    reason: string | null;
+    round_id: string;
+    round_name: string;
+    query_text: string;
+    product_title: string | null;
+    created_at: string;
+  }
+
+  async function fetchJudgments(
+    cookie: string,
+    qs: string = "",
+  ): Promise<{ status: number; body: { judgments: JudgmentRow[]; total: number } }> {
+    const res = await SELF.fetch(`${BASE}/api/projects/${jProject}/judgments${qs}`, {
+      headers: { cookie },
+    });
+    return {
+      status: res.status,
+      body: (await res.json()) as { judgments: JudgmentRow[]; total: number },
+    };
+  }
+
+  beforeAll(async () => {
+    jProject = await makeProject("perf-judgments");
+    const jQuery = await makeQuery(jProject, "无线耳机");
+    jRound1 = await makeRound(jProject, "J Round 1", "done");
+    jRound2 = await makeRound(jProject, "J Round 2", "rating");
+    const pairA = await makePair(jProject, jRound1, jQuery, "jp-a", 1, "finalized");
+    const pairB = await makePair(jProject, jRound2, jQuery, "jp-b", 1, "rating");
+
+    jRitaId = (await makeUser("j-rita@perf.example.com", "rater", tenantId)).userId;
+    jRobId = (await makeUser("j-rob@perf.example.com", "rater", tenantId)).userId;
+    jArbId = (await makeUser("j-arb@perf.example.com", "arbitrator", tenantId)).userId;
+    jRaterCookie = (await makeUser("j-rater@perf.example.com", "rater", tenantId)).cookie;
+    jPmCookie = (await makeUser("j-pm@perf.example.com", "project_manager", tenantId)).cookie;
+
+    jLlmId = crypto.randomUUID();
+    await db.insert(llmConfigs).values({
+      id: jLlmId,
+      projectId: jProject,
+      name: "gamma-judge",
+      provider: "openai_compatible",
+      endpoint: "https://llm.example.com",
+      model: "gpt-4o-mini",
+      promptTemplate: "tpl",
+    });
+
+    await addVote(pairA, "human", 3, { judgeId: jRitaId, createdAt: t1 });
+    await addVote(pairA, "llm", 4, { llmConfigId: jLlmId, createdAt: t2 });
+    await addVote(pairB, "arbitration", 2, { judgeId: jArbId, createdAt: t3 });
+    await addVote(pairB, "human", 1, { judgeId: jRobId, createdAt: t4 });
+  });
+
+  it("returns 403 for raters", async () => {
+    const { status } = await fetchJudgments(jRaterCookie);
+    expect(status).toBe(403);
+  });
+
+  it("returns 404 for another tenant's project", async () => {
+    const res = await SELF.fetch(`${BASE}/api/projects/${jProject}/judgments`, {
+      headers: { cookie: outsiderCookie },
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("lists judgments with join fields, newest first, with total", async () => {
+    const { status, body } = await fetchJudgments(jPmCookie);
+    expect(status).toBe(200);
+    expect(body.total).toBe(4);
+    expect(body.judgments.map((j) => j.created_at)).toEqual([
+      t4.toISOString(),
+      t3.toISOString(),
+      t2.toISOString(),
+      t1.toISOString(),
+    ]);
+
+    const oldest = body.judgments[3];
+    expect(oldest).toMatchObject({
+      judge_name: "j-rita@perf.example.com",
+      source: "human",
+      grade: 3,
+      round_id: jRound1,
+      round_name: "J Round 1",
+      query_text: "无线耳机",
+      product_title: "Product jp-a",
+    });
+  });
+
+  it("filters by user_id and round_id", async () => {
+    const byUser = await fetchJudgments(jPmCookie, `?user_id=${jRitaId}`);
+    expect(byUser.body.total).toBe(1);
+    expect(byUser.body.judgments[0].judge_name).toBe("j-rita@perf.example.com");
+
+    const byRound = await fetchJudgments(jPmCookie, `?round_id=${jRound2}`);
+    expect(byRound.body.total).toBe(2);
+    expect(byRound.body.judgments.every((j) => j.round_id === jRound2)).toBe(true);
+  });
+
+  it("resolves llm votes to the config name", async () => {
+    const { body } = await fetchJudgments(jPmCookie, `?round_id=${jRound1}`);
+    const llmRow = body.judgments.find((j) => j.source === "llm")!;
+    expect(llmRow.judge_name).toBe("gamma-judge");
+  });
+});
