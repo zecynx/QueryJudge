@@ -211,7 +211,7 @@ export default {
         drillQueryTypeTitle: "查询类型分布",
         colName: "名称",
         colQueries: "Query 数",
-        colNdcg: "NDCG@{k}",
+        colNdcg: "NDCG{'@'}{k}",
       },
       compare: {
         title: "版本对比",
@@ -223,7 +223,7 @@ export default {
         noOtherRounds: "本项目暂无其他轮次可对比",
         noData: "暂无数据",
         noValue: "—",
-        ndcgLabel: "NDCG@{k}",
+        ndcgLabel: "NDCG{'@'}{k}",
         sharedHint: "两轮共同 query {shared} 条 · 榜单共 {total} 条，按 delta 降序，单边缺失的排在末尾",
         emptyQueries: "所选轮次暂无可对比的 query 指标",
         colQuery: "查询",
