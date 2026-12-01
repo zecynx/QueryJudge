@@ -503,8 +503,10 @@ const myAssignmentsQuerySchema = z.object({
  * initial/resample rows plus golden rows. Golden tasks are folded into
  * source="initial" and their `correct` flag is never selected — the rater
  * must not be able to tell probes apart from real work (anti-pollution).
- * Grades come from judgments (pair rows) or golden_results (golden rows);
- * golden_results has no reason column, so golden rows report reason=null.
+ * Grades and reasons come from judgments (pair rows) or golden_results
+ * (golden rows); the reason matters — a null reason on a low grade would
+ * identify the row as a probe, since pair submissions require reasons
+ * below grade 2. Pre-0013 golden rows have no stored reason and stay null.
  */
 app.get(
   "/projects/:id/my/assignments",
@@ -572,6 +574,7 @@ app.get(
         queryText: queries.text,
         productId: goldenTasks.productId,
         grade: goldenResults.grade,
+        reason: goldenResults.reason,
       })
       .from(assignments)
       .innerJoin(goldenTasks, eq(assignments.goldenTaskId, goldenTasks.id))
@@ -587,7 +590,7 @@ app.get(
         query_text: r.queryText,
         product_title: (await latestSnapshot(db, projectId, r.productId))?.title ?? null,
         grade: r.grade,
-        reason: null,
+        reason: r.reason,
         assigned_at: r.assignedAt,
         submitted_at: r.submittedAt,
       })),

@@ -177,6 +177,7 @@ async function submitGolden(
     assignmentId,
     grade,
     correct,
+    reason,
     context: "in_task",
   });
   await db

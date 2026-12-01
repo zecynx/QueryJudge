@@ -9,6 +9,8 @@ import {
   assignments,
   evalRounds,
   goldLabels,
+  goldenResults,
+  goldenTasks,
   judgments,
   memberships,
   pairs,
@@ -509,4 +511,45 @@ describe("POST /api/tasks/:assignmentId/submit", () => {
       expect(round.status).toBe(roundStatus);
     },
   );
+});
+
+describe("POST /api/tasks/:assignmentId/submit — golden path", () => {
+  it("persists the submitted reason on the golden_results row", async () => {
+    const goldenTaskId = crypto.randomUUID();
+    await db.insert(goldenTasks).values({
+      id: goldenTaskId,
+      projectId,
+      queryId,
+      productId: "golden-p1",
+      grade: 3,
+      rationale: "rationale-golden-p1",
+    });
+    const assignmentId = crypto.randomUUID();
+    await db.insert(assignments).values({
+      id: assignmentId,
+      pairId: null,
+      userId: userIdA,
+      kind: "golden",
+      seq: 1,
+      status: "assigned",
+      goldenTaskId,
+    });
+
+    const res = await submit(cookieA, assignmentId, {
+      grade: 1,
+      reason: "边缘相关：类目相近但关键属性不符",
+    });
+    expect(res.status).toBe(200);
+
+    const rows = await db
+      .select()
+      .from(goldenResults)
+      .where(eq(goldenResults.assignmentId, assignmentId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].grade).toBe(1);
+    expect(rows[0].correct).toBe(0);
+    // The reason the rater was required to type must not be discarded —
+    // my/assignments re-emits it so probes stay indistinguishable.
+    expect(rows[0].reason).toBe("边缘相关：类目相近但关键属性不符");
+  });
 });

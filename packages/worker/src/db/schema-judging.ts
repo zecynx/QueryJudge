@@ -307,6 +307,10 @@ export const goldenResults = sqliteTable("golden_results", {
   assignmentId: text("assignment_id").references(() => assignments.id),
   grade: integer("grade").notNull(),
   correct: integer("correct").notNull(),
+  // The reason the rater gave (required on low grades). Kept so the
+  // my-records history can re-emit it — a null reason on a low grade would
+  // otherwise identify the row as a golden probe. Null on pre-0013 rows.
+  reason: text("reason"),
   context: text("context", { enum: ["exam", "in_task"] }).notNull(),
   createdAt: createdAt(),
 });

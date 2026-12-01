@@ -974,7 +974,8 @@ describe("GET /api/projects/:id/my/assignments", () => {
       goldenTaskId: gt,
       userId: raterA.userId,
       assignmentId: a3,
-      grade: 2,
+      grade: 1,
+      reason: "边缘相关：类目相近但关键属性不符",
       correct: 0,
       context: "in_task",
     });
@@ -1021,12 +1022,15 @@ describe("GET /api/projects/:id/my/assignments", () => {
     expect(asB.body.assignments[0].assignment_id).not.toBe(a1);
   });
 
-  it("folds golden rows into source=initial with grade from golden_results and no correct field", async () => {
+  it("folds golden rows into source=initial with grade and reason from golden_results, no correct field", async () => {
     const { body } = await fetchMine(raterA.cookie);
     const golden = body.assignments.find((r) => r.assignment_id === a3)!;
     expect(golden.source).toBe("initial");
-    expect(golden.grade).toBe(2);
-    expect(golden.reason).toBeNull();
+    expect(golden.grade).toBe(1);
+    // Low grades must carry the submitted reason — a null reason here would
+    // make golden probes perfectly classifiable (pair rows require reasons
+    // below grade 2).
+    expect(golden.reason).toBe("边缘相关：类目相近但关键属性不符");
     expect(golden.product_title).toBe("Gold Product");
 
     const keys = new Set<string>();
