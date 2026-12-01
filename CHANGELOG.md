@@ -4,6 +4,13 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 查询集与抽样
+
+- 查询集（query set）：项目级可复用 query 集合实体（迁移 0014：`query_sets` / `query_set_members` + `eval_rounds.query_set_id`），成员记录所属层、入样概率与来源；三种抽样——随机、分层（自动分位 / 手工边界，含「无频次」层）、PPS 频次成比例抽样（排除无频次 query），seed 全程可复现；`POST /api/projects/:id/query-sets/preview` 只算不存，create 落库并审计，另有列表 / 详情（成员分页）/ 改名 / 删除（被轮次引用时 409 `set_in_use`）；搜索源建轮可传 `query_set_id` 从集合取 query，护栏覆盖跨项目 404、空集 409 `empty_set`、demo 环境单轮超 2000 query 409 `demo_round_too_large`（文件导入分支忽略该字段）
+- Web：查询集五步建集向导（过滤 → 方法 → 层配额预览 → seed → 命名提交，超 2000 条软警告）、集合列表 / 详情页（成员分页、引用计数、被引用禁删提示）与侧边导航入口；轮次创建向导新增「query 集」选择器（默认全库、选项显示成员数与预计 pair 数、超阈值软警告不阻断、demo 超限错误直译）
+
 ## [1.2.0] - 2026-12-01
 
 ### 修复（2026-12-01 补充）
