@@ -46,12 +46,28 @@ describe("buildNavSections", () => {
       "exam",
       "queries",
       "rounds",
+      "querySets",
       "performance",
       "golden",
       "searchSources",
       "llm",
       "projectManage",
     ]);
+  });
+});
+
+describe("query sets nav item", () => {
+  it("shows querySets to PM/admin in the admin section, not to raters", () => {
+    expect(itemKeys(["project_manager"], "p1")).toContain("querySets");
+    expect(itemKeys(["tenant_admin"], "p1")).toContain("querySets");
+    expect(itemKeys(["rater"], "p1")).not.toContain("querySets");
+    expect(itemKeys(["arbitrator"], "p1")).not.toContain("querySets");
+  });
+
+  it("builds the query-sets path with the project id", () => {
+    const items = buildNavSections(["project_manager"], "p1").flatMap((s) => s.items);
+    expect(items.find((i) => i.key === "querySets")?.path).toBe("/projects/p1/query-sets");
+    expect(items.find((i) => i.key === "querySets")?.labelKey).toBe("layout.navQuerySets");
   });
 });
 

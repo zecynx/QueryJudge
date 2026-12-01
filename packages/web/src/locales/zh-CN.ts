@@ -10,6 +10,7 @@ export default {
     navMyRecords: "我的记录",
     navExam: "准入考试",
     navQueries: "查询集",
+    navQuerySets: "查询集合",
     navRounds: "轮次",
     navPerformance: "绩效",
     navGolden: "金标题库",

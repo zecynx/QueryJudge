@@ -58,6 +58,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
         key: "admin",
         labelKey: "layout.navAdmin",
         items: [
+          { key: "querySets", path: `${p}/query-sets`, labelKey: "layout.navQuerySets" },
           { key: "performance", path: `${p}/performance`, labelKey: "layout.navPerformance" },
           { key: "golden", path: `${p}/golden`, labelKey: "layout.navGolden" },
           { key: "searchSources", path: `${p}/search-sources`, labelKey: "layout.navSearchSources" },
