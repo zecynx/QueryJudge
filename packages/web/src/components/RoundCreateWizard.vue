@@ -397,7 +397,17 @@ async function proceedFromJudging(): Promise<void> {
     } else if (err instanceof ApiError && err.code === "queue_not_configured") {
       errorMessage.value = t("page.projectDetail.roundWizard.createQueueNotConfigured");
     } else if (err instanceof ApiError && err.code === "not_found") {
-      errorMessage.value = t("page.projectDetail.roundWizard.createSourceNotFound");
+      if (querySetId.value) {
+        // The worker returns the same not_found code for a missing search
+        // source and a missing query set; with a set selected the 404 can
+        // mean the set was deleted after the dropdown loaded. Clear it and
+        // reload the list so a retry can succeed.
+        errorMessage.value = t("page.projectDetail.roundWizard.createSourceOrSetNotFound");
+        querySetId.value = "";
+        void loadQuerySets();
+      } else {
+        errorMessage.value = t("page.projectDetail.roundWizard.createSourceNotFound");
+      }
     } else if (err instanceof ApiError && err.code === "demo_round_too_large") {
       // Mirrors DEMO_ROUND_QUERY_CAP in packages/worker/src/demo/gate.ts;
       // the 409 body carries no cap value.
