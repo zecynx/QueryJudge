@@ -28,3 +28,10 @@ body {
   background: var(--paper);
   color: var(--ink);
 }
+
+/* One-line page purpose statement under .page-title (shared by list pages). */
+.page-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}

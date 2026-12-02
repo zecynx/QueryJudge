@@ -266,6 +266,7 @@ onMounted(async () => {
     <div class="page-header">
       <div class="page-header-left">
         <h1 class="page-title">{{ t("page.goldenBank.title") }}</h1>
+        <p class="page-subtitle">{{ t("page.goldenBank.subtitle") }}</p>
       </div>
       <el-button type="primary" @click="openAdd">{{ t("page.goldenBank.add") }}</el-button>
     </div>

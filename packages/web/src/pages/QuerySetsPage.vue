@@ -232,6 +232,7 @@ onMounted(load);
     <template v-if="!detailId">
       <div class="page-header">
         <h1 class="page-title">{{ t("page.querySets.title") }}</h1>
+        <p class="page-subtitle">{{ t("page.querySets.subtitle") }}</p>
       </div>
 
       <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />

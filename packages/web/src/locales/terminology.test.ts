@@ -46,3 +46,16 @@ describe("术语统一（2026-12-02 设计）", () => {
     expect(dig(messages, "page.roundDetail.title")).toBe("轮次详情");
   });
 });
+
+describe("页面副标题", () => {
+  const subtitles: Array<[string, string]> = [
+    ["page.rounds.subtitle", "每一轮＝一次完整的判分与指标计算，可跨轮对比"],
+    ["page.queries.subtitle", "项目内全部查询，支持 CSV / JSONL 导入与自动去重"],
+    ["page.querySets.subtitle", "从查询库抽样的可复用查询子集，供评测轮次直接取用"],
+    ["page.goldenBank.subtitle", "人工维护的标准答案题，用于准入考试、任务内混入与 LLM 校准"],
+  ];
+
+  it.each(subtitles)("%s = %s", (path, expected) => {
+    expect(dig(messages, path)).toBe(expected);
+  });
+});

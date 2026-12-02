@@ -305,10 +305,12 @@ export default {
     },
     queries: {
       title: "查询库",
+      subtitle: "项目内全部查询，支持 CSV / JSONL 导入与自动去重",
       sets: "集合列表",
     },
     querySets: {
       title: "查询集",
+      subtitle: "从查询库抽样的可复用查询子集，供评测轮次直接取用",
       create: "抽样建集",
       loadError: "集合列表加载失败，请稍后重试",
       empty: "暂无查询集，请通过抽样建集创建",
@@ -431,6 +433,7 @@ export default {
     },
     rounds: {
       title: "评测轮次",
+      subtitle: "每一轮＝一次完整的判分与指标计算，可跨轮对比",
     },
     projectEmpty: {
       description: "当前租户还没有项目",
@@ -903,6 +906,7 @@ export default {
     },
     goldenBank: {
       title: "黄金题库",
+      subtitle: "人工维护的标准答案题，用于准入考试、任务内混入与 LLM 校准",
       add: "入库",
       loadError: "题库加载失败，请稍后重试",
       empty: "暂无黄金题，请先入库",
