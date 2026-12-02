@@ -73,8 +73,10 @@ onMounted(loadRounds);
 <template>
   <div class="rounds-page">
     <div class="page-header">
-      <h1 class="page-title">{{ t("page.rounds.title") }}</h1>
-      <p class="page-subtitle">{{ t("page.rounds.subtitle") }}</p>
+      <div class="page-header-main">
+        <h1 class="page-title">{{ t("page.rounds.title") }}</h1>
+        <p class="page-subtitle">{{ t("page.rounds.subtitle") }}</p>
+      </div>
     </div>
 
     <el-card>

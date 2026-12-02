@@ -231,8 +231,10 @@ onMounted(load);
     <!-- List view -->
     <template v-if="!detailId">
       <div class="page-header">
-        <h1 class="page-title">{{ t("page.querySets.title") }}</h1>
-        <p class="page-subtitle">{{ t("page.querySets.subtitle") }}</p>
+        <div class="page-header-main">
+          <h1 class="page-title">{{ t("page.querySets.title") }}</h1>
+          <p class="page-subtitle">{{ t("page.querySets.subtitle") }}</p>
+        </div>
       </div>
 
       <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />

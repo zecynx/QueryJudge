@@ -121,8 +121,10 @@ onMounted(() => {
 <template>
   <div class="queries-page">
     <div class="page-header">
-      <h1 class="page-title">{{ t("page.queries.title") }}</h1>
-      <p class="page-subtitle">{{ t("page.queries.subtitle") }}</p>
+      <div class="page-header-main">
+        <h1 class="page-title">{{ t("page.queries.title") }}</h1>
+        <p class="page-subtitle">{{ t("page.queries.subtitle") }}</p>
+      </div>
     </div>
 
     <el-card>

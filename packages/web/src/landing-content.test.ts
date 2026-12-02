@@ -2,23 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import messages from "./locales/zh-CN";
 
-interface FlowStep {
-  title: string;
-  desc: string;
-}
-
 // Landing content pinned by docs/superpowers/specs/2026-12-02-demo-landing-nav-copy-design.md.
 describe("landing content (2026-12-02 refresh)", () => {
   const landing = messages.page.landing;
 
   it("flow has 6 steps with 抽样建集 second", () => {
-    const flow = landing.flow as FlowStep[];
+    const flow = landing.flow;
     expect(flow).toHaveLength(6);
     expect(flow[1].title).toBe("抽样建集");
   });
 
   it("features has 10 cards including 数据可见性 and 查询集抽样", () => {
-    const titles = (landing.features as FlowStep[]).map((f) => f.title);
+    const titles = landing.features.map((f) => f.title);
     expect(titles).toHaveLength(10);
     expect(titles).toContain("数据可见性");
     expect(titles).toContain("查询集抽样");
