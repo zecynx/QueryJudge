@@ -30,9 +30,65 @@ export interface LlmPairMessageBody {
   job_id: string;
 }
 
+export interface CascadeRouting {
+  confidence_threshold: number;
+  audit_ratio: number;
+  confidence_trigger: boolean;
+  new_category_ratio: number;
+  slice_categories: string[];
+}
+
+export const DEFAULT_CASCADE_ROUTING: CascadeRouting = {
+  confidence_threshold: 0.8,
+  audit_ratio: 0.1,
+  confidence_trigger: true,
+  new_category_ratio: 1.0,
+  slice_categories: [],
+};
+
 export interface RoundJudging {
-  mode: "human" | "human_llm" | "llm_panel";
+  mode: "human" | "human_llm" | "llm_panel" | "llm_cascade";
   llm_config_ids: string[];
+  routing: CascadeRouting;
+}
+
+function parseCascadeRouting(raw: unknown): CascadeRouting {
+  const routing: CascadeRouting = { ...DEFAULT_CASCADE_ROUTING };
+  if (raw !== null && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (
+      typeof obj.confidence_threshold === "number" &&
+      obj.confidence_threshold > 0 &&
+      obj.confidence_threshold <= 1
+    ) {
+      routing.confidence_threshold = obj.confidence_threshold;
+    }
+    if (
+      typeof obj.audit_ratio === "number" &&
+      obj.audit_ratio >= 0 &&
+      obj.audit_ratio <= 1
+    ) {
+      routing.audit_ratio = obj.audit_ratio;
+    }
+    if (typeof obj.confidence_trigger === "boolean") {
+      routing.confidence_trigger = obj.confidence_trigger;
+    }
+    if (
+      typeof obj.new_category_ratio === "number" &&
+      obj.new_category_ratio >= 0 &&
+      obj.new_category_ratio <= 1
+    ) {
+      routing.new_category_ratio = obj.new_category_ratio;
+    }
+    if (
+      Array.isArray(obj.slice_categories) &&
+      obj.slice_categories.length <= 50 &&
+      obj.slice_categories.every((c) => typeof c === "string")
+    ) {
+      routing.slice_categories = obj.slice_categories as string[];
+    }
+  }
+  return routing;
 }
 
 /** Reads config.judging from an eval_rounds.config JSON string. Rounds
@@ -44,22 +100,41 @@ export function parseRoundJudging(config: string): RoundJudging {
     if (parsed !== null && typeof parsed === "object") {
       const judging = (parsed as { judging?: unknown }).judging;
       if (judging !== null && typeof judging === "object") {
-        const j = judging as { mode?: unknown; llm_config_ids?: unknown };
+        const j = judging as {
+          mode?: unknown;
+          llm_config_ids?: unknown;
+          routing?: unknown;
+        };
         if (
-          (j.mode === "human" ||
-            j.mode === "human_llm" ||
-            j.mode === "llm_panel") &&
-          Array.isArray(j.llm_config_ids) &&
-          j.llm_config_ids.every((id) => typeof id === "string")
+          j.mode === "human" ||
+          j.mode === "human_llm" ||
+          j.mode === "llm_panel" ||
+          j.mode === "llm_cascade"
         ) {
-          return { mode: j.mode, llm_config_ids: j.llm_config_ids };
+          const ids = Array.isArray(j.llm_config_ids)
+            ? j.llm_config_ids.filter(
+                (id): id is string => typeof id === "string",
+              )
+            : [];
+          return {
+            mode: j.mode,
+            llm_config_ids: ids,
+            routing:
+              j.mode === "llm_cascade"
+                ? parseCascadeRouting(j.routing)
+                : { ...DEFAULT_CASCADE_ROUTING },
+          };
         }
       }
     }
   } catch {
     // fall through
   }
-  return { mode: "human", llm_config_ids: [] };
+  return {
+    mode: "human",
+    llm_config_ids: [],
+    routing: { ...DEFAULT_CASCADE_ROUTING },
+  };
 }
 
 // llm_jobs inserts emit 11 bound columns per row (7 provided + status,
@@ -107,12 +182,18 @@ export async function enqueueLlmJobs(
 
   // A config retired (disabled or deleted) between round creation and this
   // hook is skipped with a warning — it must not block the round.
+  // llm_cascade only enqueues the primary config here; the secondary job is
+  // created later by the cascade routing hook (Task 3).
+  const configIdsToUse =
+    judging.mode === "llm_cascade"
+      ? judging.llm_config_ids.slice(0, 1)
+      : judging.llm_config_ids;
   const configRows = await db
     .select()
     .from(llmConfigs)
-    .where(inArray(llmConfigs.id, judging.llm_config_ids));
+    .where(inArray(llmConfigs.id, configIdsToUse));
   const configById = new Map(configRows.map((row) => [row.id, row]));
-  const usable = judging.llm_config_ids.flatMap((id) => {
+  const usable = configIdsToUse.flatMap((id) => {
     const row = configById.get(id);
     if (!row) {
       console.warn(`llm enqueue: config ${id} no longer exists; skipping`);

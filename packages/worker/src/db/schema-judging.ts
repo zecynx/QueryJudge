@@ -125,10 +125,10 @@ export const pairs = sqliteTable(
     // A PM's rejudge decision is durable: later imports into the same draft
     // must not send this pair back through automatic invalidation detection.
     skipReuseDetection: integer("skip_reuse_detection").notNull().default(0),
-    // M7: human assignments this pair may dispatch — 0 in llm_panel, 1 in
-    // human_llm, 2 in human. Fallback raises it from the votes still missing;
-    // finalization itself always requires two human/LLM votes. Default 2
-    // keeps pre-M7 rows naturally equivalent.
+    // M7: human assignments this pair may dispatch — 0 in llm_panel and
+    // llm_cascade, 1 in human_llm, 2 in human. Fallback raises it from the
+    // votes still missing; finalization itself always requires two human/LLM
+    // votes. Default 2 keeps pre-M7 rows naturally equivalent.
     humanVotesRequired: integer("human_votes_required").notNull().default(2),
   },
   (t) => [
