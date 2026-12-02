@@ -34,6 +34,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
     if (has(...ARBITRATE)) {
       work.push({ key: "arbitration", path: `${p}/arbitration`, labelKey: "layout.navArbitration" });
     }
+    work.push({ key: "rounds", path: `${p}/rounds`, labelKey: "layout.navRounds" });
     if (roles.includes("rater")) {
       work.push({ key: "myRecords", path: `${p}/my`, labelKey: "layout.navMyRecords" });
     }
@@ -44,14 +45,12 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       sections.push({ key: "work", labelKey: "layout.navWork", items: work });
     }
 
-    const data: NavItem[] = [
-      { key: "queries", path: `${p}/queries`, labelKey: "layout.navQueries" },
-    ];
+    const data: NavItem[] = [];
     // 查询集与查询库并列展示，但沿用 API 的 PM/admin 门禁（评分员不可见）。
     if (has(...PM_ADMIN)) {
       data.push({ key: "querySets", path: `${p}/query-sets`, labelKey: "layout.navQuerySets" });
     }
-    data.push({ key: "rounds", path: `${p}/rounds`, labelKey: "layout.navRounds" });
+    data.push({ key: "queries", path: `${p}/queries`, labelKey: "layout.navQueries" });
     sections.push({ key: "data", labelKey: "layout.navData", items: data });
 
     if (has(...PM_ADMIN)) {

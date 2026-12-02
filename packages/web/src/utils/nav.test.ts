@@ -15,10 +15,10 @@ describe("buildNavSections", () => {
     expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage"]);
   });
 
-  it("groups: rater sees 标注台/我的记录/准入考试/查询集/轮次, no admin items", () => {
+  it("groups: rater sees 标注台/评测轮次/我的记录/准入考试/查询库, no admin items", () => {
     const sections = buildNavSections(["rater"], "p1");
     expect(sections.map((s) => s.key)).toEqual(["work", "data"]);
-    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "myRecords", "exam", "queries", "rounds"]);
+    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "rounds", "myRecords", "exam", "queries"]);
   });
 
   it("shows the arbitration desk to arbitrator, PM, and admin but not rater", () => {
@@ -26,6 +26,10 @@ describe("buildNavSections", () => {
     expect(itemKeys(["project_manager"], "p1")).toContain("arbitration");
     expect(itemKeys(["tenant_admin"], "p1")).toContain("arbitration");
     expect(itemKeys(["rater"], "p1")).not.toContain("arbitration");
+  });
+
+  it("arbitrator sees exactly the arbitration desk, rounds, and query library", () => {
+    expect(itemKeys(["arbitrator"], "p1")).toEqual(["arbitration", "rounds", "queries"]);
   });
 
   it("tenant_admin sees members; PM does not", () => {
@@ -43,10 +47,10 @@ describe("buildNavSections", () => {
   it("PM+arbitrator sees the full management matrix without the rating desk", () => {
     expect(itemKeys(["project_manager", "arbitrator"], "p1")).toEqual([
       "arbitration",
-      "exam",
-      "queries",
-      "querySets",
       "rounds",
+      "exam",
+      "querySets",
+      "queries",
       "performance",
       "golden",
       "searchSources",
@@ -65,7 +69,10 @@ describe("query sets nav item", () => {
 
     const pmSections = buildNavSections(["project_manager"], "p1");
     const dataSection = pmSections.find((s) => s.key === "data");
-    expect(dataSection?.items.map((i) => i.key)).toEqual(["queries", "querySets", "rounds"]);
+    expect(dataSection?.items.map((i) => i.key)).toEqual(["querySets", "queries"]);
+    const workSection = pmSections.find((s) => s.key === "work");
+    expect(workSection?.items.map((i) => i.key)).toContain("rounds");
+    expect(dataSection?.items.map((i) => i.key)).not.toContain("rounds");
     const adminSection = pmSections.find((s) => s.key === "admin");
     expect(adminSection?.items.map((i) => i.key)).not.toContain("querySets");
   });
