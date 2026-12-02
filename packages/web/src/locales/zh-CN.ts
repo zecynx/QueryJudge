@@ -996,8 +996,8 @@ export default {
       navSetup: "前往初始化",
       heroTitle: "搜索质量，从一次性项目变成每天的回归。",
       heroSub:
-        "QueryJudge 把双盲双评、专家仲裁、黄金题质控、LLM 评分员产品化，让高质量离线搜索测评成为日常。",
-      heroDemoNote: "标注员 demo-rater{'@'}queryjudge.dev · 管理员 demo-admin{'@'}queryjudge.dev · 密码均 demo2026 · 数据每日重置",
+        "QueryJudge 把查询集抽样、双盲双评、专家仲裁、黄金题质控与 LLM 评分员产品化，让高质量离线搜索测评成为日常。",
+      heroDemoNote: "标注员 demo-rater{'@'}queryjudge.dev · 管理员 demo-admin{'@'}queryjudge.dev · 密码均 demo2026 · 数据每日 03:17 (UTC) 重置",
       heroDemoError: "演示登录失败，请稍后重试",
       hero: {
         queryLabel: "查询",
@@ -1012,6 +1012,7 @@ export default {
       flowTitle: "它是怎么工作的",
       flow: [
         { title: "导入查询", desc: "CSV / JSONL 粘贴或上传，查询自动去重入库。" },
+        { title: "抽样建集", desc: "随机 / 分层 / PPS 从查询库抽样，seed 可复现，集合跨轮复用。" },
         { title: "抓取召回", desc: "REST 连接器按查询自动抓取 Top-N 结果，支持 ES / Solr 模板。" },
         { title: "双人盲评", desc: "每对（查询，商品）两名标注员独立判 0–3 分，互不可见。" },
         { title: "分歧仲裁", desc: "判分不一致进专家盲仲裁，终裁覆盖写入黄金标签。" },
@@ -1024,7 +1025,9 @@ export default {
         { title: "增量复用", desc: "黄金标签指纹跨轮次复用，未变质标签零人力。" },
         { title: "三层质控", desc: "准入考试把入口、黄金题盯过程、抽样重评兜底。" },
         { title: "指标报表", desc: "NDCG / Precision / MRR 与版本对比升降榜。" },
+        { title: "数据可见性", desc: "标注员有我的记录；管理员按人 / 按轮次下钻判定明细，查询结果按轮次浏览。" },
         { title: "搜索源接入", desc: "REST 连接器 + ES / Solr 预置模板，建轮次自动抓召回。" },
+        { title: "查询集抽样", desc: "随机 / 分层 / PPS 三种抽样，seed 可复现；评测轮次直接从集合取查询。" },
         { title: "LLM 评分员", desc: "多模型判定模式，按模型黄金题校准后上岗。" },
         { title: "绩效·审计·导出", desc: "三视角绩效报表、全动作审计、项目全量导出。" },
       ],
@@ -1038,7 +1041,7 @@ export default {
         llm: "双机一致",
         arbitration: "仲裁",
       },
-      deployTitle: "Cloudflare 原生，五条命令自部署",
+      deployTitle: "Cloudflare 原生，单 Worker 全栈自部署",
       deployNote:
         "Workers + D1 + Queues，单 Worker 全栈部署。AGPL-3.0 开源，另提供商业双许可。",
       footerDemoNote: "演示数据每日 03:17 (UTC) 重置",
