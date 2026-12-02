@@ -4,7 +4,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { memberships, queries, raterQualifications, users } from "../src/db/schema";
+import { memberships, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_USER_ID,
@@ -69,6 +69,46 @@ describe("demo seed base", () => {
     expect(quals[0].status).toBe("qualified");
 
     expect(await db.select().from(queries)).toHaveLength(DEMO_QUERIES.length);
+
+    // Two seeded query sets drawn by the real sampling core: the stratified
+    // benchmark (3/4/6 across head/mid/tail) and the PPS traffic sample (8).
+    const sets = await db.select().from(querySets);
+    expect(sets.map((s) => s.id).sort()).toEqual(["demo-qs-benchmark", "demo-qs-traffic"]);
+    const benchmark = sets.find((s) => s.id === "demo-qs-benchmark")!;
+    expect(benchmark.method).toBe("stratified");
+    const benchmarkSpec = JSON.parse(benchmark.spec);
+    expect(benchmarkSpec.library_size).toBe(DEMO_QUERIES.length);
+    expect(benchmarkSpec.strata.boundaries.length).toBeGreaterThan(0);
+    const benchmarkMembers = await db
+      .select()
+      .from(querySetMembers)
+      .where(eq(querySetMembers.querySetId, "demo-qs-benchmark"));
+    expect(benchmarkMembers).toHaveLength(13);
+    const byStratum = benchmarkMembers.reduce<Record<string, number>>((acc, m) => {
+      acc[m.stratum ?? ""] = (acc[m.stratum ?? ""] ?? 0) + 1;
+      return acc;
+    }, {});
+    expect(byStratum).toEqual({ head: 3, mid: 4, tail: 6 });
+    for (const m of benchmarkMembers) {
+      expect(m.source).toBe("sampled");
+      expect(m.inclusionProb).toBeGreaterThan(0);
+      expect(m.inclusionProb).toBeLessThanOrEqual(1);
+    }
+    const trafficMembers = await db
+      .select()
+      .from(querySetMembers)
+      .where(eq(querySetMembers.querySetId, "demo-qs-traffic"));
+    expect(trafficMembers).toHaveLength(8);
+
+    // Two mock search sources with preset request/response templates and
+    // secret-free auth.
+    const sources = await db.select().from(searchSources);
+    expect(sources.map((s) => s.id).sort()).toEqual(["demo-ss-es", "demo-ss-rest"]);
+    for (const s of sources) {
+      expect(JSON.parse(s.authConfig).type).toBe("none");
+      expect(JSON.parse(s.requestTpl).method).toMatch(/GET|POST/);
+      expect(s.endpoint).toContain("queryjudge.dev");
+    }
 
     // Registration is closed by the seeded setup sentinel.
     const res = await app.request(

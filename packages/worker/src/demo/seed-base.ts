@@ -1,5 +1,6 @@
 import { eq, inArray, or } from "drizzle-orm";
 import { hashPassword } from "../auth/crypto";
+import { SEARCH_SOURCE_PRESETS } from "../connector/presets";
 import type { DrizzleDb } from "../db/client";
 import {
   arbitrations,
@@ -30,6 +31,7 @@ import {
   users,
 } from "../db/schema";
 import { queryHash } from "../judging/fingerprint";
+import { drawSample, type LibraryQuery, type SamplingSpec } from "../judging/sampling";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_USER_ID,
@@ -242,6 +244,93 @@ export async function seedDemoBase(db: DrizzleDb): Promise<void> {
   ];
 
   await batchInChunks(db, statements);
+
+  // Demo search sources: display fixtures pointing at mock endpoints so the
+  // sources page and the round-creation wizard have realistic entries. auth
+  // type 'none' stores no secret, so seeding needs no CREDENTIAL_KEY.
+  const presetByType = new Map(SEARCH_SOURCE_PRESETS.map((p) => [p.type, p]));
+  const extraStatements = (
+    [
+      { id: "demo-ss-es", name: "演示 ES 集群", type: "elasticsearch", endpoint: "https://es-mock.queryjudge.dev" },
+      { id: "demo-ss-rest", name: "演示通用 REST 源", type: "generic", endpoint: "https://search-mock.queryjudge.dev/api/search" },
+    ] as const
+  ).map((s) => {
+    const preset = presetByType.get(s.type)!;
+    return db.insert(searchSources).values({
+      id: s.id,
+      projectId: DEMO_PROJECT_ID,
+      name: s.name,
+      type: s.type,
+      endpoint: s.endpoint,
+      authConfig: JSON.stringify({ type: "none", name: "", value: "" }),
+      requestTpl: JSON.stringify(preset.request_tpl),
+      responseMap: JSON.stringify(preset.response_map),
+    });
+  });
+
+  // Demo query sets: drawn with the real sampling core so stratum and
+  // inclusion_prob are honest, and the stored spec mirrors the API's shape
+  // (request spec + server stamps + effective boundaries). Fixed seeds keep
+  // the daily reseed's draws stable.
+  const library: LibraryQuery[] = DEMO_QUERIES.map((q, i) => ({
+    id: `demo-q-${i + 1}`,
+    frequency: q.frequency,
+    category: q.category,
+    queryType: q.queryType,
+  }));
+  const demoSetSpecs: { id: string; name: string; description: string; spec: SamplingSpec }[] = [
+    {
+      id: "demo-qs-benchmark",
+      name: "核心基准集（分层）",
+      description: "头/腰/尾分层配额抽样，用于跨轮次的版本对比",
+      spec: {
+        method: "stratified",
+        seed: 20261101,
+        strata: { mode: "auto_quantile", quota: { head: 3, mid: 4, tail: 6 } },
+      },
+    },
+    {
+      id: "demo-qs-traffic",
+      name: "流量样本（PPS）",
+      description: "按频次成比例抽样，近似流量加权视角",
+      spec: { method: "pps", size: 8, seed: 20261201 },
+    },
+  ];
+  for (const s of demoSetSpecs) {
+    const result = drawSample(s.spec, library);
+    const storedSpec: Record<string, unknown> = {
+      ...s.spec,
+      library_size: library.length,
+      drawn_at: new Date().toISOString(),
+    };
+    if (s.spec.method === "stratified" && result.stats.boundaries) {
+      storedSpec.strata = {
+        ...s.spec.strata,
+        boundaries: result.stats.boundaries.map((b) => ({ key: b.key, min_freq: b.minFreq })),
+      };
+    }
+    extraStatements.push(
+      db.insert(querySets).values({
+        id: s.id,
+        projectId: DEMO_PROJECT_ID,
+        name: s.name,
+        description: s.description,
+        method: s.spec.method,
+        spec: JSON.stringify(storedSpec),
+        createdBy: DEMO_ADMIN_USER_ID,
+      }),
+      ...result.members.map((m) =>
+        db.insert(querySetMembers).values({
+          querySetId: s.id,
+          queryId: m.queryId,
+          stratum: m.stratum,
+          inclusionProb: m.inclusionProb,
+          source: "sampled",
+        }),
+      ),
+    );
+  }
+  await batchInChunks(db, extraStatements);
 
   // Close public registration (kept across wipes; inserted only if missing).
   const setup = await db.select({ id: setupState.id }).from(setupState).limit(1);
