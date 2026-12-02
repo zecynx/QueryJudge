@@ -94,10 +94,11 @@
 
 | 列 | 类型 | 说明 |
 |---|---|---|
-| pair_id | text PK FK→pairs | 幂等键（INSERT OR IGNORE 语义） |
+| id | text PK | uuid（代理主键，代码库每表一 id 的惯例；pair_id 另有唯一索引保证每 pair 至多一行） |
+| pair_id | text FK→pairs | 幂等键（onConflictDoNothing 语义），唯一索引 |
 | round_id | text FK→eval_rounds | |
 | decision | text enum | `'finalize_single'` \| `'escalate'` |
-| triggers | text JSON | 命中的触发器数组，如 `["confidence","audit"]`；finalize_single 时为 `[]` |
+| triggers | text JSON null | 命中的触发器数组，如 `["confidence","audit"]`；finalize_single 时为 `[]`（写入方恒写数组，NULL 仅为防御性容忍） |
 | primary_confidence | real null | 主票置信度快照（无则 null） |
 | secondary_job_id | text null | 逻辑引用 llm_jobs，**不设 FK**：`annotate/fallback` 会删除 llm_jobs 行，FK 会让这条逃逸舱在被降级的 cascade pair 上 500；沿用 audit_logs 的无 FK 先例（`schema.ts` audit 表注释） |
 | note | text null | 如 `secondary_unavailable`（兜底配置被禁用/删除时的降级留痕） |
