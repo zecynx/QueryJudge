@@ -534,6 +534,17 @@ function goSets(): void {
             <template v-if="method === 'stratified'">
               <div class="quota-header">
                 <span class="quota-title">{{ t("page.querySets.wizard.quotaTitle") }}</span>
+                <el-tooltip placement="top" :show-after="100" popper-class="quota-help-popper">
+                  <template #content>
+                    <div class="quota-help">
+                      <div class="quota-help-title">{{ t("page.querySets.wizard.quotaHelpTitle") }}</div>
+                      <div>{{ t("page.querySets.wizard.quotaHelpProportional") }}</div>
+                      <div>{{ t("page.querySets.wizard.quotaHelpDiscovery") }}</div>
+                      <div>{{ t("page.querySets.wizard.quotaHelpFloor") }}</div>
+                    </div>
+                  </template>
+                  <span class="quota-help-trigger" aria-label="help">?</span>
+                </el-tooltip>
                 <el-button size="small" :loading="previewLoading" @click="runPreview">
                   {{ t("page.querySets.wizard.previewRefresh") }}
                 </el-button>
@@ -733,6 +744,22 @@ function goSets(): void {
   font-size: 13px;
   font-weight: 500;
 }
+.quota-help-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  /* quota-header 是 space-between 布局：把按钮顶回右侧，触发器贴着标题 */
+  margin-right: auto;
+  margin-left: 6px;
+  border: 1px solid var(--el-text-color-secondary);
+  border-radius: 50%;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: help;
+}
 .seed-row {
   display: flex;
   align-items: center;
@@ -751,5 +778,19 @@ function goSets(): void {
 }
 .name-form {
   margin-top: 16px;
+}
+</style>
+
+<!-- tooltip 内容 teleport 到 body，scoped 样式够不到，popper 样式单独走全局块 -->
+<style>
+.quota-help-popper {
+  max-width: 320px;
+}
+.quota-help-popper .quota-help {
+  line-height: 1.7;
+}
+.quota-help-popper .quota-help-title {
+  font-weight: 600;
+  margin-bottom: 2px;
 }
 </style>
