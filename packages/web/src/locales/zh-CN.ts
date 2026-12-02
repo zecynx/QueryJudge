@@ -570,6 +570,7 @@ export default {
         querySetOption: "{name}（{count} 条）",
         querySetLoadError: "查询集列表加载失败，请稍后重试",
         querySetSizeWarning: "预计生成约 {count} 个 pair，超出单轮目标负载",
+        querySetFileModeHint: "上传结果文件模式不支持绑定查询集；如需绑定，请选择「搜索源抓取」",
         createRound: "创建轮次",
         creating: "创建中…",
         collectingTitle: "轮次已创建，正在抓取搜索结果",

@@ -575,6 +575,14 @@ async function copySample(text: string, index: number): Promise<void> {
           </el-radio-button>
         </el-radio-group>
       </el-form-item>
+      <el-alert
+        v-if="sourceMode === 'file'"
+        type="info"
+        :title="t('page.projectDetail.roundWizard.querySetFileModeHint')"
+        class="wizard-error"
+        :closable="false"
+        show-icon
+      />
       <el-form-item :label="t('page.projectDetail.roundWizard.nameLabel')" prop="name">
         <el-input
           v-model="nameForm.name"
@@ -661,9 +669,10 @@ async function copySample(text: string, index: number): Promise<void> {
             <el-option v-for="source in sources" :key="source.id" :value="source.id" :label="source.name" />
           </el-select>
         </el-form-item>
-        <!-- Task 10: optional query set, only for search-source rounds. -->
+        <!-- Task 10: optional query set, only for search-source rounds.
+             Always visible in search mode so the binding is discoverable
+             before a source is picked; file-import rounds ignore it. -->
         <el-form-item
-          v-if="searchForm.sourceId"
           :label="t('page.projectDetail.roundWizard.querySetLabel')"
         >
           <div class="query-set-field">
