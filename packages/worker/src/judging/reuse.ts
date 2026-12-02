@@ -132,11 +132,12 @@ export async function detectReuse(
       // guarded UPDATE observe the same pre-transition state, so only the
       // detection that wins status='pending' writes a reused judgment.
       // NOTE: drizzle emits the target column list in SCHEMA-definition
-      // order (…, judge_id, llm_config_id, created_at), so the SELECT's
-      // second NULL fills the M7 llm_config_id — NULL for reused votes.
+      // order (…, reason, confidence, judge_id, llm_config_id, created_at),
+      // so the SELECT's third NULL fills the M9 confidence — NULL for
+      // reused votes — and the second NULL fills the M7 llm_config_id.
       db.insert(judgments).select(sql`
         SELECT ${crypto.randomUUID()}, id, NULL, 'reused', ${r.grade},
-          ${`复用自第 ${r.version} 版标签`}, NULL, NULL, unixepoch()
+          ${`复用自第 ${r.version} 版标签`}, NULL, NULL, NULL, unixepoch()
         FROM "pairs"
         WHERE id = ${r.pairId} AND status = 'pending' AND skip_reuse_detection = 0
       `),

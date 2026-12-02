@@ -119,6 +119,22 @@ describe("DEFAULT_PROMPT_TEMPLATE + buildAnnotateVars", () => {
     expect(vars.max_grade).toBe("1");
     expect(vars.grading).toBe("0=无关, 1=相关");
   });
+
+  it("renders the default template with the confidence output contract", () => {
+    const ctx: AnnotateContext = {
+      query: "蓝牙耳机",
+      product: {
+        title: "索尼 WH-1000XM5",
+        category: "数码",
+        price: "1999",
+        attrs: { color: "黑" },
+      },
+      levels: 4,
+    };
+    const rendered = renderPrompt(DEFAULT_PROMPT_TEMPLATE, buildAnnotateVars(ctx));
+    expect(rendered).toContain('"confidence"');
+    expect(rendered).toContain("0 到 1 之间的小数");
+  });
 });
 
 describe("parseAnnotateResponse", () => {
@@ -126,6 +142,7 @@ describe("parseAnnotateResponse", () => {
     expect(parseAnnotateResponse('{"grade": 2, "reason": "相关"}', 3)).toEqual({
       grade: 2,
       reason: "相关",
+      confidence: null,
     });
   });
 
@@ -134,6 +151,7 @@ describe("parseAnnotateResponse", () => {
     expect(parseAnnotateResponse(content, 3)).toEqual({
       grade: 1,
       reason: "边缘",
+      confidence: null,
     });
   });
 
@@ -142,6 +160,7 @@ describe("parseAnnotateResponse", () => {
     expect(parseAnnotateResponse(content, 3)).toEqual({
       grade: 3,
       reason: "完全匹配",
+      confidence: null,
     });
   });
 
@@ -149,6 +168,7 @@ describe("parseAnnotateResponse", () => {
     expect(parseAnnotateResponse('{"grade": 0}', 3)).toEqual({
       grade: 0,
       reason: "",
+      confidence: null,
     });
   });
 
@@ -172,6 +192,54 @@ describe("parseAnnotateResponse", () => {
   it("rejects content with no parseable JSON object", () => {
     expect(parseError("我完全无法判断", 3).code).toBe("invalid_response");
     expect(parseError("{not valid json}", 3).code).toBe("invalid_response");
+  });
+
+  it("parses confidence when present", () => {
+    expect(
+      parseAnnotateResponse(
+        '{"grade": 2, "reason": "相关", "confidence": 0.85}',
+        3,
+      ),
+    ).toEqual({
+      grade: 2,
+      reason: "相关",
+      confidence: 0.85,
+    });
+  });
+
+  it("defaults confidence to null when missing", () => {
+    expect(parseAnnotateResponse('{"grade": 2, "reason": "相关"}', 3)).toEqual({
+      grade: 2,
+      reason: "相关",
+      confidence: null,
+    });
+  });
+
+  it("accepts confidence boundary values 0 and 1", () => {
+    expect(
+      parseAnnotateResponse('{"grade": 1, "confidence": 0}', 3),
+    ).toMatchObject({ confidence: 0 });
+    expect(
+      parseAnnotateResponse('{"grade": 1, "confidence": 1}', 3),
+    ).toMatchObject({ confidence: 1 });
+  });
+
+  it("rejects confidence outside [0, 1]", () => {
+    for (const confidence of [-0.1, 1.1]) {
+      const error = parseError(
+        JSON.stringify({ grade: 1, confidence }),
+        3,
+      );
+      expect(error.code).toBe("invalid_response");
+    }
+  });
+
+  it("rejects a non-number confidence", () => {
+    const error = parseError(
+      '{"grade": 1, "confidence": "high"}',
+      3,
+    );
+    expect(error.code).toBe("invalid_response");
   });
 });
 
@@ -198,7 +266,7 @@ describe("annotateWithOpenAI", () => {
       jsonResponse(chatPayload('{"grade": 2, "reason": "相关"}')),
     );
     const result = await annotateWithOpenAI(OPENAI_CFG, "PROMPT", 3, fetchImpl);
-    expect(result).toEqual({ grade: 2, reason: "相关" });
+    expect(result).toEqual({ grade: 2, reason: "相关", confidence: null });
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const call = fetchImpl.mock.calls[0];
@@ -336,7 +404,11 @@ describe("annotateWithWorkersAI", () => {
       "PROMPT",
       3,
     );
-    expect(result).toEqual({ grade: 3, reason: "完全相关" });
+    expect(result).toEqual({
+      grade: 3,
+      reason: "完全相关",
+      confidence: null,
+    });
     expect(run).toHaveBeenCalledWith("@cf/meta/llama-3.1-8b-instruct", {
       messages: [{ role: "user", content: "PROMPT" }],
     });

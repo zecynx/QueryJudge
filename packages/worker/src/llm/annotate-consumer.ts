@@ -295,11 +295,12 @@ async function annotatePair(
   // this in-flight provider result ineligible, so it cannot add a late vote.
   // The guard observes the same pre-transition state as the insert.
   // Column list is explicit (id, pair_id, assignment_id, source, grade,
-  // reason, judge_id, llm_config_id, created_at) — llm votes carry no
-  // assignment/judge.
+  // reason, confidence, judge_id, llm_config_id, created_at) — llm votes
+  // carry no assignment/judge. Confidence stays NULL in Task 1; the M9
+  // routing task will populate it from result.confidence.
   await db.run(sql`
-    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, judge_id, llm_config_id, created_at)
-    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, NULL, ${job.llmConfigId}, unixepoch()
+    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, confidence, judge_id, llm_config_id, created_at)
+    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, NULL, NULL, ${job.llmConfigId}, unixepoch()
     FROM "pairs"
     WHERE id = ${job.pairId} AND status IN ('pending', 'rating')
       AND NOT EXISTS (

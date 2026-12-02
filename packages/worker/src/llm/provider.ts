@@ -47,16 +47,18 @@ function extractJsonObject(content: string): string | null {
 }
 
 /**
- * Parses an LLM annotation reply into { grade, reason }. Tolerates markdown
- * fences and surrounding prose (the first {...} block is used). The grade
- * must be a JSON number — an integer in [0, maxGrade]; a string like "2" is
- * rejected. A missing reason defaults to "". Anything else throws
- * LlmError('invalid_response') so no dirty vote is ever written.
+ * Parses an LLM annotation reply into { grade, reason, confidence }. Tolerates
+ * markdown fences and surrounding prose (the first {...} block is used). The
+ * grade must be a JSON number — an integer in [0, maxGrade]; a string like
+ * "2" is rejected. A missing reason defaults to "". A missing confidence
+ * defaults to null; a present confidence must be a JSON number in [0, 1].
+ * Anything else throws LlmError('invalid_response') so no dirty vote is ever
+ * written.
  */
 export function parseAnnotateResponse(
   content: string,
   maxGrade: number,
-): { grade: number; reason: string } {
+): { grade: number; reason: string; confidence: number | null } {
   const candidate = extractJsonObject(content);
   if (candidate === null) {
     throw new LlmError(
@@ -90,7 +92,21 @@ export function parseAnnotateResponse(
   if (typeof reason !== "string") {
     throw new LlmError("invalid_response", "LLM reason must be a string");
   }
-  return { grade, reason };
+  let confidence: number | null = null;
+  if (record.confidence !== undefined) {
+    if (
+      typeof record.confidence !== "number" ||
+      record.confidence < 0 ||
+      record.confidence > 1
+    ) {
+      throw new LlmError(
+        "invalid_response",
+        "LLM confidence must be a number between 0 and 1",
+      );
+    }
+    confidence = record.confidence;
+  }
+  return { grade, reason, confidence };
 }
 
 // ---------------------------------------------------------------------------

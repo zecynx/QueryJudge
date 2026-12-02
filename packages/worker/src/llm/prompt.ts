@@ -57,7 +57,7 @@ export const DEFAULT_PROMPT_TEMPLATE = `你是一名搜索相关性评估专家�
 
 评分标准：{{grading}}
 
-请只输出一个 JSON 对象，不要输出任何其他内容：{"grade": <0 到 {{max_grade}} 之间的整数>, "reason": "<一句话理由>"}`;
+请只输出一个 JSON 对象，不要输出任何其他内容：{"grade": <0 到 {{max_grade}} 之间的整数>, "reason": "<一句话理由>", "confidence": <0 到 1 之间的小数，表示你对该评分的把握>}`;
 
 /** Everything needed to render an annotation prompt for one query-product pair. */
 export interface AnnotateContext {

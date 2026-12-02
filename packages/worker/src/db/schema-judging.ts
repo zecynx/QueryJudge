@@ -197,6 +197,9 @@ export const judgments = sqliteTable(
     }).notNull(),
     grade: integer("grade").notNull(),
     reason: text("reason"),
+    // M9: optional LLM confidence in [0, 1]; null for human votes and for
+    // pre-0015 LLM votes.
+    confidence: real("confidence"),
     judgeId: text("judge_id").references(() => users.id),
     // M7: set on source='llm' votes to record which config produced them;
     // null on human/arbitration/reused/resample rows. A real FK (not plain
@@ -424,6 +427,29 @@ export const resampleRecords = sqliteTable("resample_records", {
   overturned: integer("overturned").notNull(),
   createdAt: createdAt(),
 });
+
+// M9: cascade routing decisions. One row per pair_id; secondary_job_id is
+// intentionally a plain text reference (no FK) because the fallback endpoint
+// deletes llm_jobs rows. This mirrors the audit_logs no-FK precedent.
+export const llmCascadeRoutings = sqliteTable(
+  "llm_cascade_routings",
+  {
+    id: text("id").primaryKey(),
+    pairId: text("pair_id").notNull().unique(),
+    roundId: text("round_id")
+      .notNull()
+      .references(() => evalRounds.id),
+    decision: text("decision", {
+      enum: ["finalize_single", "escalate"],
+    }).notNull(),
+    triggers: text("triggers"),
+    primaryConfidence: real("primary_confidence"),
+    secondaryJobId: text("secondary_job_id"),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("llm_cascade_routings_round_id_decision_idx").on(t.roundId, t.decision)],
+);
 
 // Referenced in lazy `.references(() => …)` callbacks above; importing from
 // ./schema (which re-exports this file and ./schema-query-sets) is safe
