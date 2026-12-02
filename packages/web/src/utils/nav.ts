@@ -44,21 +44,21 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       sections.push({ key: "work", labelKey: "layout.navWork", items: work });
     }
 
-    sections.push({
-      key: "data",
-      labelKey: "layout.navData",
-      items: [
-        { key: "queries", path: `${p}/queries`, labelKey: "layout.navQueries" },
-        { key: "rounds", path: `${p}/rounds`, labelKey: "layout.navRounds" },
-      ],
-    });
+    const data: NavItem[] = [
+      { key: "queries", path: `${p}/queries`, labelKey: "layout.navQueries" },
+    ];
+    // 查询集与查询库并列展示，但沿用 API 的 PM/admin 门禁（评分员不可见）。
+    if (has(...PM_ADMIN)) {
+      data.push({ key: "querySets", path: `${p}/query-sets`, labelKey: "layout.navQuerySets" });
+    }
+    data.push({ key: "rounds", path: `${p}/rounds`, labelKey: "layout.navRounds" });
+    sections.push({ key: "data", labelKey: "layout.navData", items: data });
 
     if (has(...PM_ADMIN)) {
       sections.push({
         key: "admin",
         labelKey: "layout.navAdmin",
         items: [
-          { key: "querySets", path: `${p}/query-sets`, labelKey: "layout.navQuerySets" },
           { key: "performance", path: `${p}/performance`, labelKey: "layout.navPerformance" },
           { key: "golden", path: `${p}/golden`, labelKey: "layout.navGolden" },
           { key: "searchSources", path: `${p}/search-sources`, labelKey: "layout.navSearchSources" },

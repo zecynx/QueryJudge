@@ -45,8 +45,8 @@ describe("buildNavSections", () => {
       "arbitration",
       "exam",
       "queries",
-      "rounds",
       "querySets",
+      "rounds",
       "performance",
       "golden",
       "searchSources",
@@ -57,11 +57,17 @@ describe("buildNavSections", () => {
 });
 
 describe("query sets nav item", () => {
-  it("shows querySets to PM/admin in the admin section, not to raters", () => {
+  it("sits in the data section next to queries for PM/admin, hidden from raters", () => {
     expect(itemKeys(["project_manager"], "p1")).toContain("querySets");
     expect(itemKeys(["tenant_admin"], "p1")).toContain("querySets");
     expect(itemKeys(["rater"], "p1")).not.toContain("querySets");
     expect(itemKeys(["arbitrator"], "p1")).not.toContain("querySets");
+
+    const pmSections = buildNavSections(["project_manager"], "p1");
+    const dataSection = pmSections.find((s) => s.key === "data");
+    expect(dataSection?.items.map((i) => i.key)).toEqual(["queries", "querySets", "rounds"]);
+    const adminSection = pmSections.find((s) => s.key === "admin");
+    expect(adminSection?.items.map((i) => i.key)).not.toContain("querySets");
   });
 
   it("builds the query-sets path with the project id", () => {
