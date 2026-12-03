@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { generateApiToken, hashApiToken } from "../src/auth/api-token";
 import { createSession } from "../src/auth/session";
@@ -14,6 +14,7 @@ import {
   type MembershipRole,
 } from "../src/db/schema";
 import type { Env } from "../src/env";
+import { app } from "../src/index";
 
 declare global {
   namespace Cloudflare {
@@ -52,6 +53,30 @@ function tokensRequest(
       ...(init.headers ?? {}),
     },
   });
+}
+
+/** In-process variant used for deterministic interleaving in concurrency
+ * tests: unlike `SELF.fetch`, `app.request` runs every handler in this
+ * isolate, so `Promise.all` actually races the awaited DB calls. */
+function tokensAppRequest(
+  path: string,
+  cookie: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return Promise.resolve(
+    app.request(
+      `${BASE}/api/tokens${path}`,
+      {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          cookie,
+          ...(init.headers ?? {}),
+        },
+      },
+      env as Env,
+    ),
+  );
 }
 
 function bearerRequest(
@@ -222,6 +247,44 @@ describe("api token management", () => {
     expect(afterRevoke.status).toBe(201);
   });
 
+  it("never exceeds the active-token cap under concurrent creates", async () => {
+    const rater = await makeUser("rater");
+    for (let i = 0; i < 19; i++) {
+      await seedToken(rater.userId, `seed-${i}`, new Date());
+    }
+
+    // One slot left: concurrent requests race for it. The conditional insert
+    // makes exactly one win; the rest must be 409, never a 21st active row.
+    const responses = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        tokensAppRequest("", rater.cookie, {
+          method: "POST",
+          body: JSON.stringify({ name: `race-${i}` }),
+        }),
+      ),
+    );
+
+    const statuses = responses.map((res) => res.status);
+    expect(statuses.filter((status) => status === 201)).toHaveLength(1);
+    expect(statuses.filter((status) => status === 409)).toHaveLength(5);
+    for (const res of responses) {
+      if (res.status === 409) {
+        expect(await res.json()).toEqual({ error: "token_limit_reached" });
+      }
+    }
+
+    const active = await db
+      .select({ id: apiTokens.id })
+      .from(apiTokens)
+      .where(
+        and(
+          eq(apiTokens.userId, rater.userId),
+          isNull(apiTokens.revokedAt),
+        ),
+      );
+    expect(active).toHaveLength(20);
+  });
+
   it("lists own tokens newest-first without secrets; ?all=1 is tenant-admin only", async () => {
     const raterA = await makeUser("rater");
     const raterB = await makeUser("rater");
@@ -346,6 +409,40 @@ describe("api token management", () => {
     });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toEqual({ error: "not_found" });
+  });
+
+  it("audits and transitions exactly once under concurrent deletes", async () => {
+    const rater = await makeUser("rater");
+    const seeded = await seedToken(rater.userId, "race-revoke", new Date());
+
+    const responses = await Promise.all([
+      tokensRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
+      tokensRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
+    ]);
+    for (const res of responses) {
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+    }
+
+    const rows = await db
+      .select()
+      .from(apiTokens)
+      .where(eq(apiTokens.id, seeded.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].revokedAt).toBeInstanceOf(Date);
+
+    // Only the request that actually performed the NULL → revoked
+    // transition may write the audit row.
+    const audits = await db
+      .select({ id: auditLogs.id })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.entityId, seeded.id),
+          eq(auditLogs.action, "token.revoke"),
+        ),
+      );
+    expect(audits).toHaveLength(1);
   });
 
   it("denies management endpoints to Bearer credentials with session_required", async () => {

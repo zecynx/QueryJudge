@@ -1,5 +1,5 @@
 import { zValidator } from "../validation";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -50,32 +50,35 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
   const tenantId = c.get("tenantId");
   const { name } = c.req.valid("json");
 
-  const active = await db
-    .select({ id: apiTokens.id })
-    .from(apiTokens)
-    .where(
-      and(
-        eq(apiTokens.userId, session.userId),
-        eq(apiTokens.tenantId, tenantId),
-        isNull(apiTokens.revokedAt),
-      ),
-    );
-  if (active.length >= API_TOKEN_LIMIT) {
-    return c.json({ error: "token_limit_reached" }, 409);
-  }
-
   const { token, prefix } = generateApiToken();
+  const tokenHash = await hashApiToken(token);
   const id = crypto.randomUUID();
   const createdAt = new Date();
-  await db.insert(apiTokens).values({
-    id,
-    tenantId,
-    userId: session.userId,
-    name,
-    tokenHash: await hashApiToken(token),
-    prefix,
-    createdAt,
-  });
+
+  // Atomic cap: a single INSERT … SELECT counts active tokens and inserts in
+  // the same statement, so concurrent creates cannot both pass the check and
+  // exceed API_TOKEN_LIMIT. D1 applies the statement as one write transaction.
+  const inserted = await db.run(sql`
+    INSERT INTO "api_tokens"
+      ("id", "tenant_id", "user_id", "name", "token_hash", "prefix", "created_at")
+    SELECT
+      ${id},
+      ${tenantId},
+      ${session.userId},
+      ${name},
+      ${tokenHash},
+      ${prefix},
+      ${Math.floor(createdAt.getTime() / 1000)}
+    WHERE (
+      SELECT COUNT(*) FROM "api_tokens"
+      WHERE "tenant_id" = ${tenantId}
+        AND "user_id" = ${session.userId}
+        AND "revoked_at" IS NULL
+    ) < ${API_TOKEN_LIMIT}
+  `);
+  if (inserted.meta.changes === 0) {
+    return c.json({ error: "token_limit_reached" }, 409);
+  }
 
   // The plaintext token is returned exactly once and never audited.
   await auditLog(db, {
@@ -150,7 +153,6 @@ tokens.delete("/:id", async (c) => {
       userId: apiTokens.userId,
       name: apiTokens.name,
       prefix: apiTokens.prefix,
-      revokedAt: apiTokens.revokedAt,
     })
     .from(apiTokens)
     .where(and(eq(apiTokens.id, id), eq(apiTokens.tenantId, tenantId)))
@@ -167,13 +169,14 @@ tokens.delete("/:id", async (c) => {
     return c.json({ error: "not_found" }, 404);
   }
 
-  // Idempotent revoke: an already-revoked token stays 200 without a second
-  // audit row.
-  if (row.revokedAt === null) {
-    await db
-      .update(apiTokens)
-      .set({ revokedAt: new Date() })
-      .where(eq(apiTokens.id, id));
+  // Conditional transition: only one racing DELETE can flip revoked_at from
+  // NULL, and only that request writes the audit row. An already-revoked
+  // token changes 0 rows and stays 200 {ok:true} (idempotent, no audit).
+  const transition = await db
+    .update(apiTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiTokens.id, id), isNull(apiTokens.revokedAt)));
+  if (transition.meta.changes === 1) {
     await auditLog(db, {
       tenantId,
       userId: session.userId,
