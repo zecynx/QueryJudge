@@ -5,6 +5,7 @@ import { ElMessage } from "element-plus";
 import { api } from "./api/client";
 import AppLayout from "./components/AppLayout.vue";
 import { i18n } from "./i18n";
+import ApiTokensPage from "./pages/ApiTokensPage.vue";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
 import LandingPage from "./pages/LandingPage.vue";
@@ -135,6 +136,7 @@ export const router = createRouter({
           component: ProjectManagementPage,
           meta: { roles: ["tenant_admin", "project_manager"] },
         },
+        { path: "settings/tokens", component: ApiTokensPage },
         { path: "rounds/:roundId", component: RoundRedirectPage },
         // Legacy desk URLs: forward into the current project.
         { path: "tasks", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("tasks") },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Key } from "@element-plus/icons-vue";
 import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -66,6 +67,16 @@ async function onLogout(): Promise<void> {
         <span v-else class="no-project">{{ t("layout.noProject") }}</span>
       </div>
       <div class="header-user">
+        <el-tooltip :content="t('apiTokens.headerTooltip')" placement="bottom">
+          <el-button
+            class="header-token-button"
+            link
+            :aria-label="t('apiTokens.headerTooltip')"
+            @click="router.push('/settings/tokens')"
+          >
+            <el-icon :size="18"><Key /></el-icon>
+          </el-button>
+        </el-tooltip>
         <div class="app-user">
           <div class="app-user-name">{{ auth.user?.name }}</div>
           <div class="app-user-email">{{ auth.user?.email }}</div>

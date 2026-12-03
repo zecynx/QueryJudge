@@ -1,0 +1,152 @@
+import { createApp } from "vue";
+import ElementPlus from "element-plus";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../api/client", () => ({
+  api: vi.fn(),
+  ApiError: class ApiError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly code: string,
+    ) {
+      super(code);
+      this.name = "ApiError";
+    }
+  },
+}));
+
+vi.mock("element-plus", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("element-plus")>();
+  return {
+    ...actual,
+    ElMessageBox: { ...actual.ElMessageBox, confirm: vi.fn() },
+  };
+});
+
+import { api } from "../api/client";
+import { ElMessageBox } from "element-plus";
+import { i18n } from "../i18n";
+import ApiTokensPage from "./ApiTokensPage.vue";
+
+const apiMock = vi.mocked(api);
+const confirmMock = vi.mocked(ElMessageBox.confirm);
+
+const TOKENS = [
+  {
+    id: "t1",
+    name: "CI 部署",
+    prefix: "qj_aaa",
+    createdAt: "2026-12-01T08:00:00.000Z",
+    lastUsedAt: null,
+    revokedAt: null,
+  },
+  {
+    id: "t2",
+    name: "本地脚本",
+    prefix: "qj_bbb",
+    createdAt: "2026-12-02T08:00:00.000Z",
+    lastUsedAt: "2026-12-03T08:00:00.000Z",
+    revokedAt: null,
+  },
+];
+
+/** Mounts the tokens page with the real i18n and Element Plus so table,
+ * dialog, and message-box behavior runs as in production. */
+async function mountPage() {
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const app = createApp(ApiTokensPage);
+  app.use(i18n);
+  app.use(ElementPlus);
+  app.mount(el);
+  return el;
+}
+
+function findButton(text: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === text,
+  );
+  expect(button, `button "${text}" should be rendered`).toBeDefined();
+  return button as HTMLButtonElement;
+}
+
+function setInput(input: HTMLInputElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+}
+
+beforeEach(() => {
+  apiMock.mockReset();
+  confirmMock.mockReset();
+  document.body.innerHTML = "";
+});
+
+describe("API tokens page", () => {
+  it("renders the token list with names and prefixes", async () => {
+    apiMock.mockResolvedValue({ tokens: TOKENS });
+    const el = await mountPage();
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("CI 部署");
+      expect(el.textContent).toContain("本地脚本");
+      expect(el.textContent).toContain("qj_aaa");
+      expect(el.textContent).toContain("qj_bbb");
+    });
+    expect(apiMock).toHaveBeenCalledWith("/api/tokens");
+  });
+
+  it("creates a token and shows the plaintext exactly once with a warning", async () => {
+    apiMock.mockImplementation((path: string, options?: RequestInit) => {
+      if (path === "/api/tokens" && options?.method === "POST") {
+        return Promise.resolve({
+          id: "t3",
+          name: "新 Token",
+          prefix: "qj_new",
+          token: "qj_new_plaintext_secret",
+          createdAt: "2026-12-03T08:00:00.000Z",
+        });
+      }
+      return Promise.resolve({ tokens: [] });
+    });
+    const el = await mountPage();
+
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain("暂无 API Token"),
+    );
+    findButton("创建 Token").click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector(".el-dialog input")).not.toBeNull();
+    });
+    const input = document.querySelector(".el-dialog input") as HTMLInputElement;
+    setInput(input, "新 Token");
+    findButton("创建").click();
+
+    await vi.waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/tokens",
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(document.body.textContent).toContain("qj_new_plaintext_secret");
+      expect(document.body.textContent).toContain("只显示一次");
+    });
+  });
+
+  it("revokes a token after confirmation via DELETE", async () => {
+    apiMock.mockResolvedValue({ tokens: TOKENS });
+    confirmMock.mockResolvedValue("confirm");
+    await mountPage();
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("CI 部署"),
+    );
+    findButton("吊销").click();
+
+    await vi.waitFor(() => {
+      expect(confirmMock).toHaveBeenCalled();
+      expect(apiMock).toHaveBeenCalledWith("/api/tokens/t1", {
+        method: "DELETE",
+      });
+    });
+  });
+});
