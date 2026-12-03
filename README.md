@@ -203,11 +203,11 @@ query,product_id,title,category,image_url,price,rank,attrs
 
 开放 API 的 Bearer 认证：给 CI / 脚本 / 后续 MCP server 一个不依赖浏览器 session 的凭证入口。
 
-- **创建与查看**：登录后点界面右上角用户区的钥匙图标（直达 `/settings/tokens`，全体登录用户可用）→「创建 token」填用途名（≤64 字符）→ 明文 token（`qj_` + 64 位 hex，共 67 字符）**只在创建时显示一次**，关闭对话框后不可再取，丢了只能吊销重建。列表仅保留前缀（前 10 字符）、创建时间、最近使用时间与状态（有效 / 已吊销）
-- **认证**：请求带 `Authorization: Bearer qj_…` 即按 token 所属用户解析身份（存在 Bearer 头时优先于 session cookie）；库里只存明文的 SHA-256 摘要，明文不落库。与 session 走同一条 `users.status='active'` 检查——**用户被禁用，其全部 token 即刻失效**；token 无固定有效期，吊销即时生效（软吊销，重复吊销幂等），最近使用时间按小时节流回写
+- **创建与查看**：登录后点界面右上角用户区的钥匙图标（直达 `/settings/tokens`，全体登录用户可用）→「创建 token」填用途名（≤64 字符）→ 明文 token（`qj_` + 64 位 hex，共 67 字符）**只在创建时显示一次**，关闭对话框后不可再取，丢了只能吊销重建。列表展示用途名、前缀（前 10 字符）、创建时间、最近使用时间与状态（有效 / 已吊销）；不展示完整明文或哈希
+- **认证**：请求带 `Authorization: Bearer qj_…` 即按 token 所属用户解析身份（存在 Bearer 头时优先于 session cookie）；库里只存明文的 SHA-256 摘要，明文不落库。与 session 走同一条 `users.status='active'` 检查——**用户被禁用，其全部 token 请求即刻返回 401 `unauthorized`**；token 无固定有效期，吊销即时生效（软吊销，重复吊销幂等），最近使用时间按小时节流回写
 - **权限模型**：token **完全继承所属用户的角色与租户范围**，不额外授予权限——角色门禁、项目级 membership、准入考试等既有校验逐条照常生效。最小权限做法：为 Agent / CI 建**专用角色账号**（按需只给 rater / arbitrator / project_manager membership），用该账号发 token；不要用 tenant_admin 的 token 跑批
-- **上限与审计**：每用户有效 token 上限 **20**（已吊销不计），超出 409 `token_limit_reached`——先吊销不用的再建。创建 / 吊销写审计日志，detail 只含 token id、名称与前缀，不含明文与哈希
-- **管理端点仅 session**：`POST/GET/DELETE /api/tokens`；tenant_admin 可用 `GET /api/tokens?all=1` 查看全租户。用 token 调管理端点返回 403 `session_required`——泄露的 token 不能自我复制或自我续命。演示实例的共享演示账号不发 token（创建 403 `demo_guarded`）
+- **上限与审计**：每用户有效 token 上限 **20**（已吊销不计），超出 409 `token_limit_reached`——先吊销不用的再建。创建 / 吊销审计以 `entityId` 记录 token id，`detail` 只含名称与前缀，不含明文与哈希
+- **管理端点仅 session**：`POST/GET /api/tokens`、`DELETE /api/tokens/:id`；tenant_admin 可用 `GET /api/tokens?all=1` 查看全租户。用 token 调管理端点返回 403 `session_required`——泄露的 token 不能自我复制或自我续命。演示实例的共享演示账号不发 token（创建 403 `demo_guarded`）
 
 ```bash
 # 列出当前 token 身份可见的项目
