@@ -85,6 +85,33 @@ export const memberships = sqliteTable(
 
 export type MembershipRole = (typeof memberships.role.enumValues)[number];
 
+// M9a: Bearer API tokens. Only a hash of the token is stored;
+// `prefix` is the non-secret display prefix. last_used_at/revoked_at are
+// nullable so active tokens start with both unset.
+export const apiTokens = sqliteTable(
+  "api_tokens",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    prefix: text("prefix").notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp" }),
+    revokedAt: integer("revoked_at", { mode: "timestamp" }),
+  },
+  (t) => [
+    uniqueIndex("api_tokens_token_hash_unique").on(t.tokenHash),
+    index("api_tokens_user_id_idx").on(t.userId),
+    index("api_tokens_tenant_id_idx").on(t.tenantId),
+  ],
+);
+
 // M6: external search source bound to a project. auth_config stores the
 // credential JSON encrypted at rest ("enc:v1:…", see Task 2); request_tpl
 // and response_map are JSON blobs describing the connector's request
