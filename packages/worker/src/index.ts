@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Env } from "./env";
 import { createDb } from "./db/client";
@@ -41,8 +42,37 @@ import tokensRoutes from "./routes/tokens";
 
 const app = new Hono<{ Bindings: Env }>();
 
+/** True when Drizzle wrapped a failed D1 statement. The constructor-name
+ * fallback covers a duplicate drizzle-orm copy in the bundle, where
+ * `instanceof` would not match. */
+function isDrizzleQueryError(err: unknown): err is DrizzleQueryError {
+  return (
+    err instanceof DrizzleQueryError ||
+    (err instanceof Error &&
+      err.constructor.name === "DrizzleQueryError" &&
+      typeof (err as { query?: unknown }).query === "string")
+  );
+}
+
+/** DrizzleQueryError's message embeds the bound parameters, and callers bind
+ * API token hashes. Never log params or the cause chain: emit only the name,
+ * the message with the `params: …` tail stripped, and the query text. */
+function sanitizeError(err: unknown): unknown {
+  if (!isDrizzleQueryError(err)) {
+    return err;
+  }
+  const message = typeof err.message === "string"
+    ? err.message.split("\nparams:")[0]
+    : `Failed query: ${err.query}`;
+  return {
+    name: err.name,
+    message,
+    query: err.query,
+  };
+}
+
 app.onError((err, c) => {
-  console.error(err);
+  console.error(sanitizeError(err));
   return c.json({ error: "internal_server_error" }, 500);
 });
 

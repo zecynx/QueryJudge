@@ -2,7 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq, isNull } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { generateApiToken, hashApiToken } from "../src/auth/api-token";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
@@ -31,6 +31,60 @@ declare global {
 const BASE = "http://example.com";
 
 const db = createDb(env as unknown as Env);
+
+/** Serializes captured console.error arguments deeply enough to include
+ * Error messages, enumerable props (DrizzleQueryError.params), and causes. */
+function describeLogged(value: unknown, seen = new Set<unknown>()): string {
+  if (typeof value === "string") return value;
+  if (value === null || typeof value !== "object") return String(value);
+  if (seen.has(value)) return "[circular]";
+  seen.add(value);
+  if (value instanceof Error) {
+    const props = Object.keys(value).map(
+      (key) =>
+        `${key}=${describeLogged(
+          (value as unknown as Record<string, unknown>)[key],
+          seen,
+        )}`,
+    );
+    return [
+      value.name,
+      value.message,
+      ...props,
+      `cause=${describeLogged(value.cause, seen)}`,
+    ].join(" ");
+  }
+  return Object.keys(value as Record<string, unknown>)
+    .map(
+      (key) =>
+        `${key}=${describeLogged(
+          (value as Record<string, unknown>)[key],
+          seen,
+        )}`,
+    )
+    .join(" ");
+}
+
+function loggedText(calls: unknown[][]): string {
+  return calls
+    .map((args) => args.map((arg) => describeLogged(arg)).join(" "))
+    .join("\n");
+}
+
+/** Temporarily renames api_tokens so the next Drizzle statement fails with a
+ * DrizzleQueryError whose params carry the bound token hash. */
+async function withoutApiTokensTable<T>(fn: () => Promise<T>): Promise<T> {
+  await env.DB.prepare(
+    'ALTER TABLE "api_tokens" RENAME TO "api_tokens_failure_injection"',
+  ).run();
+  try {
+    return await fn();
+  } finally {
+    await env.DB.prepare(
+      'ALTER TABLE "api_tokens_failure_injection" RENAME TO "api_tokens"',
+    ).run();
+  }
+}
 
 type UserFixture = { userId: string; email: string; cookie: string };
 
@@ -175,6 +229,7 @@ describe("api token management", () => {
       body: JSON.stringify({ name: "CI token" }),
     });
     expect(res.status).toBe(201);
+    expect(res.headers.get("cache-control")).toBe("no-store");
 
     const body = (await res.json()) as {
       id: string;
@@ -416,8 +471,8 @@ describe("api token management", () => {
     const seeded = await seedToken(rater.userId, "race-revoke", new Date());
 
     const responses = await Promise.all([
-      tokensRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
-      tokensRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
+      tokensAppRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
+      tokensAppRequest(`/${seeded.id}`, rater.cookie, { method: "DELETE" }),
     ]);
     for (const res of responses) {
       expect(res.status).toBe(200);
@@ -472,6 +527,108 @@ describe("api token management", () => {
       .from(apiTokens)
       .where(eq(apiTokens.id, seeded.id));
     expect(rows[0].revokedAt).toBeNull();
+  });
+
+  it("supports the full token lifecycle: create, authenticate, revoke, reject", async () => {
+    const rater = await makeUser("rater");
+
+    const created = await tokensRequest("", rater.cookie, {
+      method: "POST",
+      body: JSON.stringify({ name: "lifecycle" }),
+    });
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      id: string;
+      token: string;
+    };
+
+    const authed = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { authorization: `Bearer ${createdBody.token}` },
+    });
+    expect(authed.status).toBe(200);
+    expect(await authed.json()).toMatchObject({
+      user: { id: rater.userId, email: rater.email },
+    });
+
+    const revoked = await tokensRequest(`/${createdBody.id}`, rater.cookie, {
+      method: "DELETE",
+    });
+    expect(revoked.status).toBe(200);
+    expect(await revoked.json()).toEqual({ ok: true });
+
+    const rejected = await SELF.fetch(`${BASE}/api/auth/me`, {
+      headers: { authorization: `Bearer ${createdBody.token}` },
+    });
+    expect(rejected.status).toBe(401);
+    expect(await rejected.json()).toEqual({ error: "unauthorized" });
+  });
+
+  it("inherits the rater role from a Bearer token on PM-only routes", async () => {
+    const rater = await makeUser("rater");
+    const seeded = await seedToken(rater.userId, "rater-role", new Date());
+
+    // Role checks run before the handler, so any project id reaches the gate.
+    const res = await SELF.fetch(
+      `${BASE}/api/projects/${crypto.randomUUID()}/rounds`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          authorization: `Bearer ${seeded.token}`,
+        },
+        body: JSON.stringify({ name: "forbidden round" }),
+      },
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+
+  it("does not log plaintext tokens or their hashes when the create insert fails", async () => {
+    const rater = await makeUser("rater");
+
+    // Pin token randomness so the exact plaintext (and therefore its hash) is
+    // known even though the failing response never returns it.
+    const expectedToken = `qj_${"ab".repeat(32)}`;
+    const expectedHash = await hashApiToken(expectedToken);
+
+    const logged: unknown[][] = [];
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation((...args: unknown[]) => {
+        logged.push(args);
+      });
+    const randomSpy = vi.spyOn(crypto, "getRandomValues").mockImplementation(
+      ((array: ArrayBufferView | null) => {
+        if (array) {
+          new Uint8Array(
+            array.buffer,
+            array.byteOffset,
+            array.byteLength,
+          ).fill(0xab);
+        }
+        return array;
+      }) as typeof crypto.getRandomValues,
+    );
+
+    let res: Response | undefined;
+    try {
+      res = await withoutApiTokensTable(() =>
+        tokensRequest("", rater.cookie, {
+          method: "POST",
+          body: JSON.stringify({ name: "insert-fails" }),
+        }),
+      );
+    } finally {
+      randomSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+
+    expect(res?.status).toBe(500);
+    expect(logged.length).toBeGreaterThan(0);
+    const output = loggedText(logged);
+    expect(output).toContain("Failed query");
+    expect(output).not.toContain(expectedToken);
+    expect(output).not.toContain(expectedHash);
   });
 
   it("audits create and revoke without leaking the plaintext or hash", async () => {

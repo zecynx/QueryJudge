@@ -90,6 +90,9 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
     detail: { name, prefix },
   });
 
+  // The response carries the plaintext token exactly once; keep it out of any
+  // intermediary or browser cache.
+  c.header("Cache-Control", "no-store");
   return c.json({ id, name, prefix, token, createdAt }, 201);
 });
 

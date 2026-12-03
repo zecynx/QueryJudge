@@ -2,7 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { generateApiToken, hashApiToken } from "../src/auth/api-token";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
@@ -30,6 +30,60 @@ declare global {
 const BASE = "http://example.com";
 
 const db = createDb(env as unknown as Env);
+
+/** Serializes captured console.error arguments deeply enough to include
+ * Error messages, enumerable props (DrizzleQueryError.params), and causes. */
+function describeLogged(value: unknown, seen = new Set<unknown>()): string {
+  if (typeof value === "string") return value;
+  if (value === null || typeof value !== "object") return String(value);
+  if (seen.has(value)) return "[circular]";
+  seen.add(value);
+  if (value instanceof Error) {
+    const props = Object.keys(value).map(
+      (key) =>
+        `${key}=${describeLogged(
+          (value as unknown as Record<string, unknown>)[key],
+          seen,
+        )}`,
+    );
+    return [
+      value.name,
+      value.message,
+      ...props,
+      `cause=${describeLogged(value.cause, seen)}`,
+    ].join(" ");
+  }
+  return Object.keys(value as Record<string, unknown>)
+    .map(
+      (key) =>
+        `${key}=${describeLogged(
+          (value as Record<string, unknown>)[key],
+          seen,
+        )}`,
+    )
+    .join(" ");
+}
+
+function loggedText(calls: unknown[][]): string {
+  return calls
+    .map((args) => args.map((arg) => describeLogged(arg)).join(" "))
+    .join("\n");
+}
+
+/** Temporarily renames api_tokens so the Bearer lookup fails with a
+ * DrizzleQueryError whose params carry the bound token hash. */
+async function withoutApiTokensTable<T>(fn: () => Promise<T>): Promise<T> {
+  await env.DB.prepare(
+    'ALTER TABLE "api_tokens" RENAME TO "api_tokens_failure_injection"',
+  ).run();
+  try {
+    return await fn();
+  } finally {
+    await env.DB.prepare(
+      'ALTER TABLE "api_tokens_failure_injection" RENAME TO "api_tokens"',
+    ).run();
+  }
+}
 
 async function seedUser(opts?: {
   role?: MembershipRole;
@@ -226,5 +280,34 @@ describe("api token auth", () => {
     expect(await res.json()).toMatchObject({
       user: { id: userId, email },
     });
+  });
+
+  it("never logs the token or its hash when the Bearer lookup fails", async () => {
+    const { tenantId, userId } = await seedUser();
+    const { token } = await seedToken(tenantId, userId);
+    const tokenHash = await hashApiToken(token);
+
+    const logged: unknown[][] = [];
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation((...args: unknown[]) => {
+        logged.push(args);
+      });
+
+    let res: Response | undefined;
+    try {
+      res = await withoutApiTokensTable(() =>
+        me({ authorization: `Bearer ${token}` }),
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(res?.status).toBe(500);
+    expect(logged.length).toBeGreaterThan(0);
+    const output = loggedText(logged);
+    expect(output).toContain("Failed query");
+    expect(output).not.toContain(token);
+    expect(output).not.toContain(tokenHash);
   });
 });
