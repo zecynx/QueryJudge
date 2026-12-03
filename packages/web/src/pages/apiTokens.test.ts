@@ -130,6 +130,72 @@ describe("API tokens page", () => {
       expect(document.body.textContent).toContain("qj_new_plaintext_secret");
       expect(document.body.textContent).toContain("只显示一次");
     });
+    const postCall = apiMock.mock.calls.find(
+      ([path, options]) =>
+        path === "/api/tokens" && (options as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCall).toBeDefined();
+    expect(JSON.parse(String((postCall?.[1] as RequestInit).body))).toEqual({ name: "新 Token" });
+  });
+
+  it("issues only one POST when create is submitted repeatedly while pending", async () => {
+    let resolvePost!: (value: {
+      id: string;
+      name: string;
+      prefix: string;
+      token: string;
+      createdAt: string;
+    }) => void;
+    const postPromise = new Promise<{
+      id: string;
+      name: string;
+      prefix: string;
+      token: string;
+      createdAt: string;
+    }>((resolve) => {
+      resolvePost = resolve;
+    });
+    let postCalls = 0;
+    apiMock.mockImplementation((path: string, options?: RequestInit) => {
+      if (path === "/api/tokens" && options?.method === "POST") {
+        postCalls += 1;
+        return postPromise;
+      }
+      return Promise.resolve({ tokens: [] });
+    });
+    const el = await mountPage();
+
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain("暂无 API Token"),
+    );
+    findButton("创建 Token").click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector(".el-dialog input")).not.toBeNull();
+    });
+    const input = document.querySelector(".el-dialog input") as HTMLInputElement;
+    setInput(input, "并发 Token");
+
+    // Enter and the submit button are both live submission paths; neither may
+    // start a second POST while the first one is still pending.
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    findButton("创建").click();
+    findButton("创建").click();
+
+    await vi.waitFor(() => expect(postCalls).toBe(1));
+    expect(postCalls).toBe(1);
+
+    resolvePost({
+      id: "t4",
+      name: "并发 Token",
+      prefix: "qj_ccc",
+      token: "qj_ccc_once",
+      createdAt: "2026-12-03T08:00:00.000Z",
+    });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("qj_ccc_once"),
+    );
   });
 
   it("revokes a token after confirmation via DELETE", async () => {

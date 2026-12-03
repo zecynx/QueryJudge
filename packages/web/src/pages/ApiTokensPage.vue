@@ -68,6 +68,7 @@ async function copyToken(): Promise<void> {
 }
 
 async function onCreate(): Promise<void> {
+  if (creating.value) return;
   createError.value = "";
   const name = tokenName.value.trim();
   if (!name) {
@@ -180,6 +181,7 @@ onMounted(load);
           v-model="tokenName"
           :placeholder="t('apiTokens.namePlaceholder')"
           maxlength="64"
+          :disabled="creating"
           @keyup.enter="onCreate"
         />
       </div>
