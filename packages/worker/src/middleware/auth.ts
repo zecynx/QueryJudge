@@ -155,6 +155,17 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   await next();
 });
 
+/** Requires a browser-session credential. API tokens must never manage other
+ * API tokens, so a valid Bearer request gets 403 session_required (not 401,
+ * which would falsely suggest the credential itself was rejected). Must run
+ * after `requireAuth`. */
+export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
+  if (c.get("authMethod") !== "session") {
+    return c.json({ error: "session_required" }, 403);
+  }
+  await next();
+});
+
 /** Requires at least one tenant-scoped membership with one of the given
  * roles. Must run after `requireAuth`. */
 export const requireRole = (...roles: MembershipRole[]) =>

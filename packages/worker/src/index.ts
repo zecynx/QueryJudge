@@ -37,6 +37,7 @@ import searchSourcesRoutes, {
   templatesApp as searchSourceTemplatesRoutes,
 } from "./routes/search-sources";
 import tasksRoutes from "./routes/tasks";
+import tokensRoutes from "./routes/tokens";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -55,6 +56,7 @@ app.get("/api/setup/status", async (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api/tokens", tokensRoutes);
 // Public demo endpoints (status is world-readable; reset carries its own
 // bearer-token guard). Inert unless DEMO_MODE=true.
 app.route("/api/demo", demoRoutes);

@@ -137,6 +137,21 @@ describe("demo write guard", () => {
     expect(patch.status).toBe(200);
   });
 
+  it("blocks api token management for the demo account in demo mode", async () => {
+    const cookie = await loginDemo(DEMO_ENV);
+    const res = await app.request(
+      `${BASE}/api/tokens`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie },
+        body: JSON.stringify({ name: "demo-token" }),
+      },
+      DEMO_ENV,
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "demo_guarded" });
+  });
+
   it("members management stays 403 via the role gate", async () => {
     const cookie = await loginDemo(DEMO_ENV);
     const res = await app.request(

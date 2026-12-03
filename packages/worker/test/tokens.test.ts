@@ -1,0 +1,423 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
+import { SELF, applyD1Migrations, env } from "cloudflare:test";
+import { and, eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it } from "vitest";
+import { generateApiToken, hashApiToken } from "../src/auth/api-token";
+import { createSession } from "../src/auth/session";
+import { createDb } from "../src/db/client";
+import {
+  apiTokens,
+  auditLogs,
+  memberships,
+  users,
+  type MembershipRole,
+} from "../src/db/schema";
+import type { Env } from "../src/env";
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      DB: D1Database;
+      SESSIONS: KVNamespace;
+      ASSETS: Fetcher;
+      MASTER_KEY: string;
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
+const BASE = "http://example.com";
+
+const db = createDb(env as unknown as Env);
+
+type UserFixture = { userId: string; email: string; cookie: string };
+
+function sessionCookieOf(res: Response): string {
+  const setCookie = res.headers.get("set-cookie");
+  expect(setCookie).not.toBeNull();
+  return setCookie!.split(";")[0];
+}
+
+function tokensRequest(
+  path: string,
+  cookie: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/tokens${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      cookie,
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+function bearerRequest(
+  path: string,
+  token: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return SELF.fetch(`${BASE}/api/tokens${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      authorization: `Bearer ${token}`,
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+describe("api token management", () => {
+  let tenantId: string;
+  let adminUserId: string;
+  let adminCookie: string;
+
+  /** Inserts a user + tenant-level membership directly and returns its
+   * session cookie (registration is closed after the bootstrap admin). */
+  async function makeUser(
+    role: MembershipRole,
+    opts: { tenantId?: string } = {},
+  ): Promise<UserFixture> {
+    const tid = opts.tenantId ?? tenantId;
+    const userId = crypto.randomUUID();
+    const email = `${userId}@example.com`;
+    await db.insert(users).values({
+      id: userId,
+      tenantId: tid,
+      email,
+      name: email,
+      passwordHash: "unused",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId,
+      tenantId: tid,
+      role,
+    });
+    const token = await createSession(env.SESSIONS, { userId, tenantId: tid });
+    return { userId, email, cookie: `re_session=${token}` };
+  }
+
+  /** Seeds a token row directly with a deterministic createdAt, bypassing
+   * the management API (whose created_at has second granularity). */
+  async function seedToken(
+    userId: string,
+    name: string,
+    createdAt: Date,
+  ): Promise<{ id: string; token: string; prefix: string }> {
+    const { token, prefix } = generateApiToken();
+    const id = crypto.randomUUID();
+    await db.insert(apiTokens).values({
+      id,
+      tenantId,
+      userId,
+      name,
+      tokenHash: await hashApiToken(token),
+      prefix,
+      createdAt,
+    });
+    return { id, token, prefix };
+  }
+
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+    const res = await SELF.fetch(`${BASE}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "admin@example.com",
+        name: "Admin",
+        password: "password123",
+      }),
+    });
+    expect(res.status).toBe(200);
+    adminCookie = sessionCookieOf(res);
+
+    const rows = await db
+      .select({ id: users.id, tenantId: users.tenantId })
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    adminUserId = rows[0].id;
+    tenantId = rows[0].tenantId;
+  });
+
+  it("creates a token, returns the plaintext exactly once, and stores only its hash", async () => {
+    const res = await tokensRequest("", adminCookie, {
+      method: "POST",
+      body: JSON.stringify({ name: "CI token" }),
+    });
+    expect(res.status).toBe(201);
+
+    const body = (await res.json()) as {
+      id: string;
+      name: string;
+      prefix: string;
+      token: string;
+      createdAt: string;
+    };
+    expect(body.name).toBe("CI token");
+    expect(body.token).toHaveLength(67);
+    expect(body.token.startsWith("qj_")).toBe(true);
+    expect(body.prefix).toHaveLength(10);
+    expect(body.prefix).toBe(body.token.slice(0, 10));
+    expect(body.createdAt).toEqual(expect.any(String));
+
+    const rows = await db
+      .select()
+      .from(apiTokens)
+      .where(eq(apiTokens.id, body.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].userId).toBe(adminUserId);
+    expect(rows[0].tenantId).toBe(tenantId);
+    expect(rows[0].tokenHash).toBe(await hashApiToken(body.token));
+    expect(rows[0].tokenHash).not.toBe(body.token);
+  });
+
+  it("rejects empty and over-long names with the global invalid_params envelope", async () => {
+    for (const body of [{}, { name: "" }, { name: "x".repeat(65) }]) {
+      const res = await tokensRequest("", adminCookie, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const json = (await res.json()) as { error: string; issues: unknown[] };
+      expect(json.error).toBe("invalid_params");
+      expect(Array.isArray(json.issues)).toBe(true);
+    }
+  });
+
+  it("enforces the 20 active-token limit, ignoring revoked tokens", async () => {
+    const rater = await makeUser("rater");
+    const ids: string[] = [];
+
+    for (let i = 0; i < 20; i++) {
+      const res = await tokensRequest("", rater.cookie, {
+        method: "POST",
+        body: JSON.stringify({ name: `token-${i}` }),
+      });
+      expect(res.status).toBe(201);
+      ids.push(((await res.json()) as { id: string }).id);
+    }
+
+    const over = await tokensRequest("", rater.cookie, {
+      method: "POST",
+      body: JSON.stringify({ name: "token-21" }),
+    });
+    expect(over.status).toBe(409);
+    expect(await over.json()).toEqual({ error: "token_limit_reached" });
+
+    // A revoked token frees a slot.
+    const revoke = await tokensRequest(`/${ids[0]}`, rater.cookie, {
+      method: "DELETE",
+    });
+    expect(revoke.status).toBe(200);
+
+    const afterRevoke = await tokensRequest("", rater.cookie, {
+      method: "POST",
+      body: JSON.stringify({ name: "token-21b" }),
+    });
+    expect(afterRevoke.status).toBe(201);
+  });
+
+  it("lists own tokens newest-first without secrets; ?all=1 is tenant-admin only", async () => {
+    const raterA = await makeUser("rater");
+    const raterB = await makeUser("rater");
+
+    // created_at is stored with second granularity; anchor at a whole second
+    // and space fixtures widely so ordering is deterministic.
+    const base = Math.floor(Date.now() / 1000) * 1000;
+    const older = await seedToken(raterA.userId, "a-older", new Date(base - 30_000));
+    const newer = await seedToken(raterA.userId, "a-newer", new Date(base - 10_000));
+    const middle = await seedToken(raterA.userId, "a-middle", new Date(base - 20_000));
+    const other = await seedToken(raterB.userId, "b-token", new Date(base - 5_000));
+    await seedToken(adminUserId, "admin-token", new Date(base - 1_000));
+
+    const own = await tokensRequest("", raterA.cookie);
+    expect(own.status).toBe(200);
+    const ownBody = (await own.json()) as {
+      tokens: Array<Record<string, unknown>>;
+    };
+    expect(ownBody.tokens.map((t) => t.id)).toEqual([
+      newer.id,
+      middle.id,
+      older.id,
+    ]);
+    for (const row of ownBody.tokens) {
+      expect(row).not.toHaveProperty("token");
+      expect(row).not.toHaveProperty("tokenHash");
+      expect(row).not.toHaveProperty("userEmail");
+      expect(Object.keys(row).sort()).toEqual([
+        "createdAt",
+        "id",
+        "lastUsedAt",
+        "name",
+        "prefix",
+        "revokedAt",
+      ]);
+    }
+
+    // A non-admin's ?all=1 is ignored: still only their own tokens.
+    const raterAll = await tokensRequest("?all=1", raterA.cookie);
+    expect(raterAll.status).toBe(200);
+    const raterAllBody = (await raterAll.json()) as {
+      tokens: Array<Record<string, unknown>>;
+    };
+    expect(raterAllBody.tokens.map((t) => t.id)).toEqual([
+      newer.id,
+      middle.id,
+      older.id,
+    ]);
+
+    // The tenant admin sees every tenant token, with the owner's email.
+    const adminAll = await tokensRequest("?all=1", adminCookie);
+    expect(adminAll.status).toBe(200);
+    const adminAllBody = (await adminAll.json()) as {
+      tokens: Array<Record<string, unknown>>;
+    };
+    const otherRow = adminAllBody.tokens.find((t) => t.id === other.id);
+    expect(otherRow).toMatchObject({
+      name: "b-token",
+      prefix: other.prefix,
+      userEmail: raterB.email,
+    });
+    expect(adminAllBody.tokens.every((t) => typeof t.userEmail === "string")).toBe(
+      true,
+    );
+    for (const row of adminAllBody.tokens) {
+      expect(row).not.toHaveProperty("token");
+      expect(row).not.toHaveProperty("tokenHash");
+    }
+  });
+
+  it("deletes own tokens idempotently; non-admins cannot delete another user's token", async () => {
+    const raterA = await makeUser("rater");
+    const raterB = await makeUser("rater");
+    const own = await seedToken(raterA.userId, "a-own", new Date());
+    const theirs = await seedToken(raterB.userId, "b-theirs", new Date());
+
+    const first = await tokensRequest(`/${own.id}`, raterA.cookie, {
+      method: "DELETE",
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ ok: true });
+    const revoked = (
+      await db.select().from(apiTokens).where(eq(apiTokens.id, own.id))
+    )[0];
+    expect(revoked.revokedAt).toBeInstanceOf(Date);
+
+    // Second delete is idempotent: 200, and revokedAt does not move.
+    const second = await tokensRequest(`/${own.id}`, raterA.cookie, {
+      method: "DELETE",
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ ok: true });
+    const stillRevoked = (
+      await db.select().from(apiTokens).where(eq(apiTokens.id, own.id))
+    )[0];
+    expect(stillRevoked.revokedAt!.getTime()).toBe(revoked.revokedAt!.getTime());
+
+    // Another rater's token is indistinguishable from a missing row.
+    const denied = await tokensRequest(`/${theirs.id}`, raterA.cookie, {
+      method: "DELETE",
+    });
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).toEqual({ error: "not_found" });
+    const untouched = (
+      await db.select().from(apiTokens).where(eq(apiTokens.id, theirs.id))
+    )[0];
+    expect(untouched.revokedAt).toBeNull();
+
+    // A tenant admin may revoke another user's token.
+    const adminDelete = await tokensRequest(`/${theirs.id}`, adminCookie, {
+      method: "DELETE",
+    });
+    expect(adminDelete.status).toBe(200);
+    expect(await adminDelete.json()).toEqual({ ok: true });
+    const adminRevoked = (
+      await db.select().from(apiTokens).where(eq(apiTokens.id, theirs.id))
+    )[0];
+    expect(adminRevoked.revokedAt).toBeInstanceOf(Date);
+
+    const missing = await tokensRequest(`/${crypto.randomUUID()}`, adminCookie, {
+      method: "DELETE",
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: "not_found" });
+  });
+
+  it("denies management endpoints to Bearer credentials with session_required", async () => {
+    const user = await makeUser("rater");
+    const seeded = await seedToken(user.userId, "bearer-own", new Date());
+
+    const post = await bearerRequest("", seeded.token, {
+      method: "POST",
+      body: JSON.stringify({ name: "from-bearer" }),
+    });
+    expect(post.status).toBe(403);
+    expect(await post.json()).toEqual({ error: "session_required" });
+
+    const get = await bearerRequest("", seeded.token);
+    expect(get.status).toBe(403);
+    expect(await get.json()).toEqual({ error: "session_required" });
+
+    const del = await bearerRequest(`/${seeded.id}`, seeded.token, {
+      method: "DELETE",
+    });
+    expect(del.status).toBe(403);
+    expect(await del.json()).toEqual({ error: "session_required" });
+
+    // The token itself remains usable elsewhere and was not revoked.
+    const rows = await db
+      .select()
+      .from(apiTokens)
+      .where(eq(apiTokens.id, seeded.id));
+    expect(rows[0].revokedAt).toBeNull();
+  });
+
+  it("audits create and revoke without leaking the plaintext or hash", async () => {
+    const rater = await makeUser("rater");
+
+    const created = await tokensRequest("", rater.cookie, {
+      method: "POST",
+      body: JSON.stringify({ name: "audited" }),
+    });
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      id: string;
+      token: string;
+      prefix: string;
+    };
+
+    const revoked = await tokensRequest(`/${createdBody.id}`, rater.cookie, {
+      method: "DELETE",
+    });
+    expect(revoked.status).toBe(200);
+
+    const auditRows = await db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, tenantId),
+          eq(auditLogs.entityId, createdBody.id),
+        ),
+      );
+    expect(auditRows.map((r) => r.action).sort()).toEqual([
+      "token.create",
+      "token.revoke",
+    ]);
+
+    for (const row of auditRows) {
+      expect(row.entity).toBe("api_token");
+      expect(row.userId).toBe(rater.userId);
+      const detail = JSON.parse(row.detail!) as Record<string, unknown>;
+      expect(Object.keys(detail).sort()).toEqual(["name", "prefix"]);
+      expect(detail.name).toBe("audited");
+      expect(detail.prefix).toBe(createdBody.prefix);
+      expect(row.detail).not.toContain(createdBody.token);
+    }
+  });
+});
