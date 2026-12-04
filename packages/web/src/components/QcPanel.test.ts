@@ -90,11 +90,11 @@ describe("QcPanel LLM breaker events", () => {
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("LLM 熔断事件");
     });
-    expect(document.body.textContent).toContain("推翻率预警");
+    expect(document.body.textContent).toContain("翻案率预警");
     expect(document.body.textContent).toContain("已停用配置");
     expect(document.body.textContent).toContain("config-alert");
     expect(document.body.textContent).toContain("config-suspend");
-    expect(document.body.textContent).toContain("最近窗口推翻 1 / 3 票");
-    expect(document.body.textContent).toContain("最近窗口推翻 4 / 5 票");
+    expect(document.body.textContent).toContain("最近窗口翻案 1 / 3 票");
+    expect(document.body.textContent).toContain("最近窗口翻案 4 / 5 票");
   });
 });
