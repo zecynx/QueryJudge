@@ -117,10 +117,13 @@ interface LlmConfigOption {
   enabled: boolean;
 }
 interface CalibrationRunOption {
+  id: string;
   llm_config_id: string;
   status: string;
   model: string;
   prompt_version: number;
+  confidence_gate: number | null;
+  created_at: string;
 }
 const judgingForm = reactive<{ mode: JudgingMode; configA: string; configB: string }>({
   mode: "human",
@@ -165,19 +168,34 @@ const selectedLlmIds = computed(() => {
 const hasUncalibratedSelection = computed(() =>
   selectedLlmIds.value.some((id) => !calibratedIds.value.has(id)),
 );
-/** Cascade hard gate: the primary's current model + prompt version must have
- *  a completed calibration run, otherwise the confidence trigger is disabled
- *  server-side. Soft warning only — creation is never blocked. */
+/** Cascade hard gate: only the LATEST done run for the primary's current
+ * model + prompt version can unlock confidence routing, and its stored gate
+ * must have passed. Null/zero and stale passes all fail closed, mirroring the
+ * server. Soft warning only — creation is never blocked. */
 const primaryHasValidCalibration = computed(() => {
   const config = llmConfigs.value.find((c) => c.id === judgingForm.configA);
   if (!config) return false;
-  return calibrationRuns.value.some(
-    (run) =>
-      run.status === "done" &&
-      run.llm_config_id === config.id &&
-      run.model === config.model &&
-      run.prompt_version === config.prompt_version,
-  );
+  let latest: CalibrationRunOption | undefined;
+  for (const run of calibrationRuns.value) {
+    if (
+      run.status !== "done" ||
+      run.llm_config_id !== config.id ||
+      run.model !== config.model ||
+      run.prompt_version !== config.prompt_version
+    ) {
+      continue;
+    }
+    if (!latest) {
+      latest = run;
+      continue;
+    }
+    const runTime = Date.parse(run.created_at);
+    const latestTime = Date.parse(latest.created_at);
+    if (runTime > latestTime || (runTime === latestTime && run.id > latest.id)) {
+      latest = run;
+    }
+  }
+  return latest?.confidence_gate === 1;
 });
 const primaryUncalibrated = computed(
   () =>

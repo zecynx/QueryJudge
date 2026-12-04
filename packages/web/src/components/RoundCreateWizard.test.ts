@@ -50,14 +50,22 @@ const LLM_CONFIGS = {
 
 const CALIBRATION_RUNS = {
   runs: [
-    { llm_config_id: "c1", status: "done", model: "cheap", prompt_version: 1 },
+    {
+      id: "run-pass",
+      llm_config_id: "c1",
+      status: "done",
+      model: "cheap",
+      prompt_version: 1,
+      confidence_gate: 1,
+      created_at: "2026-12-01T00:00:00.000Z",
+    },
   ],
 };
 
-function mockCascadeApi() {
+function mockCascadeApi(calibrationRuns: { runs: unknown[] } = CALIBRATION_RUNS) {
   apiMock.mockImplementation((path: string) => {
     if (path === "/api/projects/p1/llm-configs") return Promise.resolve(LLM_CONFIGS);
-    if (path === "/api/projects/p1/llm-calibrations") return Promise.resolve(CALIBRATION_RUNS);
+    if (path === "/api/projects/p1/llm-calibrations") return Promise.resolve(calibrationRuns);
     if (path.startsWith("/api/projects/p1/queries?")) {
       return Promise.resolve({ queries: [], total: 0 });
     }
@@ -351,6 +359,107 @@ describe("round create wizard llm_cascade mode", () => {
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "强模型");
 
     expect(dlg().textContent).toContain(
+      i18n.global.t("page.projectDetail.roundWizard.judging.cascadePrimaryUncalibrated"),
+    );
+  });
+
+  it.each([
+    {
+      name: "null gate",
+      runs: [
+        {
+          id: "run-null",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: null,
+          created_at: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    },
+    {
+      name: "failed gate",
+      runs: [
+        {
+          id: "run-failed",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: 0,
+          created_at: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    },
+    {
+      name: "older pass followed by newer failure",
+      runs: [
+        {
+          id: "run-old-pass",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: 1,
+          created_at: "2026-12-01T00:00:00.000Z",
+        },
+        {
+          id: "run-new-fail",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: 0,
+          created_at: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    },
+  ])("warns for the primary's $name", async ({ runs }) => {
+    mockCascadeApi({ runs });
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+    await pickJudgingMode("AI 级联（省 token）");
+    await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
+
+    expect(dlg().textContent).toContain(
+      i18n.global.t("page.projectDetail.roundWizard.judging.cascadePrimaryUncalibrated"),
+    );
+  });
+
+  it("hides the warning when the latest matching done run passes the gate", async () => {
+    mockCascadeApi({
+      runs: [
+        {
+          id: "run-old-fail",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: 0,
+          created_at: "2026-12-01T00:00:00.000Z",
+        },
+        {
+          id: "run-new-pass",
+          llm_config_id: "c1",
+          status: "done",
+          model: "cheap",
+          prompt_version: 1,
+          confidence_gate: 1,
+          created_at: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    });
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+    await pickJudgingMode("AI 级联（省 token）");
+    await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
+
+    expect(dlg().textContent).not.toContain(
       i18n.global.t("page.projectDetail.roundWizard.judging.cascadePrimaryUncalibrated"),
     );
   });
