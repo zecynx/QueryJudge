@@ -1385,6 +1385,8 @@ export default {
     },
     login: {
       title: "登录",
+      brandCaption: "搜索相关性评测",
+      formHint: "使用工作邮箱登录，继续你的评测工作。",
       tagline: "双盲双评、专家仲裁、黄金题质控、LLM 评分员——把搜索相关性测评变成每天的回归。",
       email: "邮箱",
       emailPlaceholder: "请输入邮箱",
@@ -1402,6 +1404,7 @@ export default {
     },
     setup: {
       title: "初始化系统",
+      eyebrow: "首次部署",
       description: "创建第一个管理员账号，开始使用系统。",
       name: "姓名",
       namePlaceholder: "请输入姓名",

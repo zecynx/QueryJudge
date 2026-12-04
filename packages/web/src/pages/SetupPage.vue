@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import type { FormInstance, FormRules } from "element-plus";
 import { onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import { ApiError } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppAlert,
+  AppButton,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  type FormInstance,
+  type FormRules,
+} from "../ui";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -38,8 +46,13 @@ onMounted(async () => {
 });
 
 async function onSubmit(): Promise<void> {
+  if (submitting.value) return;
   errorMessage.value = "";
-  await formRef.value?.validate();
+  try {
+    await formRef.value?.validate();
+  } catch {
+    return;
+  }
   if (form.password !== form.confirm) {
     errorMessage.value = t("page.setup.passwordMismatch");
     return;
@@ -61,77 +74,155 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div class="setup-page">
-    <el-card class="setup-card">
-      <h1>{{ t("page.setup.title") }}</h1>
-      <p class="description">{{ t("page.setup.description") }}</p>
-      <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="error-alert" />
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        @submit.prevent="onSubmit"
-      >
-        <el-form-item :label="t('page.setup.name')" prop="name">
-          <el-input v-model="form.name" :placeholder="t('page.setup.namePlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('page.setup.email')" prop="email">
-          <el-input v-model="form.email" type="email" :placeholder="t('page.setup.emailPlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('page.setup.password')" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            show-password
-            :placeholder="t('page.setup.passwordPlaceholder')"
-          />
-        </el-form-item>
-        <el-form-item :label="t('page.setup.confirm')" prop="confirm">
-          <el-input
-            v-model="form.confirm"
-            type="password"
-            show-password
-            :placeholder="t('page.setup.confirmPlaceholder')"
-          />
-        </el-form-item>
-        <el-button
-          type="primary"
-          native-type="submit"
-          class="submit-button"
-          :loading="submitting"
-          :disabled="submitting"
+  <div class="setup-page dark-surface">
+    <div class="setup-shell">
+      <div class="setup-brand">
+        <span class="brand-wordmark">QueryJudge</span>
+        <span class="setup-eyebrow">{{ t("page.setup.eyebrow") }}</span>
+      </div>
+
+      <section class="setup-card">
+        <h1>{{ t("page.setup.title") }}</h1>
+        <p class="description">{{ t("page.setup.description") }}</p>
+
+        <AppAlert
+          v-if="errorMessage"
+          type="error"
+          :title="errorMessage"
+          :closable="false"
+          class="panel-alert"
+        />
+
+        <AppForm
+          ref="formRef"
+          :model="form"
+          :rules="rules"
+          label-position="top"
+          @submit.prevent="onSubmit"
         >
-          {{ submitting ? t("page.setup.submitting") : t("page.setup.submit") }}
-        </el-button>
-      </el-form>
-    </el-card>
+          <AppFormItem :label="t('page.setup.name')" prop="name">
+            <AppInput
+              v-model="form.name"
+              autocomplete="name"
+              :placeholder="t('page.setup.namePlaceholder')"
+            />
+          </AppFormItem>
+          <AppFormItem :label="t('page.setup.email')" prop="email">
+            <AppInput
+              v-model="form.email"
+              type="email"
+              autocomplete="email"
+              :placeholder="t('page.setup.emailPlaceholder')"
+            />
+          </AppFormItem>
+          <AppFormItem :label="t('page.setup.password')" prop="password">
+            <AppInput
+              v-model="form.password"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              :placeholder="t('page.setup.passwordPlaceholder')"
+            />
+          </AppFormItem>
+          <AppFormItem :label="t('page.setup.confirm')" prop="confirm">
+            <AppInput
+              v-model="form.confirm"
+              type="password"
+              show-password
+              autocomplete="new-password"
+              :placeholder="t('page.setup.confirmPlaceholder')"
+            />
+          </AppFormItem>
+          <AppButton
+            type="submit"
+            variant="primary"
+            class="submit-button"
+            :loading="submitting"
+            :disabled="submitting"
+          >
+            {{ submitting ? t("page.setup.submitting") : t("page.setup.submit") }}
+          </AppButton>
+        </AppForm>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .setup-page {
-  min-height: 100vh;
+  position: fixed;
+  inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  overflow-y: auto;
+  min-height: 100vh;
+  padding: var(--space-8) var(--space-6);
   background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
 }
+
+.setup-shell {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+}
+
+.setup-brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.brand-wordmark {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.setup-eyebrow {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
 .setup-card {
-  width: 400px;
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
+
 .setup-card h1 {
-  margin: 0 0 8px;
-  font-size: 20px;
+  margin: 0 0 var(--space-2);
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
+
 .description {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-6);
   color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.7;
 }
-.error-alert {
-  margin-bottom: 16px;
+
+.panel-alert {
+  margin-bottom: var(--space-4);
 }
+
 .submit-button {
   width: 100%;
+  height: 40px;
+}
+
+@media (max-width: 520px) {
+  .setup-card {
+    padding: var(--space-6);
+  }
 }
 </style>

@@ -350,6 +350,20 @@ describe("AppInput form props", () => {
 
     expect(input?.type).toBe("text");
   });
+
+  it("supports the native email input type", async () => {
+    const el = mount(AppInput, {
+      modelValue: "user@example.com",
+      type: "email",
+      autocomplete: "email",
+    });
+    await nextTick();
+
+    const input = el.querySelector<HTMLInputElement>(".app-input input");
+    expect(el.querySelector(".app-input--email")).not.toBeNull();
+    expect(input?.type).toBe("email");
+    expect(input?.autocomplete).toBe("email");
+  });
 });
 
 describe("AppSelect form props", () => {

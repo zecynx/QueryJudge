@@ -27,15 +27,12 @@ const STAGED_ALLOWLIST = new Set([
   "src/components/RoundReport.vue",
   "src/components/RoutingReportCard.vue",
   "src/pages/ArbitrationPage.vue",
-  "src/pages/ExamPage.vue",
   "src/pages/ForbiddenPage.vue",
   "src/pages/LandingPage.vue",
   "src/pages/LlmConfigsPage.vue",
-  "src/pages/LoginPage.vue",
   "src/pages/ProjectEmptyPage.vue",
   "src/pages/RoundDetailPage.vue",
   "src/pages/RoundsPage.vue",
-  "src/pages/SetupPage.vue",
   "src/ui/patterns/DataTable.vue",
 ]);
 

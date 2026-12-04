@@ -1,8 +1,9 @@
 /* QueryJudge UI tokens.
  *
  * Light values stay on :root for the public Landing page until P3.
- * The authenticated app mounts with `html.dark`, which swaps the whole
- * surface and keeps relevance as the only saturated data color.
+ * The authenticated app mounts with `html.dark`; public auth pages opt into
+ * the same dark tokens with a `.dark-surface` wrapper, keeping relevance as
+ * the only saturated data color.
  */
 :root {
   --paper: #fbfbf9;
@@ -27,7 +28,10 @@
   --el-color-primary-dark-2: var(--accent-strong);
 }
 
-html.dark {
+html.dark,
+.dark-surface {
+  color-scheme: dark;
+
   /* surface */
   --bg: #09090b;
   --surface: #111113;

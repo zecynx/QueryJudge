@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
 import GradingPanel, { type GradingProduct } from "../components/GradingPanel.vue";
+import {
+  AppAlert,
+  AppButton,
+  AppProgress,
+  AppSkeleton,
+  AppTag,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  toast,
+} from "../ui";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -165,7 +175,7 @@ async function startExam(): Promise<void> {
     } else if (phase.value === "result") {
       // The result screen has no inline alert slot; surface retake
       // failures as a toast instead.
-      ElMessage.error(t("page.exam.intro.error"));
+      toast.error(t("page.exam.intro.error"));
     } else {
       actionError.value = t("page.exam.intro.error");
     }
@@ -215,75 +225,61 @@ onMounted(() => {
 
 <template>
   <div class="exam-page">
-    <div class="exam-header">
-      <div class="exam-header-left">
-        <h2 class="exam-title">{{ t("page.exam.title") }}</h2>
-      </div>
-      <el-tag v-if="phase === 'question'" type="info" effect="plain">
-        {{ t("page.exam.progress", { current: currentIndex, total }) }}
-      </el-tag>
-    </div>
-
-    <el-card v-if="phase === 'loading'" class="exam-panel">
-      <el-skeleton :rows="6" animated />
-    </el-card>
-
-    <el-result
-      v-else-if="phase === 'load_error'"
-      icon="error"
-      :title="t('page.exam.error.load')"
-    >
-      <template #extra>
-        <el-button type="primary" @click="load()">{{ t("page.exam.retry") }}</el-button>
+    <PageHeader :title="t('page.exam.title')">
+      <template #meta>
+        <AppTag v-if="phase === 'question'" tone="neutral">
+          {{ t("page.exam.progress", { current: currentIndex, total }) }}
+        </AppTag>
       </template>
-    </el-result>
+    </PageHeader>
 
-    <el-card v-else-if="phase === 'intro'" class="exam-panel">
-      <div class="intro-body">
-        <div class="intro-title">{{ t("page.exam.intro.title") }}</div>
-        <p class="intro-description">
-          {{
-            t("page.exam.intro.description", {
-              total: examSize,
-              pass: passPercent,
-            })
-          }}
-        </p>
-        <el-alert
-          v-if="actionError"
-          type="error"
-          :title="actionError"
-          class="intro-error"
-          show-icon
-          :closable="false"
-        />
-        <el-button
-          type="primary"
-          size="large"
-          :loading="starting"
-          class="intro-start"
-          @click="startExam"
-        >
-          {{ starting ? t("page.exam.intro.starting") : t("page.exam.intro.start") }}
-        </el-button>
-      </div>
-    </el-card>
+    <section v-if="phase === 'loading'" class="exam-panel">
+      <AppSkeleton :rows="6" />
+    </section>
 
-    <el-card v-else-if="phase === 'pool_empty'" class="exam-panel">
-      <el-empty>
-        <template #description>
-          <div class="exam-empty">
-            <p class="exam-empty-title">{{ t("page.exam.poolEmptyTitle") }}</p>
-            <p class="exam-empty-hint">{{ t("page.exam.poolEmptyHint") }}</p>
-          </div>
-        </template>
-      </el-empty>
-    </el-card>
+    <ErrorState
+      v-else-if="phase === 'load_error'"
+      :title="t('page.exam.error.load')"
+      :retry-label="t('page.exam.retry')"
+      @retry="load"
+    />
+
+    <section v-else-if="phase === 'intro'" class="exam-panel exam-intro">
+      <h2 class="intro-title">{{ t("page.exam.intro.title") }}</h2>
+      <p class="intro-description">
+        {{
+          t("page.exam.intro.description", {
+            total: examSize,
+            pass: passPercent,
+          })
+        }}
+      </p>
+      <AppAlert
+        v-if="actionError"
+        type="error"
+        :title="actionError"
+        :closable="false"
+        class="intro-error"
+      />
+      <AppButton
+        variant="primary"
+        class="intro-start"
+        :loading="starting"
+        :disabled="starting"
+        @click="startExam"
+      >
+        {{ starting ? t("page.exam.intro.starting") : t("page.exam.intro.start") }}
+      </AppButton>
+    </section>
+
+    <EmptyState
+      v-else-if="phase === 'pool_empty'"
+      :title="t('page.exam.poolEmptyTitle')"
+      :description="t('page.exam.poolEmptyHint')"
+    />
 
     <template v-else-if="phase === 'question' && question">
-      <div class="exam-progress">
-        <el-progress :percentage="progressPercent" :stroke-width="10" />
-      </div>
+      <AppProgress :value="progressPercent" show-label />
       <GradingPanel
         :task-key="question.assignment_id"
         :query-text="question.query.text"
@@ -300,118 +296,162 @@ onMounted(() => {
       />
     </template>
 
-    <el-result
+    <section
       v-else-if="phase === 'result' && result"
-      :icon="result.passed ? 'success' : 'warning'"
-      :title="result.passed ? t('page.exam.result.passedTitle') : t('page.exam.result.failedTitle')"
+      class="exam-panel exam-result"
+      :class="result.passed ? 'exam-result--passed' : 'exam-result--failed'"
     >
-      <template #sub-title>
-        <div class="result-detail">
-          <div class="result-score">
-            {{ t("page.exam.result.score") }}: {{ scorePercent }}%
-          </div>
-          <div class="result-correct">
-            {{ t("page.exam.result.correct", { correct: result.correct, total: result.total }) }}
-          </div>
-          <p class="result-hint">
-            {{
-              result.passed
-                ? t("page.exam.result.passedHint")
-                : t("page.exam.result.failedHint", { pass: passPercent })
-            }}
-          </p>
-        </div>
-      </template>
-      <template #extra>
-        <el-button v-if="result.passed" type="primary" @click="goRating">
+      <h2 class="result-title">
+        {{ result.passed ? t("page.exam.result.passedTitle") : t("page.exam.result.failedTitle") }}
+      </h2>
+      <div class="result-score">
+        <span class="result-score-label">{{ t("page.exam.result.score") }}</span>
+        <span class="result-score-value">{{ scorePercent }}%</span>
+      </div>
+      <div class="result-correct">
+        {{ t("page.exam.result.correct", { correct: result.correct, total: result.total }) }}
+      </div>
+      <p class="result-hint">
+        {{
+          result.passed
+            ? t("page.exam.result.passedHint")
+            : t("page.exam.result.failedHint", { pass: passPercent })
+        }}
+      </p>
+      <div class="result-actions">
+        <AppButton v-if="result.passed" variant="primary" @click="goRating">
           {{ t("page.exam.result.goRating") }}
-        </el-button>
-        <el-button v-else type="primary" :loading="starting" @click="startExam">
+        </AppButton>
+        <AppButton
+          v-else
+          variant="primary"
+          :loading="starting"
+          :disabled="starting"
+          @click="startExam"
+        >
           {{ t("page.exam.result.retake") }}
-        </el-button>
-      </template>
-    </el-result>
+        </AppButton>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .exam-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   max-width: 860px;
   margin: 0 auto;
 }
-.exam-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.exam-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.exam-title {
-  margin: 0;
-  font-size: 20px;
-}
+
 .exam-panel {
-  margin-bottom: 16px;
+  padding: var(--space-6);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
-.exam-progress {
-  margin-bottom: 16px;
-}
-.intro-body {
+
+.exam-intro {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 24px 0;
-}
-.intro-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
-.intro-description {
-  margin: 0 0 20px;
-  font-size: 14px;
-  color: #606266;
-  line-height: 1.8;
   text-align: center;
 }
-.intro-error {
-  margin-bottom: 16px;
-  max-width: 480px;
+
+.intro-title {
+  margin: 0 0 var(--space-3);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
+
+.intro-description {
+  max-width: 58ch;
+  margin: 0 0 var(--space-6);
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.intro-error {
+  width: 100%;
+  max-width: 480px;
+  margin-bottom: var(--space-4);
+}
+
 .intro-start {
   min-width: 160px;
+  height: 40px;
 }
-.exam-empty-title {
-  margin: 0;
-  font-size: 16px;
-  color: #606266;
-}
-.exam-empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #909399;
-}
-.result-detail {
+
+.exam-result {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: flex-start;
+  gap: var(--space-2);
+  border-left: 3px solid var(--success);
 }
-.result-score {
-  font-size: 24px;
+
+.exam-result--failed {
+  border-left-color: var(--warning);
+}
+
+.result-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 20px;
   font-weight: 600;
-  color: #303133;
+  letter-spacing: -0.01em;
 }
+
+.result-score {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.result-score-label {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.result-score-value {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 40px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
 .result-correct {
-  font-size: 14px;
-  color: #606266;
-}
-.result-hint {
-  margin: 8px 0 0;
+  color: var(--text-muted);
   font-size: 13px;
-  color: #909399;
+}
+
+.result-hint {
+  max-width: 58ch;
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.result-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+@media (max-width: 599px) {
+  .exam-panel {
+    padding: var(--space-4);
+  }
 }
 </style>

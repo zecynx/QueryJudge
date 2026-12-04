@@ -5,7 +5,7 @@ withDefaults(
   defineProps<{
     modelValue: string;
     placeholder?: string;
-    type?: "text" | "password";
+    type?: "text" | "password" | "email";
     disabled?: boolean;
     maxlength?: number;
     clearable?: boolean;
