@@ -78,6 +78,31 @@ function mockCascadeApi(calibrationRuns: { runs: unknown[] } = CALIBRATION_RUNS)
   });
 }
 
+const SINGLE_ENABLED_CONFIG = {
+  configs: [
+    { id: "c1", name: "便宜模型", model: "cheap", prompt_version: 1, enabled: true },
+    { id: "c3", name: "停用模型", model: "off", prompt_version: 1, enabled: false },
+  ],
+};
+
+function mockSingleConfigApi() {
+  apiMock.mockImplementation((path: string) => {
+    if (path === "/api/projects/p1/llm-configs") {
+      return Promise.resolve(SINGLE_ENABLED_CONFIG);
+    }
+    if (path === "/api/projects/p1/llm-calibrations") return Promise.resolve({ runs: [] });
+    if (path.startsWith("/api/projects/p1/queries?")) {
+      return Promise.resolve({ queries: [], total: 0 });
+    }
+    if (path === "/api/projects/p1/rounds") {
+      return Promise.resolve({
+        round: { id: "r1", name: "人工轮", status: "draft", createdAt: "" },
+      });
+    }
+    return Promise.reject(new Error(`unexpected api call: ${path}`));
+  });
+}
+
 function mountWizard() {
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -141,14 +166,18 @@ function setNativeValue(
 }
 
 /** File-mode step 1 → judging step: fills the pasted content and continues. */
-async function goToJudging(): Promise<void> {
+async function goToJudging(
+  content = "query,title\nq1,商品A",
+  format?: "CSV" | "JSONL",
+): Promise<void> {
   fillName("级联轮");
   await clickNext();
   await vi.waitFor(() =>
     expect(dlg().querySelector("textarea")).not.toBeNull(),
   );
+  if (format) await pickSourceMode(format);
   const textarea = dlg().querySelector("textarea") as HTMLTextAreaElement;
-  setNativeValue(textarea, "query,title\nq1,商品A");
+  setNativeValue(textarea, content);
   await nextTick();
   await clickNext();
   await vi.waitFor(() =>
@@ -156,12 +185,27 @@ async function goToJudging(): Promise<void> {
   );
 }
 
-async function pickJudgingMode(label: string): Promise<void> {
-  const radio = [...dlg().querySelectorAll(".el-radio")].find((e) =>
-    e.textContent?.includes(label),
-  ) as HTMLElement;
-  (radio.querySelector("input") as HTMLInputElement).click();
+async function pickJudgingMode(title: string): Promise<void> {
+  const card = [...dlg().querySelectorAll(".mode-card")].find((e) =>
+    e.textContent?.includes(title),
+  ) as HTMLElement | undefined;
+  if (!card) throw new Error(`mode card ${title} not found`);
+  card.click();
   await nextTick();
+}
+
+function modeCard(title: string): HTMLElement {
+  const card = [...dlg().querySelectorAll(".mode-card")].find((e) =>
+    e.textContent?.includes(title),
+  ) as HTMLElement | undefined;
+  if (!card) throw new Error(`mode card ${title} not found`);
+  return card;
+}
+
+function selectedModeCard(): HTMLElement {
+  const card = dlg().querySelector(".mode-card--selected") as HTMLElement | null;
+  if (!card) throw new Error("no judging mode card is selected");
+  return card;
 }
 
 async function pickSelect(
@@ -259,7 +303,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
 
     const labels = formLabels();
     expect(labels).toContain("主力模型（便宜、全量）");
@@ -280,7 +324,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "强模型");
     await pickSelect(".cascade-secondary-select", "cascade-secondary-popper", "强模型");
 
@@ -301,7 +345,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
     await pickSelect(".cascade-secondary-select", "cascade-secondary-popper", "强模型");
 
@@ -326,7 +370,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
     await pickSelect(".cascade-secondary-select", "cascade-secondary-popper", "强模型");
 
@@ -355,7 +399,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "强模型");
 
     expect(dlg().textContent).toContain(
@@ -421,7 +465,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
 
     expect(dlg().textContent).toContain(
@@ -456,7 +500,7 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    await pickJudgingMode("AI 级联（省 token）");
+    await pickJudgingMode("AI 级联");
     await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
 
     expect(dlg().textContent).not.toContain(
@@ -470,11 +514,100 @@ describe("round create wizard llm_cascade mode", () => {
     await nextTick();
 
     await goToJudging();
-    // Keep the default human mode.
+    // Explicitly choose human; the default with two enabled configs is cascade.
+    await pickJudgingMode("双人评");
     await clickCreate();
     const body = await waitForCreate();
 
     expect(body.judging).toEqual({ mode: "human", llm_config_ids: [] });
     expect((body.judging as Record<string, unknown>).routing).toBeUndefined();
+  });
+});
+
+describe("round create wizard judging mode cards", () => {
+  it("defaults to AI cascade when two configs are enabled", async () => {
+    mockCascadeApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+
+    await vi.waitFor(() =>
+      expect(selectedModeCard().textContent).toContain("AI 级联"),
+    );
+  });
+
+  it("creates the round with llm_cascade by default when two configs are enabled", async () => {
+    mockCascadeApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+    await pickSelect(".cascade-primary-select", "cascade-primary-popper", "便宜模型");
+    await pickSelect(".cascade-secondary-select", "cascade-secondary-popper", "强模型");
+
+    await clickCreate();
+    const body = await waitForCreate();
+
+    expect((body.judging as Record<string, unknown>).mode).toBe("llm_cascade");
+  });
+
+  it("defaults to human and disables the cascade card with one enabled config", async () => {
+    mockSingleConfigApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+
+    await vi.waitFor(() =>
+      expect(selectedModeCard().textContent).toContain("双人评"),
+    );
+    const cascade = modeCard("AI 级联");
+    expect(cascade.classList.contains("mode-card--disabled")).toBe(true);
+    expect(cascade.textContent).toContain(
+      i18n.global.t("page.projectDetail.roundWizard.judging.cascadeNeedsTwoConfigs"),
+    );
+    expect(dlg().textContent).toContain(
+      i18n.global.t("page.projectDetail.roundWizard.judging.cascadeSetupCta"),
+    );
+  });
+
+  it("creates a human round by default with one enabled config", async () => {
+    mockSingleConfigApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging();
+    await clickCreate();
+    const body = await waitForCreate();
+
+    expect(body.judging).toEqual({ mode: "human", llm_config_ids: [] });
+  });
+
+  it("shows estimated human judgments once the valid file rows are known", async () => {
+    mockCascadeApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging(
+      "query,product_id,title,rank\nq1,p1,商品A,1\nq2,p2,商品B,2\n",
+    );
+
+    await vi.waitFor(() => {
+      expect(modeCard("双人评").textContent).toContain("4 次");
+      expect(modeCard("AI + 人").textContent).toContain("2 次");
+    });
+  });
+
+  it("does not guess the human estimate when the file cannot be parsed", async () => {
+    mockCascadeApi();
+    mountWizard();
+    await nextTick();
+
+    await goToJudging("{not jsonl", "JSONL");
+
+    await vi.waitFor(() =>
+      expect(modeCard("双人评").textContent).toContain("创建后计算"),
+    );
   });
 });

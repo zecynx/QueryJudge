@@ -13,6 +13,14 @@ import {
   type PreviewStats,
 } from "../utils/importPreview";
 import { estimatedPairs, needsSizeWarning } from "../utils/querySetWizard";
+import {
+  JUDGING_MODES,
+  defaultJudgingMode,
+  estimateHumanJudgments,
+  modeMeta,
+  type JudgingMode,
+} from "../utils/judgingModes";
+import { ModeCard } from "../ui";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -108,7 +116,6 @@ const querySetSizeWarning = computed(() => {
 // body. configA is the human_llm config / llm_panel's first judge, configB
 // the panel's second. M9 adds llm_cascade: configA is the cheap primary
 // (full volume), configB the strong secondary (on demand).
-type JudgingMode = "human" | "human_llm" | "llm_panel" | "llm_cascade";
 interface LlmConfigOption {
   id: string;
   name: string;
@@ -130,6 +137,9 @@ const judgingForm = reactive<{ mode: JudgingMode; configA: string; configB: stri
   configA: "",
   configB: "",
 });
+/** True once the user explicitly picks a capability card; until then the
+ *  async LLM-config load applies the AI-first default. */
+const judgingModeTouched = ref(false);
 /** Cascade routing knobs. Percent fields are kept in percent in the form and
  *  converted to the API's [0,1] ratios when the create body is built. */
 const cascadeForm = reactive({
@@ -246,6 +256,113 @@ const hasContent = computed(() => uploadForm.content.trim() !== "");
  * them on the round detail page, so the start action is replaced there. */
 const hasInvalidated = computed(() => (result.value?.reuse.invalidated ?? 0) > 0);
 
+/** Cascade needs a primary + a secondary AI reviewer. */
+const cascadeDisabled = computed(() => enabledLlmConfigs.value.length < 2);
+
+/** Pair count shown by the mode cards' human-load estimate. Null means it
+ *  cannot be known before creation (no query set picked / unparseable file),
+ *  in which case the card says 「创建后计算」 instead of guessing. */
+const estimatedPairCount = computed<number | null>(() => {
+  if (sourceMode.value === "search") {
+    const set = selectedQuerySet.value;
+    if (!set) return null;
+    const topN = Number.isFinite(searchForm.topN) ? searchForm.topN : 20;
+    return set.member_count * topN;
+  }
+  if (!hasContent.value) return null;
+  try {
+    const rows = parsePreviewRows(uploadForm.content, uploadForm.format);
+    const stats = computePreviewStats(rows, new Set<string>());
+    return stats.parsedRows - stats.invalidRows;
+  } catch {
+    return null;
+  }
+});
+
+const MODE_COST_KEYS: Record<JudgingMode, string> = {
+  llm_cascade: "page.projectDetail.roundWizard.judging.modeCascadeCost",
+  llm_panel: "page.projectDetail.roundWizard.judging.modePanelCost",
+  human_llm: "page.projectDetail.roundWizard.judging.modeHumanLlmCost",
+  human: "page.projectDetail.roundWizard.judging.modeHumanCost",
+};
+
+function modeCalibrationText(mode: JudgingMode): string {
+  if (mode === "llm_cascade") {
+    if (cascadeDisabled.value) {
+      return t("page.projectDetail.roundWizard.judging.cascadeNeedsTwoConfigs");
+    }
+    if (primaryUncalibrated.value) {
+      return t("page.projectDetail.roundWizard.judging.cascadePrimaryUncalibrated");
+    }
+    return t("page.projectDetail.roundWizard.judging.modeCascadeCalibration");
+  }
+  if (mode === "llm_panel") {
+    return t("page.projectDetail.roundWizard.judging.modePanelCalibration");
+  }
+  if (mode === "human_llm") {
+    return t("page.projectDetail.roundWizard.judging.modeHumanLlmCalibration");
+  }
+  return t("page.projectDetail.roundWizard.judging.modeHumanCalibration");
+}
+
+function modeHumanJudgmentText(mode: JudgingMode): string {
+  // AI-only modes never produce per-pair human judgments; the value is exact
+  // even before the pair count is known.
+  if (mode === "llm_cascade" || mode === "llm_panel") {
+    return t("page.projectDetail.roundWizard.judging.humanJudgmentsCount", { count: 0 });
+  }
+  const pairCount = estimatedPairCount.value;
+  if (pairCount === null) {
+    return t("page.projectDetail.roundWizard.judging.humanJudgmentsUnknown");
+  }
+  return t("page.projectDetail.roundWizard.judging.humanJudgmentsCount", {
+    count: estimateHumanJudgments(mode, pairCount),
+  });
+}
+
+function modeCardMeta(mode: JudgingMode): { label: string; value: string }[] {
+  const meta = modeMeta(mode);
+  return [
+    {
+      label: t("page.projectDetail.roundWizard.judging.metaHumanLoad"),
+      value: t(meta.humanLoadKey),
+    },
+    {
+      label: t("page.projectDetail.roundWizard.judging.metaCost"),
+      value: t(MODE_COST_KEYS[mode]),
+    },
+    {
+      label: t("page.projectDetail.roundWizard.judging.metaSuitable"),
+      value: t(meta.suitableKey),
+    },
+    {
+      label: t("page.projectDetail.roundWizard.judging.metaCalibration"),
+      value: modeCalibrationText(mode),
+    },
+    {
+      label: t("page.projectDetail.roundWizard.judging.metaHumanJudgments"),
+      value: modeHumanJudgmentText(mode),
+    },
+  ];
+}
+
+function selectJudgingMode(mode: JudgingMode): void {
+  if (round.value !== null) return;
+  judgingModeTouched.value = true;
+  judgingForm.mode = mode;
+}
+
+// Apply the AI-first default once the enabled-config list arrives. An
+// explicit user pick wins, and a created round is never re-defaulted.
+watch(
+  () => enabledLlmConfigs.value.length,
+  (count) => {
+    if (!judgingModeTouched.value && round.value === null) {
+      judgingForm.mode = defaultJudgingMode(count);
+    }
+  },
+);
+
 function reset(): void {
   step.value = 0;
   round.value = null;
@@ -265,6 +382,7 @@ function reset(): void {
   judgingForm.mode = "human";
   judgingForm.configA = "";
   judgingForm.configB = "";
+  judgingModeTouched.value = false;
   cascadeForm.confidenceThreshold = 0.8;
   cascadeForm.auditPercent = 10;
   cascadeForm.newCategoryPercent = 100;
@@ -823,14 +941,42 @@ async function copySample(text: string, index: number): Promise<void> {
         class="wizard-error"
       />
       <el-form label-position="top">
-        <el-form-item :label="t('page.projectDetail.roundWizard.judging.modeLabel')">
-          <el-radio-group v-model="judgingForm.mode" :disabled="round !== null">
-            <el-radio value="human">{{ t("page.projectDetail.roundWizard.judging.modeHuman") }}</el-radio>
-            <el-radio value="human_llm">{{ t("page.projectDetail.roundWizard.judging.modeHumanLlm") }}</el-radio>
-            <el-radio value="llm_panel">{{ t("page.projectDetail.roundWizard.judging.modeLlmPanel") }}</el-radio>
-            <el-radio value="llm_cascade">{{ t("page.projectDetail.roundWizard.judging.modeLlmCascade") }}</el-radio>
-          </el-radio-group>
-        </el-form-item>
+        <div class="mode-section">
+          <div class="mode-section__label">
+            {{ t("page.projectDetail.roundWizard.judging.modeLabel") }}
+          </div>
+          <div class="mode-grid">
+            <ModeCard
+              v-for="mode in JUDGING_MODES"
+              :key="mode"
+              :mode="mode"
+              :title="t(modeMeta(mode).titleKey)"
+              :description="t(modeMeta(mode).descKey)"
+              :meta="modeCardMeta(mode)"
+              :selected="judgingForm.mode === mode"
+              :disabled="round !== null || (mode === 'llm_cascade' && cascadeDisabled)"
+              :disabled-reason="
+                mode === 'llm_cascade' && cascadeDisabled
+                  ? t('page.projectDetail.roundWizard.judging.cascadeNeedsTwoConfigs')
+                  : ''
+              "
+              @select="selectJudgingMode"
+            />
+          </div>
+          <div
+            v-if="cascadeDisabled && !llmLoading && !llmLoadError && round === null"
+            class="mode-cta"
+          >
+            <el-button
+              size="small"
+              text
+              type="primary"
+              @click="visible = false; router.push(`/projects/${projectId}/llm-configs`)"
+            >
+              {{ t("page.projectDetail.roundWizard.judging.cascadeSetupCta") }}
+            </el-button>
+          </div>
+        </div>
 
         <el-form-item
           v-if="judgingForm.mode === 'human_llm'"
@@ -1225,6 +1371,23 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .wizard-note {
   margin-bottom: 16px;
+}
+.mode-section {
+  margin-bottom: 18px;
+}
+.mode-section__label {
+  margin-bottom: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mode-cta {
+  margin-top: 6px;
 }
 .result-desc {
   margin-top: 16px;
