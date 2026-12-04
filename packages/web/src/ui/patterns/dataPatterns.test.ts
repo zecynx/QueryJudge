@@ -103,8 +103,8 @@ describe("CoverageBar", () => {
     const el = mount(CoverageBar, {
       segments: [
         { key: "llm", label: "AI 独立定稿", count: 25, tone: "accent" },
-        { key: "human", label: "人工一致", count: 25, tone: "success" },
-        { key: "arbitration", label: "仲裁", count: 50, tone: "warning" },
+        { key: "human", label: "人工一致", count: 25, tone: "grade-3" },
+        { key: "arbitration", label: "仲裁", count: 50, tone: "grade-1" },
       ],
     });
     await nextTick();
@@ -116,8 +116,27 @@ describe("CoverageBar", () => {
     expect(segments[1]?.style.width).toBe("25%");
     expect(segments[2]?.style.width).toBe("50%");
     expect(segments[0]?.classList.contains("coverage-bar__segment--accent")).toBe(true);
+    expect(segments[1]?.classList.contains("coverage-bar__segment--grade-3")).toBe(true);
+    expect(segments[2]?.classList.contains("coverage-bar__segment--grade-1")).toBe(true);
     expect(el.textContent).toContain("AI 独立定稿");
     expect(el.textContent).toContain("25");
+  });
+
+  it("keeps coverage tones on the relevance scale, not status colors", async () => {
+    const el = mount(CoverageBar, {
+      segments: [{ key: "arbitration", label: "仲裁", count: 10, tone: "grade-2" }],
+    });
+    await nextTick();
+
+    const segment = el.querySelector<HTMLElement>(".coverage-bar__segment");
+    expect(segment?.classList.contains("coverage-bar__segment--grade-2")).toBe(true);
+    expect(segment?.classList.contains("coverage-bar__segment--success")).toBe(false);
+    expect(segment?.classList.contains("coverage-bar__segment--warning")).toBe(false);
+    expect(segment?.classList.contains("coverage-bar__segment--danger")).toBe(false);
+
+    const swatch = el.querySelector<HTMLElement>(".coverage-bar__swatch");
+    expect(swatch?.classList.contains("coverage-bar__swatch--grade-2")).toBe(true);
+    expect(swatch?.classList.contains("coverage-bar__swatch--success")).toBe(false);
   });
 
   it("renders an empty track without segments", async () => {

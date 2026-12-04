@@ -12,7 +12,7 @@ export function coveragePercent(count: number, total: number): number {
 <script setup lang="ts">
 import { computed } from "vue";
 
-type CoverageTone = "neutral" | "accent" | "success" | "warning" | "danger";
+type CoverageTone = "neutral" | "accent" | "grade-0" | "grade-1" | "grade-2" | "grade-3";
 
 interface CoverageSegment {
   key: string;
@@ -107,16 +107,20 @@ const ariaLabel = computed(() => {
   background: var(--accent);
 }
 
-.coverage-bar__segment--success {
-  background: var(--success);
+.coverage-bar__segment--grade-0 {
+  background: var(--grade-0);
 }
 
-.coverage-bar__segment--warning {
-  background: var(--warning);
+.coverage-bar__segment--grade-1 {
+  background: var(--grade-1);
 }
 
-.coverage-bar__segment--danger {
-  background: var(--danger);
+.coverage-bar__segment--grade-2 {
+  background: var(--grade-2);
+}
+
+.coverage-bar__segment--grade-3 {
+  background: var(--grade-3);
 }
 
 .coverage-bar__legend {
@@ -149,16 +153,20 @@ const ariaLabel = computed(() => {
   background: var(--accent);
 }
 
-.coverage-bar__swatch--success {
-  background: var(--success);
+.coverage-bar__swatch--grade-0 {
+  background: var(--grade-0);
 }
 
-.coverage-bar__swatch--warning {
-  background: var(--warning);
+.coverage-bar__swatch--grade-1 {
+  background: var(--grade-1);
 }
 
-.coverage-bar__swatch--danger {
-  background: var(--danger);
+.coverage-bar__swatch--grade-2 {
+  background: var(--grade-2);
+}
+
+.coverage-bar__swatch--grade-3 {
+  background: var(--grade-3);
 }
 
 .coverage-bar__legend-label {
