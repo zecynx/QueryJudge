@@ -174,6 +174,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 | `human`（默认） | 0 | 双人盲评 | 100% |
 | `human_llm` | 恰好 1 个 | 1 LLM 票 + 1 人票，一致即定稿、分歧进仲裁 | 省 50% |
 | `llm_panel` | 恰好 2 个不同配置 | 两个模型各一票，一致即自动定稿（零人力）、分歧进仲裁 | 0 |
+| `llm_cascade` | 恰好 2 个不同配置 | 1 主力 + 按需 1 兜底，分歧进仲裁 | 单票零人工、分歧仲裁 |
 
 **配置管理**：`POST/GET/PATCH/DELETE /api/projects/:id/llm-configs`（写 tenant_admin / project_manager、读登录即可）+ `POST .../:cid/test` 真实试标一次（不落库；成功 `{ok:true, grade, reason}` / 失败 `{ok:false, error:{code,message}}`，均 HTTP 200，错误消息已脱敏）。
 

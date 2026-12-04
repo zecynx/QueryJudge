@@ -106,22 +106,42 @@ const querySetSizeWarning = computed(() => {
 
 // M7: judging mode picked at step 2 and sent as `judging` in the create
 // body. configA is the human_llm config / llm_panel's first judge, configB
-// the panel's second.
-type JudgingMode = "human" | "human_llm" | "llm_panel";
+// the panel's second. M9 adds llm_cascade: configA is the cheap primary
+// (full volume), configB the strong secondary (on demand).
+type JudgingMode = "human" | "human_llm" | "llm_panel" | "llm_cascade";
 interface LlmConfigOption {
   id: string;
   name: string;
   model: string;
+  prompt_version: number;
   enabled: boolean;
+}
+interface CalibrationRunOption {
+  llm_config_id: string;
+  status: string;
+  model: string;
+  prompt_version: number;
 }
 const judgingForm = reactive<{ mode: JudgingMode; configA: string; configB: string }>({
   mode: "human",
   configA: "",
   configB: "",
 });
+/** Cascade routing knobs. Percent fields are kept in percent in the form and
+ *  converted to the API's [0,1] ratios when the create body is built. */
+const cascadeForm = reactive({
+  confidenceThreshold: 0.8,
+  auditPercent: 10,
+  newCategoryPercent: 100,
+  sliceCategories: [] as string[],
+});
 const llmConfigs = ref<LlmConfigOption[]>([]);
 const llmLoading = ref(false);
 const llmLoadError = ref(false);
+/** Calibration runs keyed by config + model + prompt version: the backend
+ *  confidence gate only trusts a run that matches the config's CURRENT model
+ *  and prompt version, so a stale run must not count as valid calibration. */
+const calibrationRuns = ref<CalibrationRunOption[]>([]);
 /** Config ids with at least one completed calibration run — selections
  *  outside this set get a soft warning (never a hard block). */
 const calibratedIds = ref<Set<string>>(new Set());
@@ -137,13 +157,33 @@ const panelBOptions = computed(() =>
 );
 const selectedLlmIds = computed(() => {
   if (judgingForm.mode === "human_llm") return judgingForm.configA ? [judgingForm.configA] : [];
-  if (judgingForm.mode === "llm_panel") {
+  if (judgingForm.mode === "llm_panel" || judgingForm.mode === "llm_cascade") {
     return [judgingForm.configA, judgingForm.configB].filter((id) => id !== "");
   }
   return [];
 });
 const hasUncalibratedSelection = computed(() =>
   selectedLlmIds.value.some((id) => !calibratedIds.value.has(id)),
+);
+/** Cascade hard gate: the primary's current model + prompt version must have
+ *  a completed calibration run, otherwise the confidence trigger is disabled
+ *  server-side. Soft warning only — creation is never blocked. */
+const primaryHasValidCalibration = computed(() => {
+  const config = llmConfigs.value.find((c) => c.id === judgingForm.configA);
+  if (!config) return false;
+  return calibrationRuns.value.some(
+    (run) =>
+      run.status === "done" &&
+      run.llm_config_id === config.id &&
+      run.model === config.model &&
+      run.prompt_version === config.prompt_version,
+  );
+});
+const primaryUncalibrated = computed(
+  () =>
+    judgingForm.mode === "llm_cascade" &&
+    judgingForm.configA !== "" &&
+    !primaryHasValidCalibration.value,
 );
 
 const stepTitles = computed(() =>
@@ -207,7 +247,12 @@ function reset(): void {
   judgingForm.mode = "human";
   judgingForm.configA = "";
   judgingForm.configB = "";
+  cascadeForm.confidenceThreshold = 0.8;
+  cascadeForm.auditPercent = 10;
+  cascadeForm.newCategoryPercent = 100;
+  cascadeForm.sliceCategories = [];
   llmConfigs.value = [];
+  calibrationRuns.value = [];
   llmLoading.value = false;
   llmLoadError.value = false;
   calibratedIds.value = new Set();
@@ -302,11 +347,12 @@ async function loadLlmData(): Promise<void> {
   try {
     const [configsRes, runsRes] = await Promise.all([
       api<{ configs: LlmConfigOption[] }>(`/api/projects/${props.projectId}/llm-configs`),
-      api<{ runs: { llm_config_id: string; status: string }[] }>(
+      api<{ runs: CalibrationRunOption[] }>(
         `/api/projects/${props.projectId}/llm-calibrations`,
       ),
     ]);
     llmConfigs.value = configsRes.configs;
+    calibrationRuns.value = runsRes.runs;
     calibratedIds.value = new Set(
       runsRes.runs.filter((run) => run.status === "done").map((run) => run.llm_config_id),
     );
@@ -341,12 +387,35 @@ function goJudgingFromSource(): void {
   void loadLlmData();
 }
 
-function buildJudgingPayload(): { mode: JudgingMode; llm_config_ids: string[] } {
+interface CascadeRoutingPayload {
+  confidence_threshold: number;
+  audit_ratio: number;
+  new_category_ratio: number;
+  slice_categories: string[];
+}
+
+function buildJudgingPayload(): {
+  mode: JudgingMode;
+  llm_config_ids: string[];
+  routing?: CascadeRoutingPayload;
+} {
   if (judgingForm.mode === "human_llm") {
     return { mode: "human_llm", llm_config_ids: [judgingForm.configA] };
   }
   if (judgingForm.mode === "llm_panel") {
     return { mode: "llm_panel", llm_config_ids: [judgingForm.configA, judgingForm.configB] };
+  }
+  if (judgingForm.mode === "llm_cascade") {
+    return {
+      mode: "llm_cascade",
+      llm_config_ids: [judgingForm.configA, judgingForm.configB],
+      routing: {
+        confidence_threshold: cascadeForm.confidenceThreshold,
+        audit_ratio: cascadeForm.auditPercent / 100,
+        new_category_ratio: cascadeForm.newCategoryPercent / 100,
+        slice_categories: [...cascadeForm.sliceCategories],
+      },
+    };
   }
   return { mode: "human", llm_config_ids: [] };
 }
@@ -366,6 +435,22 @@ async function proceedFromJudging(): Promise<void> {
     (!judgingForm.configA || !judgingForm.configB || judgingForm.configA === judgingForm.configB)
   ) {
     errorMessage.value = t("page.projectDetail.roundWizard.judging.configRequired");
+    return;
+  }
+  if (
+    judgingForm.mode === "llm_cascade" &&
+    (!judgingForm.configA || !judgingForm.configB)
+  ) {
+    errorMessage.value = t("page.projectDetail.roundWizard.judging.configRequired");
+    return;
+  }
+  if (
+    judgingForm.mode === "llm_cascade" &&
+    judgingForm.configA === judgingForm.configB
+  ) {
+    errorMessage.value = t(
+      "page.projectDetail.roundWizard.judging.cascadeConfigDistinct",
+    );
     return;
   }
   submitting.value = true;
@@ -725,6 +810,7 @@ async function copySample(text: string, index: number): Promise<void> {
             <el-radio value="human">{{ t("page.projectDetail.roundWizard.judging.modeHuman") }}</el-radio>
             <el-radio value="human_llm">{{ t("page.projectDetail.roundWizard.judging.modeHumanLlm") }}</el-radio>
             <el-radio value="llm_panel">{{ t("page.projectDetail.roundWizard.judging.modeLlmPanel") }}</el-radio>
+            <el-radio value="llm_cascade">{{ t("page.projectDetail.roundWizard.judging.modeLlmCascade") }}</el-radio>
           </el-radio-group>
         </el-form-item>
 
@@ -782,6 +868,115 @@ async function copySample(text: string, index: number): Promise<void> {
             </el-select>
           </el-form-item>
         </template>
+
+        <template v-if="judgingForm.mode === 'llm_cascade'">
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.cascadePrimaryLabel')">
+            <el-select
+              v-model="judgingForm.configA"
+              :placeholder="t('page.projectDetail.roundWizard.judging.configPlaceholder')"
+              :loading="llmLoading"
+              :disabled="round !== null"
+              class="source-select cascade-primary-select"
+              popper-class="cascade-primary-popper"
+            >
+              <el-option
+                v-for="config in enabledLlmConfigs"
+                :key="config.id"
+                :value="config.id"
+                :label="`${config.name}（${config.model}）`"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.cascadeSecondaryLabel')">
+            <el-select
+              v-model="judgingForm.configB"
+              :placeholder="t('page.projectDetail.roundWizard.judging.configPlaceholder')"
+              :loading="llmLoading"
+              :disabled="round !== null"
+              class="source-select cascade-secondary-select"
+              popper-class="cascade-secondary-popper"
+            >
+              <el-option
+                v-for="config in enabledLlmConfigs"
+                :key="config.id"
+                :value="config.id"
+                :label="`${config.name}（${config.model}）`"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.confidenceThresholdLabel')">
+            <div class="cascade-control">
+              <el-input-number
+                v-model="cascadeForm.confidenceThreshold"
+                class="cascade-confidence"
+                :min="0.01"
+                :max="1"
+                :step="0.05"
+                :precision="2"
+                :disabled="round !== null"
+              />
+              <div class="field-hint">
+                {{ t("page.projectDetail.roundWizard.judging.confidenceThresholdHint") }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.auditRatioLabel')">
+            <div class="cascade-control">
+              <el-input-number
+                v-model="cascadeForm.auditPercent"
+                class="cascade-audit"
+                :min="0"
+                :max="100"
+                :step="5"
+                :precision="0"
+                :disabled="round !== null"
+              />
+              <div class="field-hint">
+                {{ t("page.projectDetail.roundWizard.judging.auditRatioHint") }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.newCategoryRatioLabel')">
+            <div class="cascade-control">
+              <el-input-number
+                v-model="cascadeForm.newCategoryPercent"
+                class="cascade-newcat"
+                :min="0"
+                :max="100"
+                :step="5"
+                :precision="0"
+                :disabled="round !== null"
+              />
+              <div class="field-hint">
+                {{ t("page.projectDetail.roundWizard.judging.newCategoryRatioHint") }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item :label="t('page.projectDetail.roundWizard.judging.sliceCategoriesLabel')">
+            <div class="cascade-control">
+              <el-select
+                v-model="cascadeForm.sliceCategories"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                class="source-select"
+                :placeholder="t('page.projectDetail.roundWizard.judging.sliceCategoriesPlaceholder')"
+                :disabled="round !== null"
+              />
+              <div class="field-hint">
+                {{ t("page.projectDetail.roundWizard.judging.sliceCategoriesHint") }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-alert
+            type="info"
+            :title="t('page.projectDetail.roundWizard.judging.cascadeGuidance')"
+            class="wizard-note"
+            show-icon
+            :closable="false"
+          />
+        </template>
       </el-form>
 
       <el-alert
@@ -804,9 +999,20 @@ async function copySample(text: string, index: number): Promise<void> {
         </template>
       </el-alert>
       <el-alert
-        v-if="judgingForm.mode !== 'human' && hasUncalibratedSelection"
+        v-if="
+          (judgingForm.mode === 'human_llm' || judgingForm.mode === 'llm_panel') &&
+          hasUncalibratedSelection
+        "
         type="warning"
         :title="t('page.projectDetail.roundWizard.judging.uncalibratedWarning')"
+        class="wizard-note"
+        show-icon
+        :closable="false"
+      />
+      <el-alert
+        v-if="primaryUncalibrated"
+        type="warning"
+        :title="t('page.projectDetail.roundWizard.judging.cascadePrimaryUncalibrated')"
         class="wizard-note"
         show-icon
         :closable="false"
@@ -1024,6 +1230,9 @@ async function copySample(text: string, index: number): Promise<void> {
   display: none;
 }
 .source-select {
+  width: 100%;
+}
+.cascade-control {
   width: 100%;
 }
 .query-set-field {

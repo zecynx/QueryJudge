@@ -106,7 +106,7 @@
 
 ### 4.4 LLM 评分员定位
 
-**LLM 作为正式评分员（Agent），目标是降低人工标注成本**。项目下可挂多个 LLM 配置（各自独立 provider/endpoint/model/api_key/prompt 模板），每个配置视为一名评分员；pair 的"两票制"不变，票的来源可以是人或 LLM。轮次级三模式：`human`（双人，默认）、`human_llm`（1 人 + 1 LLM，省 50% 人力）、`llm_panel`（2 个不同 LLM，一致零人力、分歧进人工盲仲裁）。默认 human——对开源用户，纯人工模式是最小信任门槛；LLM 质量需要用本系统自身的黄金题校准（按配置逐模型考核）与实战仲裁推翻数据证明后才能成为主力，校准与仲裁数据支撑"选取最优模型"的决策。Provider 抽象：OpenAI 兼容协议（覆盖国内外主流）+ Cloudflare Workers AI（零配置内置选项）。prompt 模板版本化留痕。
+**LLM 作为正式评分员（Agent），目标是降低人工标注成本**。项目下可挂多个 LLM 配置（各自独立 provider/endpoint/model/api_key/prompt 模板），每个配置视为一名评分员；pair 的"两票制"不变，票的来源可以是人或 LLM。轮次级四模式信任阶梯：`human`（双人，默认）、`human_llm`（1 人 + 1 LLM，省 50% 人力）、`llm_panel`（2 个不同 LLM，一致零人力、分歧进人工盲仲裁）、`llm_cascade`（便宜主力模型全量初评，强兜底模型按置信度/重点类目/审计流触发复评，单票零人工、双票分歧进仲裁；置信度触发以校准 ECE 门禁为前提，未达标自动禁用）。默认 human——对开源用户，纯人工模式是最小信任门槛；LLM 质量需要用本系统自身的黄金题校准（按配置逐模型考核）与实战仲裁推翻数据证明后才能成为主力，校准与仲裁数据支撑"选取最优模型"的决策。Provider 抽象：OpenAI 兼容协议（覆盖国内外主流）+ Cloudflare Workers AI（零配置内置选项）。prompt 模板版本化留痕。
 
 ---
 
@@ -293,7 +293,7 @@ LLM 故障的 pair 可降级为双人（human_votes_required=2）防死锁。
 
 1. 评分体系默认 0-3 四级，项目级可配 2-5 档；
 2. 搜索接入走通用 REST 连接器 + 字段映射，不为单一引擎写死适配器；文件导入兜底；
-3. LLM 作为评分员降低人力成本：轮次默认 human 双人模式，human_llm/llm_panel 可选；provider = OpenAI 兼容 + Workers AI；
+3. LLM 作为评分员降低人力成本：轮次默认 human 双人模式，human_llm/llm_panel/llm_cascade 可选；provider = OpenAI 兼容 + Workers AI；cascade 以便宜主力全量初评 + 强兜底按需复评省 token，置信度触发须经黄金题校准 ECE 门禁；
 4. Cloudflare 全栈，平台锁定经适配层控制在边缘；不用 Durable Objects；
 5. 多租户行级隔离，体验版多租户 / 自部署默认单租户同一套代码；
 6. 仲裁为盲仲裁（判定人匿名）；
