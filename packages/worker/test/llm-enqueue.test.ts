@@ -22,7 +22,11 @@ import {
 import type { Env } from "../src/env";
 import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
 import { productFingerprint, queryHash } from "../src/judging/fingerprint";
-import { enqueueLlmJobs } from "../src/llm/enqueue";
+import {
+  DEFAULT_CASCADE_ROUTING,
+  enqueueLlmJobs,
+  parseRoundJudging,
+} from "../src/llm/enqueue";
 
 declare global {
   namespace Cloudflare {
@@ -658,5 +662,239 @@ coffee maker,rj-stale,Rejudge Product,kitchen,http://img/rj-stale.jpg,40,1
         promptVersion: 4,
       });
     }
+  });
+});
+
+describe("parseRoundJudging", () => {
+  it("parses a complete llm_cascade routing", () => {
+    const routing: typeof DEFAULT_CASCADE_ROUTING = {
+      confidence_threshold: 0.75,
+      audit_ratio: 0.2,
+      confidence_trigger: false,
+      new_category_ratio: 0.5,
+      slice_categories: ["sports", "kitchen"],
+    };
+    const config = JSON.stringify({
+      judging: {
+        mode: "llm_cascade",
+        llm_config_ids: ["a", "b"],
+        routing,
+      },
+    });
+    expect(parseRoundJudging(config)).toEqual({
+      mode: "llm_cascade",
+      llm_config_ids: ["a", "b"],
+      routing,
+    });
+  });
+
+  it("fills DEFAULT_CASCADE_ROUTING when llm_cascade routing is missing", () => {
+    const config = JSON.stringify({
+      judging: { mode: "llm_cascade", llm_config_ids: ["a", "b"] },
+    });
+    expect(parseRoundJudging(config)).toEqual({
+      mode: "llm_cascade",
+      llm_config_ids: ["a", "b"],
+      routing: DEFAULT_CASCADE_ROUTING,
+    });
+  });
+
+  it("falls back each out-of-range routing field to its default", () => {
+    const config = JSON.stringify({
+      judging: {
+        mode: "llm_cascade",
+        llm_config_ids: ["a", "b"],
+        routing: {
+          confidence_threshold: 0,
+          audit_ratio: -0.1,
+          confidence_trigger: "yes",
+          new_category_ratio: 1.5,
+          slice_categories: Array.from({ length: 51 }, (_, i) => `c${i}`),
+        },
+      },
+    });
+    expect(parseRoundJudging(config)).toEqual({
+      mode: "llm_cascade",
+      llm_config_ids: ["a", "b"],
+      routing: DEFAULT_CASCADE_ROUTING,
+    });
+  });
+
+  it("falls back partial invalid routing fields individually", () => {
+    const config = JSON.stringify({
+      judging: {
+        mode: "llm_cascade",
+        llm_config_ids: ["a", "b"],
+        routing: {
+          confidence_threshold: 0.9,
+          audit_ratio: 0.25,
+          confidence_trigger: "not-a-boolean",
+          new_category_ratio: 0.3,
+          slice_categories: ["valid"],
+        },
+      },
+    });
+    expect(parseRoundJudging(config)).toEqual({
+      mode: "llm_cascade",
+      llm_config_ids: ["a", "b"],
+      routing: {
+        confidence_threshold: 0.9,
+        audit_ratio: 0.25,
+        confidence_trigger: DEFAULT_CASCADE_ROUTING.confidence_trigger,
+        new_category_ratio: 0.3,
+        slice_categories: ["valid"],
+      },
+    });
+  });
+
+  it("returns DEFAULT_CASCADE_ROUTING for non-cascade modes regardless of stored routing", () => {
+    const config = JSON.stringify({
+      judging: {
+        mode: "llm_panel",
+        llm_config_ids: ["a", "b"],
+        routing: {
+          confidence_threshold: 0.2,
+          audit_ratio: 0.99,
+        },
+      },
+    });
+    expect(parseRoundJudging(config)).toEqual({
+      mode: "llm_panel",
+      llm_config_ids: ["a", "b"],
+      routing: DEFAULT_CASCADE_ROUTING,
+    });
+  });
+
+  it("treats legacy rounds with no judging key as human with default routing", () => {
+    expect(parseRoundJudging("{}")).toEqual({
+      mode: "human",
+      llm_config_ids: [],
+      routing: DEFAULT_CASCADE_ROUTING,
+    });
+    expect(parseRoundJudging(JSON.stringify({ top_n: 20 }))).toEqual({
+      mode: "human",
+      llm_config_ids: [],
+      routing: DEFAULT_CASCADE_ROUTING,
+    });
+  });
+});
+
+describe("llm_cascade enqueue", () => {
+  it("creates one job per pending pair using only the primary config", async () => {
+    const primary = await makeLlmConfig({ name: "primary", promptVersion: 5 });
+    const secondary = await makeLlmConfig({
+      name: "secondary",
+      promptVersion: 6,
+    });
+    const res = await createRound({
+      name: "Cascade Round",
+      judging: {
+        mode: "llm_cascade",
+        llm_config_ids: [primary, secondary],
+        routing: { confidence_threshold: 0.85 },
+      },
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      round: { id: string; judging: unknown };
+    };
+    expect(body.round.judging).toMatchObject({
+      mode: "llm_cascade",
+      llm_config_ids: [primary, secondary],
+      routing: { confidence_threshold: 0.85 },
+    });
+    const roundId = body.round.id;
+
+    const imported = await importResults(roundId);
+    expect(imported.status).toBe(201);
+
+    const roundPairRows = await roundPairs(roundId);
+    expect(roundPairRows).toHaveLength(2);
+    for (const pair of roundPairRows) {
+      expect(pair.status).toBe("pending");
+      expect(pair.humanVotesRequired).toBe(0);
+    }
+
+    const jobs = await roundJobs(roundId);
+    expect(jobs).toHaveLength(2);
+    expect(new Set(jobs.map((j) => j.llmConfigId))).toEqual(
+      new Set([primary]),
+    );
+    for (const job of jobs) {
+      expect(job).toMatchObject({
+        roundId,
+        llmConfigId: primary,
+        status: "pending",
+        promptVersion: 5,
+        model: "gpt-test",
+        promptTemplate: "tpl",
+      });
+    }
+
+    // Re-running the hook is a no-op: every (pair, primary) job already exists.
+    const again = await enqueueLlmJobs(db, env as Env, roundId);
+    expect(again).toBe(0);
+    expect(await roundJobs(roundId)).toHaveLength(2);
+  });
+
+  it("returns 0 when the primary config is disabled or missing", async () => {
+    const enabled = await makeLlmConfig({ name: "enabled" });
+    const disabled = await makeLlmConfig({ name: "disabled", enabled: 0 });
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId,
+      name: "Cascade Disabled Round",
+      config: JSON.stringify({
+        judging: {
+          mode: "llm_cascade",
+          llm_config_ids: [disabled, enabled],
+        },
+      }),
+    });
+    for (const productId of ["cd-p1", "cd-p2"]) {
+      const snapshotId = crypto.randomUUID();
+      await db.insert(productSnapshots).values({
+        id: snapshotId,
+        projectId,
+        productId,
+        title: "Cascade Disabled Product",
+        fingerprint: `fp-${productId}`,
+        roundId,
+      });
+      await db.insert(pairs).values({
+        id: crypto.randomUUID(),
+        roundId,
+        queryId,
+        productId,
+        snapshotId,
+        rank: 1,
+        humanVotesRequired: 0,
+      });
+    }
+
+    const enqueued = await enqueueLlmJobs(db, env as Env, roundId);
+    expect(enqueued).toBe(0);
+    expect(await roundJobs(roundId)).toHaveLength(0);
+  });
+
+  it("keeps llm_panel behavior unchanged (two jobs per pair)", async () => {
+    const cidA = await makeLlmConfig({ name: "panel-a" });
+    const cidB = await makeLlmConfig({ name: "panel-b" });
+    const res = await createRound({
+      name: "Panel Unchanged Round",
+      judging: { mode: "llm_panel", llm_config_ids: [cidA, cidB] },
+    });
+    expect(res.status).toBe(201);
+    const roundId = ((await res.json()) as { round: { id: string } }).round.id;
+
+    const imported = await importResults(roundId);
+    expect(imported.status).toBe(201);
+
+    const jobs = await roundJobs(roundId);
+    expect(jobs).toHaveLength(4);
+    expect(new Set(jobs.map((j) => j.llmConfigId))).toEqual(
+      new Set([cidA, cidB]),
+    );
   });
 });

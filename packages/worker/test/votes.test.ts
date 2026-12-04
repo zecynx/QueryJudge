@@ -9,6 +9,7 @@ import {
   evalRounds,
   goldLabels,
   judgments,
+  llmCascadeRoutings,
   llmConfigs,
   pairs,
   productSnapshots,
@@ -37,14 +38,35 @@ let tenantId = "";
 let projectId = "";
 let queryId = "";
 let llmConfigId = "";
+let secondaryLlmConfigId = "";
 
-async function makePair(status: "pending" | "rating" = "pending") {
+async function makePair(
+  status: "pending" | "rating" = "pending",
+  cascade = false,
+) {
   const roundId = crypto.randomUUID();
   await db.insert(evalRounds).values({
     id: roundId,
     projectId,
     name: `round-${roundId}`,
     status: "rating",
+    ...(cascade
+      ? {
+          config: JSON.stringify({
+            judging: {
+              mode: "llm_cascade",
+              llm_config_ids: [llmConfigId, secondaryLlmConfigId],
+              routing: {
+                confidence_threshold: 0.8,
+                audit_ratio: 0,
+                confidence_trigger: false,
+                new_category_ratio: 0,
+                slice_categories: [],
+              },
+            },
+          }),
+        }
+      : {}),
   });
   const productId = `product-${crypto.randomUUID()}`;
   const snapshotId = crypto.randomUUID();
@@ -66,7 +88,25 @@ async function makePair(status: "pending" | "rating" = "pending") {
     rank: 1,
     status,
   });
-  return { pairId, productId };
+  return { pairId, productId, roundId };
+}
+
+async function makeCascadePair(
+  decision: "finalize_single" | "escalate" | null,
+  status: "pending" | "rating" = "pending",
+) {
+  const pair = await makePair(status, true);
+  if (decision !== null) {
+    await db.insert(llmCascadeRoutings).values({
+      id: crypto.randomUUID(),
+      pairId: pair.pairId,
+      roundId: pair.roundId,
+      decision,
+      triggers: JSON.stringify(decision === "escalate" ? ["audit"] : []),
+      primaryConfidence: 0.9,
+    });
+  }
+  return pair;
 }
 
 async function addVote(
@@ -152,6 +192,15 @@ beforeAll(async () => {
     model: "vote-model",
     promptTemplate: "vote",
   });
+  secondaryLlmConfigId = crypto.randomUUID();
+  await db.insert(llmConfigs).values({
+    id: secondaryLlmConfigId,
+    projectId,
+    name: "Vote Secondary LLM",
+    provider: "workers_ai",
+    model: "vote-secondary-model",
+    promptTemplate: "vote",
+  });
 });
 
 describe("resolvePairVotes", () => {
@@ -166,6 +215,49 @@ describe("resolvePairVotes", () => {
     await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
     expect(await pairStatus(pairId)).toBe("rating");
   });
+
+  it("finalizes one llm vote in cascade when routing says finalize_single", async () => {
+    const { pairId, productId } = await makeCascadePair("finalize_single");
+    await addVote(pairId, "llm", 2);
+
+    await expect(resolvePairVotes(db, pairId)).resolves.toBe("agreed");
+    expect(await pairStatus(pairId)).toBe("finalized");
+    const labels = await activeLabels(productId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 2, source: "llm" });
+  });
+
+  it.each(["escalate", null] as const)(
+    "keeps one cascade vote waiting when routing is %s",
+    async (decision) => {
+      const { pairId, productId } = await makeCascadePair(decision);
+      await addVote(pairId, "llm", 2);
+
+      await expect(resolvePairVotes(db, pairId)).resolves.toBe("waiting");
+      expect(await pairStatus(pairId)).toBe("rating");
+      expect(await activeLabels(productId)).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { grades: [2, 2], result: "agreed", status: "finalized", labels: 1 },
+    { grades: [1, 3], result: "to_arbitration", status: "arbitration", labels: 0 },
+  ] as const)(
+    "keeps existing two-vote cascade resolution for $grades",
+    async ({ grades, result, status, labels: labelCount }) => {
+      const { pairId, productId } = await makeCascadePair("escalate", "rating");
+      await addVote(pairId, "llm", grades[0]);
+      await addVote(pairId, "llm", grades[1]);
+
+      await expect(resolvePairVotes(db, pairId)).resolves.toBe(result);
+      expect(await pairStatus(pairId)).toBe(status);
+      const labels = await activeLabels(productId);
+      expect(labels).toHaveLength(labelCount);
+      if (result === "agreed") {
+        expect(labels[0]).toMatchObject({ grade: 2, source: "llm" });
+      }
+    },
+  );
 
   it.each([
     { sources: ["human", "human"], goldSource: "human" },

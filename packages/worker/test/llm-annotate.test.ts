@@ -11,6 +11,8 @@ import {
   evalRounds,
   goldLabels,
   judgments,
+  llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   memberships,
@@ -30,7 +32,10 @@ import {
   type LlmBatch,
   type LlmMessageBody,
 } from "../src/llm/annotate-consumer";
-import { enqueueLlmJobs } from "../src/llm/enqueue";
+import {
+  enqueueLlmJobs,
+  type CascadeRouting,
+} from "../src/llm/enqueue";
 import { makeQualifiedRater } from "./helpers";
 
 declare global {
@@ -215,6 +220,78 @@ async function seedPairJob(
   return { projectId, queryId, roundId, pairId, jobId, configId, productId };
 }
 
+async function seedCascadePairJob(
+  opts: {
+    primary?: Partial<typeof llmConfigs.$inferInsert>;
+    secondary?: Partial<typeof llmConfigs.$inferInsert>;
+    routing?: Partial<CascadeRouting>;
+    category?: string;
+  } = {},
+) {
+  const seed = await seedPairJob({ config: opts.primary });
+  const secondaryConfigId = await makeLlmConfig(seed.projectId, {
+    name: "secondary",
+    model: "secondary-model",
+    ...opts.secondary,
+  });
+  const routing: CascadeRouting = {
+    confidence_threshold: 0.8,
+    audit_ratio: 0,
+    confidence_trigger: true,
+    new_category_ratio: 0,
+    slice_categories: [],
+    ...opts.routing,
+  };
+  await db
+    .update(evalRounds)
+    .set({
+      config: JSON.stringify({
+        judging: {
+          mode: "llm_cascade",
+          llm_config_ids: [seed.configId, secondaryConfigId],
+          routing,
+        },
+      }),
+    })
+    .where(eq(evalRounds.id, seed.roundId));
+  await db
+    .update(pairs)
+    .set({ humanVotesRequired: 0 })
+    .where(eq(pairs.id, seed.pairId));
+  if (opts.category !== undefined) {
+    await db
+      .update(productSnapshots)
+      .set({ category: opts.category })
+      .where(
+        and(
+          eq(productSnapshots.roundId, seed.roundId),
+          eq(productSnapshots.productId, seed.productId),
+        ),
+      );
+  }
+  return { ...seed, secondaryConfigId };
+}
+
+async function seedPassingConfidenceGate(seed: {
+  projectId: string;
+  configId: string;
+}) {
+  const [config] = await db
+    .select()
+    .from(llmConfigs)
+    .where(eq(llmConfigs.id, seed.configId));
+  await db.insert(llmCalibrationRuns).values({
+    id: crypto.randomUUID(),
+    projectId: seed.projectId,
+    llmConfigId: seed.configId,
+    status: "done",
+    promptVersion: config.promptVersion,
+    model: config.model,
+    promptTemplate: config.promptTemplate,
+    confidenceGate: 1,
+  });
+}
+
 /** Adds one more pair + pending llm_job row to an existing seeded round. No
  *  queue message is sent — the job exists only as a row, which is exactly
  *  the stranded-sendBatch shape the stale-pending sweep must rescue. */
@@ -316,6 +393,13 @@ function jobsOf(roundId: string) {
   return db.select().from(llmJobs).where(eq(llmJobs.roundId, roundId));
 }
 
+function routingOf(pairId: string) {
+  return db
+    .select()
+    .from(llmCascadeRoutings)
+    .where(eq(llmCascadeRoutings.pairId, pairId));
+}
+
 function activeLabels(projectId: string, queryId: string, productId: string) {
   return db
     .select()
@@ -365,6 +449,16 @@ function mockBatch(bodies: LlmMessageBody[]) {
   return { batch, acked, retried };
 }
 
+function capturingQueue() {
+  const outbound: LlmMessageBody[] = [];
+  const queue = {
+    sendBatch: async (messages: Iterable<{ body: LlmMessageBody }>) => {
+      for (const message of messages) outbound.push(message.body);
+    },
+  } as unknown as Queue;
+  return { queue, outbound };
+}
+
 function dbWithInjectedFailure(shouldFail: (query: string) => boolean): D1Database {
   const target = env.DB;
   return new Proxy(target, {
@@ -374,6 +468,21 @@ function dbWithInjectedFailure(shouldFail: (query: string) => boolean): D1Databa
           if (shouldFail(query)) {
             throw new Error("D1_ERROR: injected transient failure");
           }
+          return target.prepare(query);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
+function dbWithQueryLog(log: string[]): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (query: string) => {
+          log.push(query);
           return target.prepare(query);
         };
       }
@@ -417,9 +526,11 @@ function stubLlmFetch(
   handler: (
     body: LlmCall["body"],
   ) =>
-    | { grade: number; reason: string }
+    | { grade: number; reason: string; confidence?: number }
     | Response
-    | Promise<{ grade: number; reason: string } | Response>,
+    | Promise<
+        { grade: number; reason: string; confidence?: number } | Response
+      >,
 ): { calls: LlmCall[] } {
   const calls: LlmCall[] = [];
   setLlmFetchImpl(async (input, init) => {
@@ -769,6 +880,27 @@ describe("handleLlmBatch", () => {
     expect(await pairStatus(seed.pairId)).toBe("pending");
   });
 
+  it("fails malformed provider confidence with invalid_response and writes no vote", async () => {
+    for (const confidence of [1.5, "high" as unknown as number]) {
+      const seed = await seedPairJob();
+      stubLlmFetch(() => ({ grade: 2, reason: "bad confidence", confidence }));
+
+      const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
+      await handleLlmBatch(env as Env, batch);
+
+      expect(acked).toEqual([seed.jobId]);
+      expect(retried).toEqual([]);
+      expect(await jobOf(seed.jobId)).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        // Provider classifies this as invalid_response; jobs persist its
+        // credential-free human-readable message.
+        error: "LLM confidence must be a number between 0 and 1",
+      });
+      expect(await votesOf(seed.pairId)).toHaveLength(0);
+    }
+  });
+
   it("fails the job llm_config_unavailable when the config is disabled", async () => {
     const seed = await seedPairJob({ config: { enabled: 0 } });
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
@@ -1047,6 +1179,519 @@ describe("handleLlmBatch", () => {
     expect(calls).toEqual([]);
     errorSpy.mockRestore();
   });
+});
+
+describe("llm_cascade consumer routing", () => {
+  it("routes a gated low-confidence primary vote to the secondary and finalizes two agreeing votes", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    const { calls } = stubLlmFetch((body) => ({
+      grade: 2,
+      reason: body.model === "secondary-model" ? "secondary" : "primary",
+      confidence: body.model === "secondary-model" ? 0.9 : 0.2,
+    }));
+
+    const primary = mockBatch([pairMessage(seed)]);
+    await handleLlmBatch({ ...env, LLM_ANNOTATE: queue } as Env, primary.batch);
+
+    expect(primary.acked).toEqual([seed.jobId]);
+    expect(primary.retried).toEqual([]);
+    expect(await jobOf(seed.jobId)).toMatchObject({ status: "success", attempts: 1 });
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect((await votesOf(seed.pairId))[0]).toMatchObject({
+      grade: 2,
+      confidence: 0.2,
+      llmConfigId: seed.configId,
+    });
+    expect(await pairStatus(seed.pairId)).toBe("rating");
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect((await routingOf(seed.pairId))[0]).toMatchObject({
+      roundId: seed.roundId,
+      decision: "escalate",
+      triggers: JSON.stringify(["confidence"]),
+      primaryConfidence: 0.2,
+      note: null,
+    });
+    const jobsAfterPrimary = await jobsOf(seed.roundId);
+    expect(jobsAfterPrimary).toHaveLength(2);
+    const secondaryJob = jobsAfterPrimary.find(
+      (job) => job.llmConfigId === seed.secondaryConfigId,
+    );
+    expect(secondaryJob).toMatchObject({
+      status: "pending",
+      pairId: seed.pairId,
+      model: "secondary-model",
+    });
+    expect((await routingOf(seed.pairId))[0].secondaryJobId).toBe(secondaryJob!.id);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      kind: "pair",
+      pair_id: seed.pairId,
+      llm_config_id: seed.secondaryConfigId,
+      job_id: secondaryJob!.id,
+    });
+
+    const secondary = mockBatch(outbound);
+    await handleLlmBatch(env as Env, secondary.batch);
+
+    expect(secondary.acked).toEqual([secondaryJob!.id]);
+    expect(secondary.retried).toEqual([]);
+    expect(await votesOf(seed.pairId)).toHaveLength(2);
+    expect((await jobsOf(seed.roundId)).every((job) => job.status === "success")).toBe(
+      true,
+    );
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+    const labels = await activeLabels(seed.projectId, seed.queryId, seed.productId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 2, source: "llm" });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("finalizes a high-confidence primary vote without creating a secondary job", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
+
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed)]).batch,
+    );
+
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+    expect(await jobsOf(seed.roundId)).toHaveLength(1);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect((await votesOf(seed.pairId))[0].confidence).toBe(0.95);
+    expect(outbound).toEqual([]);
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect((await routingOf(seed.pairId))[0]).toMatchObject({
+      decision: "finalize_single",
+      triggers: JSON.stringify([]),
+      primaryConfidence: 0.95,
+      secondaryJobId: null,
+      note: null,
+    });
+    const labels = await activeLabels(seed.projectId, seed.queryId, seed.productId);
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ grade: 3, source: "llm" });
+  });
+
+  it("degrades to single-vote finalization with a note when the secondary is disabled", async () => {
+    const seed = await seedCascadePairJob({ secondary: { enabled: 0 } });
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 1, reason: "uncertain", confidence: 0.1 }));
+
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed)]).batch,
+    );
+
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+    expect(await jobsOf(seed.roundId)).toHaveLength(1);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect(outbound).toEqual([]);
+    expect((await routingOf(seed.pairId))[0]).toMatchObject({
+      decision: "finalize_single",
+      triggers: JSON.stringify(["confidence"]),
+      primaryConfidence: 0.1,
+      secondaryJobId: null,
+      note: "secondary_unavailable",
+    });
+  });
+
+  it("skips the historical-category query when category routing is disabled", async () => {
+    const seed = await seedCascadePairJob({
+      routing: {
+        confidence_trigger: false,
+        new_category_ratio: 0,
+        slice_categories: [],
+      },
+    });
+    const { queue } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
+    const queries: string[] = [];
+
+    await handleLlmBatch(
+      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed)]).batch,
+    );
+
+    const categoryQueries = queries.filter(
+      (query) => /^select distinct/i.test(query) && query.includes("product_snapshots"),
+    );
+    expect(categoryQueries).toEqual([]);
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+  });
+
+  it("loads historical categories once per consumer batch and round", async () => {
+    const seed = await seedCascadePairJob({
+      routing: { new_category_ratio: 1, slice_categories: [] },
+    });
+    await seedPassingConfidenceGate(seed);
+    const second = await addPairJob(seed);
+    await db
+      .update(pairs)
+      .set({ humanVotesRequired: 0 })
+      .where(eq(pairs.id, second.pairId));
+    const { queue } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
+    const queries: string[] = [];
+    const secondMessage = pairMessage({
+      roundId: seed.roundId,
+      pairId: second.pairId,
+      configId: seed.configId,
+      jobId: second.jobId,
+    });
+
+    await handleLlmBatch(
+      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed), secondMessage]).batch,
+    );
+
+    const categoryQueries = queries.filter(
+      (query) => /^select distinct/i.test(query) && query.includes("product_snapshots"),
+    );
+    expect(categoryQueries).toHaveLength(1);
+  });
+
+  it("replays pre-success crashes from the stored vote without duplicate routings, jobs, votes, or messages", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    let providerCalls = 0;
+    stubLlmFetch(() => {
+      providerCalls += 1;
+      return providerCalls === 1
+        ? { grade: 1, reason: "stored primary", confidence: 0.2 }
+        : { grade: 3, reason: "redelivery must not replace stored vote", confidence: 0.99 };
+    });
+    let failureStage = 1;
+    const brokenDb = dbWithInjectedFailure((query) => {
+      if (
+        failureStage === 1 &&
+        /INSERT INTO "llm_cascade_routings"/i.test(query)
+      ) {
+        failureStage = 2;
+        return true;
+      }
+      if (failureStage === 2 && /UPDATE "llm_jobs"/i.test(query)) {
+        failureStage = 3;
+        return true;
+      }
+      return false;
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = pairMessage(seed);
+
+    const afterVote = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      afterVote.batch,
+    );
+    expect(afterVote.retried).toEqual([seed.jobId]);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect(await routingOf(seed.pairId)).toHaveLength(0);
+    expect(await jobsOf(seed.roundId)).toHaveLength(1);
+
+    const afterSecondary = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      afterSecondary.batch,
+    );
+    expect(afterSecondary.retried).toEqual([seed.jobId]);
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(outbound).toHaveLength(1);
+
+    const converged = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      converged.batch,
+    );
+
+    expect(converged.acked).toEqual([seed.jobId]);
+    expect(converged.retried).toEqual([]);
+    expect(providerCalls).toBe(3); // pre-success redelivery may re-call the LLM
+    expect(await jobOf(seed.jobId)).toMatchObject({ status: "success", attempts: 1 });
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect((await votesOf(seed.pairId))[0]).toMatchObject({
+      grade: 1,
+      reason: "stored primary",
+      confidence: 0.2,
+    });
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect((await routingOf(seed.pairId))[0]).toMatchObject({
+      decision: "escalate",
+      triggers: JSON.stringify(["confidence"]),
+      primaryConfidence: 0.2,
+    });
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(outbound).toHaveLength(1);
+    expect(await pairStatus(seed.pairId)).toBe("rating");
+    errorSpy.mockRestore();
+  });
+
+  it("replays a failed secondary queue send without duplicating the job or changing the stored vote", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const outbound: LlmMessageBody[] = [];
+    let sendAttempts = 0;
+    const queue = {
+      sendBatch: async (messages: Iterable<{ body: LlmMessageBody }>) => {
+        sendAttempts += 1;
+        if (sendAttempts === 1) throw new Error("queue unavailable before send");
+        for (const message of messages) outbound.push(message.body);
+      },
+    } as unknown as Queue;
+    let providerCalls = 0;
+    stubLlmFetch(() => {
+      providerCalls += 1;
+      return providerCalls === 1
+        ? { grade: 1, reason: "stored primary", confidence: 0.2 }
+        : { grade: 3, reason: "ignored redelivery", confidence: 0.99 };
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = pairMessage(seed);
+
+    const stranded = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      stranded.batch,
+    );
+    expect(stranded.retried).toEqual([seed.jobId]);
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(outbound).toHaveLength(0);
+
+    const replayed = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      replayed.batch,
+    );
+
+    expect(replayed.acked).toEqual([seed.jobId]);
+    expect(replayed.retried).toEqual([]);
+    expect(sendAttempts).toBe(2);
+    expect(outbound).toHaveLength(1);
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect((await votesOf(seed.pairId))[0]).toMatchObject({
+      grade: 1,
+      confidence: 0.2,
+    });
+    expect((await routingOf(seed.pairId))[0]).toMatchObject({
+      decision: "escalate",
+      primaryConfidence: 0.2,
+    });
+    errorSpy.mockRestore();
+  });
+
+  it("re-runs only idempotent resolution when a successful primary message is redelivered", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    const { calls } = stubLlmFetch(() => ({
+      grade: 2,
+      reason: "confident",
+      confidence: 0.99,
+    }));
+    const message = pairMessage(seed);
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      mockBatch([message]).batch,
+    );
+
+    const redelivered = mockBatch([message]);
+    await handleLlmBatch(
+      { ...env, LLM_ANNOTATE: queue } as Env,
+      redelivered.batch,
+    );
+
+    expect(redelivered.acked).toEqual([seed.jobId]);
+    expect(redelivered.retried).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect(await jobsOf(seed.roundId)).toHaveLength(1);
+    expect(outbound).toHaveLength(0);
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+    expect(
+      await activeLabels(seed.projectId, seed.queryId, seed.productId),
+    ).toHaveLength(1);
+  });
+
+  it("recovers a crash after routing insertion but before secondary-job insertion", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 1, reason: "stored primary", confidence: 0.2 }));
+    let failSecondaryInsert = true;
+    const brokenDb = dbWithInjectedFailure((query) => {
+      if (failSecondaryInsert && /INSERT INTO "llm_jobs"/i.test(query)) {
+        failSecondaryInsert = false;
+        return true;
+      }
+      return false;
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = pairMessage(seed);
+
+    try {
+      const interrupted = mockBatch([message]);
+      await handleLlmBatch(
+        { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+        interrupted.batch,
+      );
+      expect(interrupted.retried).toEqual([seed.jobId]);
+      expect(await routingOf(seed.pairId)).toHaveLength(1);
+      expect(await jobsOf(seed.roundId)).toHaveLength(1);
+      expect(outbound).toHaveLength(0);
+
+      const replayed = mockBatch([message]);
+      await handleLlmBatch(
+        { ...env, LLM_ANNOTATE: queue } as Env,
+        replayed.batch,
+      );
+      expect(replayed.acked).toEqual([seed.jobId]);
+      expect(replayed.retried).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(await routingOf(seed.pairId)).toHaveLength(1);
+    expect(await votesOf(seed.pairId)).toHaveLength(1);
+    expect(outbound).toHaveLength(1);
+  });
+
+  it("converges after queue acceptance but before secondary_job_id is recorded", async () => {
+    const seed = await seedCascadePairJob();
+    await seedPassingConfidenceGate(seed);
+    const { queue, outbound } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 2, reason: "stored primary", confidence: 0.2 }));
+    let failMarkerUpdate = true;
+    const brokenDb = dbWithInjectedFailure((query) => {
+      if (failMarkerUpdate && /UPDATE "llm_cascade_routings"/i.test(query)) {
+        failMarkerUpdate = false;
+        return true;
+      }
+      return false;
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const message = pairMessage(seed);
+
+    try {
+      const interrupted = mockBatch([message]);
+      await handleLlmBatch(
+        { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+        interrupted.batch,
+      );
+      expect(interrupted.retried).toEqual([seed.jobId]);
+      expect(outbound).toHaveLength(1);
+      expect((await routingOf(seed.pairId))[0].secondaryJobId).toBeNull();
+
+      const replayed = mockBatch([message]);
+      await handleLlmBatch(
+        { ...env, LLM_ANNOTATE: queue } as Env,
+        replayed.batch,
+      );
+      expect(replayed.acked).toEqual([seed.jobId]);
+      expect(replayed.retried).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    // The queue message may be duplicated, but both deliveries name the same
+    // durable job and conditional vote insertion keeps exactly one ballot.
+    expect(outbound).toHaveLength(2);
+    expect(outbound[0]).toEqual(outbound[1]);
+    const firstDelivery = mockBatch([outbound[0]]);
+    await handleLlmBatch(env as Env, firstDelivery.batch);
+    const duplicateDelivery = mockBatch([outbound[1]]);
+    await handleLlmBatch(env as Env, duplicateDelivery.batch);
+    expect(await jobsOf(seed.roundId)).toHaveLength(2);
+    expect(await votesOf(seed.pairId)).toHaveLength(2);
+    expect((await routingOf(seed.pairId))[0].secondaryJobId).toBe(
+      (outbound[0] as { job_id: string }).job_id,
+    );
+  });
+
+  for (const recordedSecondary of [false, true]) {
+    it(`does not recreate secondary work when fallback interrupts a primary replay (secondary_job_id ${recordedSecondary ? "recorded" : "NULL"})`, async () => {
+      const seed = await seedCascadePairJob();
+      await seedPassingConfidenceGate(seed);
+      const failedSecondaryJobId = crypto.randomUUID();
+      await db.insert(llmJobs).values({
+        id: failedSecondaryJobId,
+        roundId: seed.roundId,
+        pairId: seed.pairId,
+        llmConfigId: seed.secondaryConfigId,
+        status: "failed",
+        attempts: 3,
+        promptVersion: 1,
+        model: "secondary-model",
+        promptTemplate: "template",
+      });
+      await db.insert(judgments).values({
+        id: crypto.randomUUID(),
+        pairId: seed.pairId,
+        source: "llm",
+        grade: 1,
+        reason: "stored primary",
+        confidence: 0.2,
+        llmConfigId: seed.configId,
+      });
+      await db.insert(llmCascadeRoutings).values({
+        id: crypto.randomUUID(),
+        pairId: seed.pairId,
+        roundId: seed.roundId,
+        decision: "escalate",
+        triggers: JSON.stringify(["confidence"]),
+        primaryConfidence: 0.2,
+        secondaryJobId: recordedSecondary ? failedSecondaryJobId : null,
+      });
+
+      let providerStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        providerStarted = resolve;
+      });
+      let releaseProvider!: () => void;
+      const providerGate = new Promise<void>((resolve) => {
+        releaseProvider = resolve;
+      });
+      stubLlmFetch(async () => {
+        providerStarted();
+        await providerGate;
+        return { grade: 3, reason: "late replay", confidence: 0.9 };
+      });
+      const { queue, outbound } = capturingQueue();
+      const replay = mockBatch([pairMessage(seed)]);
+      const processing = handleLlmBatch(
+        { ...env, LLM_ANNOTATE: queue } as Env,
+        replay.batch,
+      );
+      await started;
+
+      const fallback = await api(`/api/rounds/${seed.roundId}/annotate/fallback`, {
+        method: "POST",
+        cookie: adminCookie,
+      });
+      expect(fallback.status).toBe(200);
+      expect(await fallback.json()).toEqual({ demoted: 1 });
+      expect(await jobsOf(seed.roundId)).toHaveLength(0);
+      releaseProvider();
+      await processing;
+
+      expect(replay.acked).toEqual([seed.jobId]);
+      expect(replay.retried).toEqual([]);
+      expect(await jobsOf(seed.roundId)).toHaveLength(0);
+      expect(outbound).toEqual([]);
+      expect(await votesOf(seed.pairId)).toHaveLength(1);
+      expect((await roundPairs(seed.roundId))[0].humanVotesRequired).toBe(1);
+      expect(await pairStatus(seed.pairId)).not.toBe("finalized");
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------

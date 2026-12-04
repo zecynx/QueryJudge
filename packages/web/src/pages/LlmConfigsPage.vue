@@ -40,7 +40,21 @@ interface CalibrationRun {
   done: number;
   correct: number;
   accuracy: number | null;
+  /** Weighted Cohen's κ vs the golden expected grade; null for legacy runs. */
+  kappa: number | null;
+  /** Expected calibration error of the verbalized confidence; null when the
+   *  run has no confidence data (old prompt template / coverage < 50%). */
+  ece: number | null;
+  /** 1 = confidence trigger usable, 0 = auto-disabled, null = no data. */
+  confidence_gate: number | null;
   created_at: string;
+}
+
+interface PerGradeAccuracy {
+  grade: number;
+  total: number;
+  correct: number;
+  accuracy: number | null;
 }
 
 interface CalibrationItem {
@@ -352,6 +366,26 @@ const runs = ref<CalibrationRun[]>([]);
 const runsLoading = ref(false);
 const runsError = ref("");
 const calibratingId = ref<string | null>(null);
+/** Project QC κ threshold; the backend defaults to 0.6 when qc_config omits
+ *  it. Used for the soft κ warning on calibration runs. */
+const kappaThreshold = ref(0.6);
+
+/** The calibration view lives on the LLM config page, which already has the
+ *  project id from the route; the threshold is read from the project's
+ *  qc_config (readable by PM/admin, same as the rest of this page). */
+async function loadKappaThreshold(): Promise<void> {
+  try {
+    const project = await api<{ qcConfig: Record<string, unknown> }>(
+      `/api/projects/${projectId}`,
+    );
+    const value = project.qcConfig?.kappaThreshold;
+    if (typeof value === "number" && value >= 0 && value <= 1) {
+      kappaThreshold.value = value;
+    }
+  } catch {
+    // Keep the 0.6 fallback; the warning is advisory only.
+  }
+}
 
 async function loadRuns(quiet = false): Promise<void> {
   if (!quiet) runsLoading.value = true;
@@ -441,11 +475,47 @@ function formatAccuracy(accuracy: number | null): string {
   return `${(accuracy * 100).toFixed(1)}%`;
 }
 
+function formatKappa(kappa: number | null): string {
+  if (kappa === null) return t("page.llmConfigs.calibration.noValue");
+  return kappa.toFixed(2);
+}
+
+function formatEce(ece: number | null): string {
+  if (ece === null) return t("page.llmConfigs.calibration.noValue");
+  return ece.toFixed(3);
+}
+
+function isKappaBreached(run: CalibrationRun): boolean {
+  return run.kappa !== null && run.kappa < kappaThreshold.value;
+}
+
+/** Confidence gate rendering: 1 usable, 0 auto-disabled, null no data. */
+function gateLabel(run: CalibrationRun): string {
+  if (run.confidence_gate === 1) return t("page.llmConfigs.calibration.gateAvailable");
+  if (run.confidence_gate === 0) return t("page.llmConfigs.calibration.gateDisabled");
+  return t("page.llmConfigs.calibration.gateUnavailable");
+}
+
+function gateTagType(run: CalibrationRun): "success" | "danger" | "info" {
+  if (run.confidence_gate === 1) return "success";
+  if (run.confidence_gate === 0) return "danger";
+  return "info";
+}
+
+/** Reason shown next to the disabled badge: the only disable rule is ECE over
+ *  the hard threshold (0.15), matching the backend. */
+function gateDisabledReason(run: CalibrationRun): string {
+  return t("page.llmConfigs.calibration.gateDisabledReason", {
+    ece: run.ece === null ? t("page.llmConfigs.calibration.noValue") : run.ece.toFixed(3),
+  });
+}
+
 // --- Calibration detail dialog ---
 
 const detailVisible = ref(false);
 const detailRun = ref<CalibrationRun | null>(null);
 const detailItems = ref<CalibrationItem[]>([]);
+const detailPerGrade = ref<PerGradeAccuracy[]>([]);
 const detailLoading = ref(false);
 const detailError = ref("");
 
@@ -454,11 +524,14 @@ async function refreshDetail(quiet = false): Promise<void> {
   if (!quiet) detailLoading.value = true;
   detailError.value = "";
   try {
-    const res = await api<{ run: CalibrationRun; items: CalibrationItem[] }>(
-      `/api/projects/${projectId}/llm-calibrations/${detailRun.value.id}`,
-    );
+    const res = await api<{
+      run: CalibrationRun;
+      items: CalibrationItem[];
+      per_grade: PerGradeAccuracy[];
+    }>(`/api/projects/${projectId}/llm-calibrations/${detailRun.value.id}`);
     detailRun.value = res.run;
     detailItems.value = res.items;
+    detailPerGrade.value = res.per_grade;
   } catch {
     detailError.value = t("page.llmConfigs.calibration.detailError");
   } finally {
@@ -469,6 +542,7 @@ async function refreshDetail(quiet = false): Promise<void> {
 function openRunDetail(run: CalibrationRun): void {
   detailRun.value = run;
   detailItems.value = [];
+  detailPerGrade.value = [];
   detailError.value = "";
   detailVisible.value = true;
   void refreshDetail();
@@ -494,6 +568,7 @@ function itemStatusLabel(status: string): string {
 onMounted(() => {
   load();
   loadRuns();
+  void loadKappaThreshold();
 });
 onUnmounted(stopPolling);
 </script>
@@ -588,6 +663,22 @@ onUnmounted(stopPolling);
         </el-table-column>
         <el-table-column :label="t('page.llmConfigs.calibration.colAccuracy')" width="120">
           <template #default="{ row }">{{ formatAccuracy(row.accuracy) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('page.llmConfigs.calibration.colKappa')" width="140">
+          <template #default="{ row }">
+            <span :class="{ 'wrong-grade': isKappaBreached(row) }">{{ formatKappa(row.kappa) }}</span>
+            <div v-if="isKappaBreached(row)" class="kappa-warning">
+              {{ t("page.llmConfigs.calibration.kappaBreached", { threshold: kappaThreshold.toFixed(2) }) }}
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('page.llmConfigs.calibration.colEce')" width="100">
+          <template #default="{ row }">{{ formatEce(row.ece) }}</template>
+        </el-table-column>
+        <el-table-column :label="t('page.llmConfigs.calibration.colGate')" width="130">
+          <template #default="{ row }">
+            <el-tag size="small" :type="gateTagType(row)">{{ gateLabel(row) }}</el-tag>
+          </template>
         </el-table-column>
         <el-table-column :label="t('page.llmConfigs.calibration.colCreatedAt')" width="180">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
@@ -744,10 +835,49 @@ onUnmounted(stopPolling);
           <el-descriptions-item :label="t('page.llmConfigs.calibration.colAccuracy')">
             {{ formatAccuracy(detailRun.accuracy) }}
           </el-descriptions-item>
+          <el-descriptions-item :label="t('page.llmConfigs.calibration.colKappa')">
+            <span :class="{ 'wrong-grade': isKappaBreached(detailRun) }">{{ formatKappa(detailRun.kappa) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.llmConfigs.calibration.colEce')">
+            {{ formatEce(detailRun.ece) }}
+          </el-descriptions-item>
+          <el-descriptions-item :label="t('page.llmConfigs.calibration.colGate')">
+            <el-tag size="small" :type="gateTagType(detailRun)">{{ gateLabel(detailRun) }}</el-tag>
+          </el-descriptions-item>
           <el-descriptions-item :label="t('page.llmConfigs.calibration.colProgress')">
             {{ detailRun.done }} / {{ detailRun.total }}
           </el-descriptions-item>
         </el-descriptions>
+
+        <el-alert
+          v-if="detailRun.confidence_gate === 0"
+          type="warning"
+          :title="t('page.llmConfigs.calibration.gateDisabledBadge')"
+          :description="gateDisabledReason(detailRun)"
+          class="calibration-alert"
+          show-icon
+          :closable="false"
+        />
+        <el-alert
+          v-if="isKappaBreached(detailRun)"
+          type="warning"
+          :title="t('page.llmConfigs.calibration.kappaBreached', { threshold: kappaThreshold.toFixed(2) })"
+          class="calibration-alert"
+          show-icon
+          :closable="false"
+        />
+
+        <template v-if="detailPerGrade.length > 0">
+          <div class="per-grade-title">{{ t("page.llmConfigs.calibration.perGradeTitle") }}</div>
+          <el-table :data="detailPerGrade" class="per-grade-table">
+            <el-table-column prop="grade" :label="t('page.llmConfigs.calibration.colGrade')" width="90" />
+            <el-table-column prop="total" :label="t('page.llmConfigs.calibration.colTotal')" width="90" />
+            <el-table-column prop="correct" :label="t('page.llmConfigs.calibration.colCorrect')" width="90" />
+            <el-table-column :label="t('page.llmConfigs.calibration.colAccuracy')" width="110">
+              <template #default="{ row }">{{ formatAccuracy(row.accuracy) }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
 
         <el-alert v-if="detailError" type="error" :title="detailError" class="page-error" :closable="false" />
         <el-table
@@ -870,6 +1000,23 @@ onUnmounted(stopPolling);
   font-size: 16px;
 }
 .detail-desc {
+  margin-bottom: 16px;
+}
+.kappa-warning {
+  font-size: 12px;
+  color: var(--el-color-warning);
+  line-height: 1.4;
+}
+.calibration-alert {
+  margin-bottom: 12px;
+}
+.per-grade-title {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.per-grade-table {
+  width: 100%;
   margin-bottom: 16px;
 }
 .detail-table {

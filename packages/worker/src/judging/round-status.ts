@@ -1,6 +1,46 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { evalRounds, pairs } from "../db/schema";
+import { assignments, evalRounds, pairs, projects } from "../db/schema";
+import { parseRoundJudging } from "../llm/enqueue";
+import { runResample } from "./resample-core";
+
+/** Automatic QC is best-effort: it runs only after this call's done UPDATE
+ * actually changed the round, and any historical resample assignment (even a
+ * submitted/expired one) permanently suppresses later automatic waves. */
+async function autoResampleCascade(db: DrizzleDb, roundId: string): Promise<void> {
+  try {
+    const rows = await db
+      .select({
+        projectId: evalRounds.projectId,
+        config: evalRounds.config,
+        tenantId: projects.tenantId,
+        qcConfig: projects.qcConfig,
+      })
+      .from(evalRounds)
+      .innerJoin(projects, eq(evalRounds.projectId, projects.id))
+      .where(eq(evalRounds.id, roundId))
+      .limit(1);
+    const round = rows[0];
+    if (!round || parseRoundJudging(round.config).mode !== "llm_cascade") return;
+
+    const historical = await db
+      .select({ n: count() })
+      .from(assignments)
+      .innerJoin(pairs, eq(assignments.pairId, pairs.id))
+      .where(and(eq(pairs.roundId, roundId), eq(assignments.kind, "resample")));
+    if (historical[0].n > 0) return;
+
+    await runResample(db, {
+      tenantId: round.tenantId,
+      projectId: round.projectId,
+      roundId,
+      qcConfig: round.qcConfig,
+      weightedSingleVote: true,
+    });
+  } catch (error) {
+    console.error(`automatic cascade resample failed (round=${roundId}):`, error);
+  }
+}
 
 /**
  * Advances a round's lifecycle status to match its pairs. Shared by the
@@ -24,12 +64,15 @@ export async function syncRoundStatus(db: DrizzleDb, roundId: string): Promise<v
 
   const allFinalized = rows.length > 0 && rows.every((r) => r.status === "finalized");
   if (allFinalized) {
-    await db
+    const updated = await db
       .update(evalRounds)
       .set({ status: "done" })
       .where(
         and(eq(evalRounds.id, roundId), inArray(evalRounds.status, ["rating", "arbitrating"])),
       );
+    if (updated.meta.changes > 0) {
+      await autoResampleCascade(db, roundId);
+    }
     return;
   }
 

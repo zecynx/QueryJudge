@@ -1,12 +1,14 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
   assignments,
+  auditLogs,
   evalRounds,
   goldenResults,
   goldenTasks,
   judgments,
+  llmCascadeRoutings,
   pairs,
   projects,
   raterQualifications,
@@ -18,6 +20,7 @@ import {
   type BreakerConfig,
 } from "../judging/breaker";
 import { cohensKappa } from "../judging/kappa";
+import { parseRoundJudging } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -89,6 +92,64 @@ async function doubleJudgedGradePairs(
     }
   }
   return out;
+}
+
+/**
+ * LLM ballots of the round's pairs: pairs with two source='llm' judgments,
+ * ordered by created_at/id (there is no assignment to order LLM votes by).
+ * Complies with the same two-vote contract as the human helper; a pair with
+ * a single LLM vote (single-vote cascade finalization) never counts.
+ */
+async function llmGradePairs(
+  db: Db,
+  roundId: string,
+): Promise<Array<[number, number]>> {
+  const rows = await db
+    .select({ pairId: judgments.pairId, grade: judgments.grade })
+    .from(judgments)
+    .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+    .where(and(eq(pairs.roundId, roundId), eq(judgments.source, "llm")))
+    .orderBy(asc(judgments.createdAt), asc(judgments.id));
+
+  const gradesByPair = new Map<string, number[]>();
+  for (const row of rows) {
+    const list = gradesByPair.get(row.pairId);
+    if (list) {
+      list.push(row.grade);
+    } else {
+      gradesByPair.set(row.pairId, [row.grade]);
+    }
+  }
+  const out: Array<[number, number]> = [];
+  for (const grades of gradesByPair.values()) {
+    if (grades.length >= 2) {
+      out.push([grades[0], grades[1]]);
+    }
+  }
+  return out;
+}
+
+/** Cascade pair counts from the durable routing rows: single-vote decisions
+ * (including secondary-unavailable downgrades) vs. pairs routed to a second
+ * vote. */
+async function cascadeVoteCounts(
+  db: Db,
+  roundId: string,
+): Promise<{ singleVote: number; twoVote: number }> {
+  const rows = await db
+    .select({ decision: llmCascadeRoutings.decision })
+    .from(llmCascadeRoutings)
+    .where(eq(llmCascadeRoutings.roundId, roundId));
+  let singleVote = 0;
+  let twoVote = 0;
+  for (const row of rows) {
+    if (row.decision === "finalize_single") {
+      singleVote++;
+    } else {
+      twoVote++;
+    }
+  }
+  return { singleVote, twoVote };
 }
 
 interface SuspendedRow {
@@ -180,6 +241,26 @@ async function deriveAlerts(
   });
 }
 
+function llmBreakerEvent(row: typeof auditLogs.$inferSelect) {
+  let detail: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = row.detail === null ? {} : JSON.parse(row.detail);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      detail = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Malformed historical telemetry does not invalidate the QC report.
+  }
+  return {
+    id: row.id,
+    config_id: row.entityId,
+    action: row.action === "llm_breaker.suspend" ? "suspend" : "alert",
+    at: row.createdAt.toISOString(),
+    overturned: typeof detail.overturned === "number" ? detail.overturned : null,
+    total: typeof detail.total === "number" ? detail.total : null,
+  };
+}
+
 /**
  * Round-level QC report (M4), PM/admin only.
  *
@@ -197,6 +278,11 @@ async function deriveAlerts(
  *   Accuracy is null when nothing was served.
  * - suspendedRaters: the project's suspended rater_qualifications rows.
  * - alerts: derived breaker trigger events (see deriveAlerts).
+ * - llm: LLM-LLM agreement/κ over pairs holding two source='llm' votes
+ *   (null when no pair qualifies); the human metrics above are untouched.
+ * - llmBreakerEvents: latest 20 project alert/suspend audit events.
+ * - cascade: single/two-vote pair counts from llm_cascade_routings for an
+ *   llm_cascade round (null for every other mode).
  */
 app.get(
   "/rounds/:id/qc",
@@ -259,6 +345,33 @@ app.get(
       reason: r.suspendReason,
     }));
     const alerts = await deriveAlerts(db, round.projectId, qc.breaker, suspendedRows);
+    const llmBreakerRows = await db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.projectId, round.projectId),
+          inArray(auditLogs.action, ["llm_breaker.alert", "llm_breaker.suspend"]),
+        ),
+      )
+      .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+      .limit(20);
+
+    const llmGradePairsForRound = await llmGradePairs(db, roundId);
+    const llm =
+      llmGradePairsForRound.length === 0
+        ? null
+        : {
+            pairs: llmGradePairsForRound.length,
+            agreementRate:
+              llmGradePairsForRound.filter(([a, b]) => a === b).length /
+              llmGradePairsForRound.length,
+            kappa: cohensKappa(llmGradePairsForRound),
+          };
+    const cascade =
+      parseRoundJudging(round.config).mode === "llm_cascade"
+        ? await cascadeVoteCounts(db, roundId)
+        : null;
 
     return c.json({
       totalJudged,
@@ -269,6 +382,9 @@ app.get(
       golden: { served, correct, accuracy },
       suspendedRaters,
       alerts,
+      llm,
+      llmBreakerEvents: llmBreakerRows.map(llmBreakerEvent),
+      cascade,
     });
   },
 );

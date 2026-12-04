@@ -8,6 +8,7 @@ import InvalidationQueue from "../components/InvalidationQueue.vue";
 import QcPanel from "../components/QcPanel.vue";
 import RoundCompare from "../components/RoundCompare.vue";
 import RoundReport from "../components/RoundReport.vue";
+import RoutingReportCard from "../components/RoutingReportCard.vue";
 import { useAuthStore } from "../stores/auth";
 
 const { t } = useI18n();
@@ -441,6 +442,15 @@ onUnmounted(stopPolling);
     <!-- Metrics report likewise only has data once pairs finalize; it
          self-gates to PM/admin exactly like the QC panel above. -->
     <RoundReport v-if="showRatingPanels" :round-id="roundId" :refresh-nonce="panelsNonce" />
+
+    <!-- Cascade routing report (management only). The card hides itself for
+         non-cascade rounds (404 not_cascade_round) and never renders for
+         raters/arbitrators, keeping the blind view intact. -->
+    <RoutingReportCard
+      v-if="showRatingPanels"
+      :round-id="roundId"
+      :refresh-nonce="panelsNonce"
+    />
 
     <!-- Version comparison against a sibling round (same PM/admin gating
          as the report above). -->

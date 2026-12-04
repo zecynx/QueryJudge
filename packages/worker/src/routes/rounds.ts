@@ -31,6 +31,7 @@ import { detectReuse } from "../judging/reuse";
 import { syncRoundStatus } from "../judging/round-status";
 import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import {
+  DEFAULT_CASCADE_ROUTING,
   enqueueLlmJobs,
   parseRoundJudging,
   type RoundJudging,
@@ -54,10 +55,23 @@ const SEND_CHUNK_SIZE = 100;
 // and rounds are naturally equivalent. Semantic validation (id counts per
 // mode, project ownership, enabled) happens in the handler — zod only
 // shapes the payload.
+// M9 llm_cascade: routing is stored on the round but ignored by the three
+// earlier modes; zod validates cascade routing ranges and applies defaults.
+const cascadeRoutingSchema = z
+  .object({
+    confidence_threshold: z.number().gt(0).lte(1).default(0.8),
+    audit_ratio: z.number().gte(0).lte(1).default(0.1),
+    confidence_trigger: z.boolean().default(true),
+    new_category_ratio: z.number().gte(0).lte(1).default(1.0),
+    slice_categories: z.array(z.string()).max(50).default([]),
+  })
+  .strict();
+
 const judgingSchema = z
   .object({
-    mode: z.enum(["human", "human_llm", "llm_panel"]),
+    mode: z.enum(["human", "human_llm", "llm_panel", "llm_cascade"]),
     llm_config_ids: z.array(z.string().min(1)).max(2).default([]),
+    routing: cascadeRoutingSchema.optional(),
   })
   .strict();
 
@@ -119,7 +133,18 @@ function serializeRound(
     // PM/admin read back the judging mode (human default for pre-M7 rounds).
     // For judging roles the key is absent, not null: mode and config ids are
     // LLM implementation details hidden by the double-blind contract.
-    ...(includeJudging ? { judging: parseRoundJudging(row.config) } : {}),
+    // llm_cascade is the only mode that exposes routing; earlier modes keep
+    // the exact pre-cascade response shape.
+    ...(includeJudging
+      ? {
+          judging: (() => {
+            const j = parseRoundJudging(row.config);
+            return j.mode === "llm_cascade"
+              ? j
+              : { mode: j.mode, llm_config_ids: j.llm_config_ids };
+          })(),
+        }
+      : {}),
   };
 }
 
@@ -165,8 +190,9 @@ async function canSeeLlmRoundMetadata(
 }
 
 /** Semantic check of a round's judging mode: human takes no config ids,
- *  human_llm exactly one, llm_panel exactly two distinct ones; every id must
- *  be an ENABLED llm_configs row of THIS project (400 invalid_llm_config). */
+ *  human_llm exactly one, llm_panel and llm_cascade exactly two distinct ones;
+ *  every id must be an ENABLED llm_configs row of THIS project
+ *  (400 invalid_llm_config). */
 async function isValidJudging(
   db: Db,
   projectId: string,
@@ -175,7 +201,10 @@ async function isValidJudging(
   const ids = judging.llm_config_ids;
   if (judging.mode === "human") return ids.length === 0;
   if (judging.mode === "human_llm" && ids.length !== 1) return false;
-  if (judging.mode === "llm_panel" && (ids.length !== 2 || ids[0] === ids[1])) {
+  if (
+    (judging.mode === "llm_panel" || judging.mode === "llm_cascade") &&
+    (ids.length !== 2 || ids[0] === ids[1])
+  ) {
     return false;
   }
   const rows = await db
@@ -258,10 +287,16 @@ app.post(
 
     const { name, search_source_id, query_set_id, top_n, judging: judgingInput } =
       c.req.valid("json");
-    const judging: RoundJudging = judgingInput ?? {
-      mode: "human",
-      llm_config_ids: [],
-    };
+    const judging: RoundJudging = judgingInput
+      ? {
+          ...judgingInput,
+          routing: judgingInput.routing ?? DEFAULT_CASCADE_ROUTING,
+        }
+      : {
+          mode: "human",
+          llm_config_ids: [],
+          routing: DEFAULT_CASCADE_ROUTING,
+        };
     if (!(await isValidJudging(db, projectId, judging))) {
       return c.json({ error: "invalid_llm_config" }, 400);
     }
@@ -633,11 +668,16 @@ app.post(
       });
     }
 
-    // M7: human=2, human_llm=1, llm_panel=0. A panel pair is decided by its
-    // two LLM jobs; fallback raises this value only when human work is needed.
+    // M7: human=2, human_llm=1, llm_panel/llm_cascade=0. A panel pair is
+    // decided by its LLM jobs; fallback raises this value only when human work
+    // is needed.
     const judgingMode = parseRoundJudging(found.round.config).mode;
     const humanVotesRequired =
-      judgingMode === "llm_panel" ? 0 : judgingMode === "human_llm" ? 1 : 2;
+      judgingMode === "llm_panel" || judgingMode === "llm_cascade"
+        ? 0
+        : judgingMode === "human_llm"
+          ? 1
+          : 2;
     let pairsCreated = 0;
     for (const [queryId, items] of itemsByQuery) {
       const { pairsCreated: n } = await persistQueryResults(

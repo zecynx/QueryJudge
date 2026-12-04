@@ -303,11 +303,12 @@ app.post(
           // the guarded UPDATE then claims the transition. Both are in one
           // D1 batch, so a losing request writes neither judgment nor state.
           // NOTE: drizzle emits the target column list in SCHEMA-definition
-          // order (…, judge_id, llm_config_id, created_at), so the SELECT's
-          // second NULL fills the M7 llm_config_id — NULL for exempt votes.
+          // order (…, reason, confidence, judge_id, llm_config_id, created_at),
+          // so the SELECT's third NULL fills the M9 confidence — NULL for
+          // exempt votes — and the second NULL fills the M7 llm_config_id.
           db.insert(judgments).select(sql`
             SELECT ${crypto.randomUUID()}, id, NULL, 'reused', prev_grade,
-              ${judgmentReason}, NULL, NULL, unixepoch()
+              ${judgmentReason}, NULL, NULL, NULL, unixepoch()
             FROM "pairs"
             WHERE id = ${p.id} AND status = 'invalidated' AND prev_grade IS NOT NULL
           `),

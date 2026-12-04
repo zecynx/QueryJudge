@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -183,9 +184,21 @@ export const llmCalibrationRuns = sqliteTable("llm_calibration_runs", {
   model: text("model").notNull(),
   // Nullable for pre-0009 runs; legacy consumption falls back to live config.
   promptTemplate: text("prompt_template"),
+  // M9: optional calibration metrics and the confidence gate used.
+  kappa: real("kappa"),
+  ece: real("ece"),
+  confidenceGate: integer("confidence_gate"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  index("llm_calibration_runs_gate_lookup_idx").on(
+    t.llmConfigId,
+    t.status,
+    t.model,
+    t.promptVersion,
+    t.createdAt,
+  ),
+]);
 
 // M7: one item per golden task in a calibration run. attempts counts
 // consumption failures — TS-level semantics like fetch_jobs, no DB
@@ -209,6 +222,8 @@ export const llmCalibrationItems = sqliteTable(
     llmGrade: integer("llm_grade"),
     correct: integer("correct"),
     reason: text("reason"),
+    // M9: optional LLM confidence in [0, 1] captured during calibration.
+    confidence: real("confidence"),
     error: text("error"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

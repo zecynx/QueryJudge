@@ -4,14 +4,17 @@
 
 ## 模型档位（每次 subagent 派发必须显式指定 model 参数）
 
-- **2026-11-30 起（用户指令，第三版——token 成本约束）**：
-  - **计划/设计/最终整支评审** → `kimi-code-plan-cn/k3.1-pro#high`（低 token 量、高推理价值）。注意：控制器会话模型是 k2.8，"用 k3.1 做计划"= 计划起草派 k3.1 子代理（控制器提供上下文并终审定稿），或用户在计划里程碑时切换会话模型。
-  - **实现（token 消耗大头）** → `kimi-code-plan-cn/kimi-for-coding`（k2.8）。
-  - **任务级审阅** → 小 diff `kimi-code-plan-cn/kimi-for-coding`；并发/迁移敏感 `kimi-code-plan-cn/k3.1-pro#low`。
-  - **最终修复波** → 机械 `kimi-for-coding`；复杂 `k3.1-pro#low`。
-  - **scoped 复审** → `k3.1-pro#low`。
+- **2026-12-04 起（用户指令，第四版——Kimi 配额只花在杠杆点，详见 docs/superpowers/model-strategy.md）**：
+  - **SPEC / PLAN / 设计裁决** → `kimi-code-plan-cn/k3.1-pro#high`（用户切会话模型，或派 k3.1 子代理起草、控制器终审定稿）。
+  - **高风险终审**（并发/迁移/资损/认证相关的整支评审）→ `kimi-code-plan-cn/k3.1-pro#high`。
+  - **其余全部** → `opencode-go/deepseek-v4.1-flash`：
+    - 实现（含级联线，禁止再用 highspeed/k3.1-pro 实现）
+    - 任务级评审、修复、复审、修复波、终审修复波
+    - 低风险整支终审（CRUD/UI 为主、无并发/迁移/资损面的里程碑）
+  - **编排控制器会话本身** → 用户应以 `opencode-go/deepseek-v4.1-flash` 启动/切换执行会话（项目 opencode.json 已设默认为 DeepSeek）；只有计划与高风险终审时切 Kimi。
+- **同模型闭环对策**：DeepSeek 实现由 DeepSeek 评审时，高风险里程碑的整支终审必须用 k3.1-pro 兜底（v1.0 数据：修复引入新缺陷占未闭环原因的 3/6，跨模型终审是安全网）。
 - 变体名 low/high/max 经 models 工具核实。
-- **教训：M5/M6 连续十余次派发遗漏 model 参数全部继承会话模型（k3）——写派发时把 model 字段放在参数列表第一位。**
+- **教训：M5/M6 连续十余次派发遗漏 model 参数全部继承会话模型（k3）；M9a/M9b 评审误用 k3.1-pro（应 DeepSeek）——写派发时把 model 字段放在参数列表第一位，且派发前对照本节。**
 
 ## Harness 缺陷与对策
 

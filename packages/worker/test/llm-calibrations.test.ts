@@ -284,7 +284,7 @@ function stubLlmFetch(
   handler: (call: {
     model: string;
     content: string;
-  }) => { grade: number; reason: string } | Response,
+  }) => { grade: number; reason: string; confidence?: number } | Response,
 ): { calls: LlmCall[] } {
   const calls: LlmCall[] = [];
   setLlmFetchImpl(async (input, init) => {
@@ -626,6 +626,9 @@ describe("golden calibration (real queue)", () => {
       done: 0,
       correct: 0,
       accuracy: null,
+      kappa: null,
+      ece: null,
+      confidence_gate: null,
     });
 
     const detail = await api(`${runsPath(projectId)}/${runId}`, {
@@ -635,9 +638,18 @@ describe("golden calibration (real queue)", () => {
     const body = (await detail.json()) as {
       run: Record<string, unknown>;
       items: unknown[];
+      per_grade: unknown[];
     };
-    expect(body.run).toMatchObject({ id: runId, total: 0, accuracy: null });
+    expect(body.run).toMatchObject({
+      id: runId,
+      total: 0,
+      accuracy: null,
+      kappa: null,
+      ece: null,
+      confidence_gate: null,
+    });
     expect(body.items).toEqual([]);
+    expect(body.per_grade).toEqual([]);
   });
 
   it("lists runs newest-first", async () => {
@@ -1083,5 +1095,176 @@ describe("golden consumer messages", () => {
       error: null,
     });
     errorSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// calibration metrics (confidence, weighted kappa, ECE, confidence gate)
+// ---------------------------------------------------------------------------
+
+describe("calibration metrics", () => {
+  it("stores confidence and derives kappa, ECE and the gate when a run completes", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    // Six items on the default 4-level scale. One mistake (expected 1,
+    // answered 2). ECE sample: each item sits alone in its confidence
+    // bucket, so ECE = mean |correct - confidence| = 3.0 / 6 = 0.5.
+    // Weighted kappa over [0,0],[0,0],[1,1],[1,2],[2,2],[3,3] with
+    // maxGrade 3 = 19/22 (hand-computed, see the task report).
+    const specs = [
+      { title: "Metric Widget A", expected: 0, model: 0, confidence: 0.2 },
+      { title: "Metric Widget B", expected: 0, model: 0, confidence: 0.3 },
+      { title: "Metric Widget C", expected: 1, model: 1, confidence: 0.4 },
+      { title: "Metric Widget D", expected: 1, model: 2, confidence: 0.6 },
+      { title: "Metric Widget E", expected: 2, model: 2, confidence: 0.8 },
+      { title: "Metric Widget F", expected: 3, model: 3, confidence: 0.9 },
+    ];
+    const seeded: Array<{
+      taskId: string;
+      title: string;
+      expected: number;
+      model: number;
+      confidence: number;
+    }> = [];
+    for (const spec of specs) {
+      const { taskId } = await seedGoldenTask(projectId, queryId, {
+        grade: spec.expected,
+        title: spec.title,
+      });
+      seeded.push({ taskId, ...spec });
+    }
+    const runId = await seedRun(projectId, cid);
+    for (const task of seeded) {
+      await seedItem(runId, task.taskId, { expectedGrade: task.expected });
+    }
+    stubLlmFetch(({ content }) => {
+      const task = seeded.find((t) => content.includes(t.title));
+      if (!task) throw new Error(`unexpected prompt: ${content}`);
+      return {
+        grade: task.model,
+        reason: `graded ${task.title}`,
+        confidence: task.confidence,
+      };
+    });
+
+    await handleLlmBatch(
+      env as Env,
+      mockBatch(seeded.map((t) => goldenMessage(runId, t.taskId))).batch,
+    );
+
+    const run = await runOf(runId);
+    expect(run.status).toBe("done");
+    expect(run.kappa).toBeCloseTo(19 / 22, 10);
+    expect(run.ece).toBeCloseTo(0.5, 10);
+    expect(run.confidenceGate).toBe(0);
+
+    // The model's confidence is stored per item.
+    const items = await itemsOf(runId);
+    expect(
+      items.map((i) => i.confidence).sort((a, b) => (a ?? -1) - (b ?? -1)),
+    ).toEqual([0.2, 0.3, 0.4, 0.6, 0.8, 0.9]);
+
+    // List: the new run fields are serialized.
+    const list = await api(runsPath(projectId), { cookie: adminCookie });
+    const { runs } = (await list.json()) as {
+      runs: Array<Record<string, unknown>>;
+    };
+    const row = runs.find((r) => r.id === runId)!;
+    expect(row).toMatchObject({ confidence_gate: 0 });
+    expect(row.kappa).toBeCloseTo(19 / 22, 10);
+    expect(row.ece).toBeCloseTo(0.5, 10);
+
+    // Detail: per-grade accuracy alongside the run fields.
+    const detail = await api(`${runsPath(projectId)}/${runId}`, {
+      cookie: adminCookie,
+    });
+    expect(detail.status).toBe(200);
+    const body = (await detail.json()) as {
+      run: Record<string, unknown>;
+      per_grade: unknown[];
+    };
+    expect(body.run).toMatchObject({
+      id: runId,
+      status: "done",
+      confidence_gate: 0,
+    });
+    expect(body.run.kappa).toBeCloseTo(19 / 22, 10);
+    expect(body.run.ece).toBeCloseTo(0.5, 10);
+    expect(body.per_grade).toEqual([
+      { grade: 0, total: 2, correct: 2, accuracy: 1 },
+      { grade: 1, total: 2, correct: 1, accuracy: 0.5 },
+      { grade: 2, total: 1, correct: 1, accuracy: 1 },
+      { grade: 3, total: 1, correct: 1, accuracy: 1 },
+    ]);
+  });
+
+  it("passes the confidence gate when ECE is under the threshold", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    // Five answers at confidence 0.1 with one correct: bucket accuracy 0.2
+    // vs mean confidence 0.1 → ECE 0.1, which passes the 0.15 gate.
+    const models = [2, 3, 3, 3, 3];
+    const seeded: Array<{ taskId: string; title: string; model: number }> = [];
+    for (let i = 0; i < models.length; i++) {
+      const title = `Gate Widget ${i}`;
+      const { taskId } = await seedGoldenTask(projectId, queryId, {
+        grade: 2,
+        title,
+      });
+      seeded.push({ taskId, title, model: models[i] });
+    }
+    const runId = await seedRun(projectId, cid);
+    for (const task of seeded) {
+      await seedItem(runId, task.taskId, { expectedGrade: 2 });
+    }
+    stubLlmFetch(({ content }) => {
+      const task = seeded.find((t) => content.includes(t.title));
+      if (!task) throw new Error(`unexpected prompt: ${content}`);
+      return { grade: task.model, reason: "gate", confidence: 0.1 };
+    });
+
+    await handleLlmBatch(
+      env as Env,
+      mockBatch(seeded.map((t) => goldenMessage(runId, t.taskId))).batch,
+    );
+
+    const run = await runOf(runId);
+    expect(run.status).toBe("done");
+    expect(run.ece).toBeCloseTo(0.1, 10);
+    expect(run.confidenceGate).toBe(1);
+  });
+
+  it("leaves ECE and the gate null for legacy items without confidence", async () => {
+    const { projectId, queryId } = await seedProject();
+    const cid = await makeLlmConfig(projectId);
+    const expected = [0, 1, 2, 3, 2, 1];
+    const seeded: Array<{ taskId: string }> = [];
+    for (let i = 0; i < expected.length; i++) {
+      const { taskId } = await seedGoldenTask(projectId, queryId, {
+        grade: expected[i],
+        title: `Legacy Widget ${i}`,
+      });
+      seeded.push({ taskId });
+    }
+    const runId = await seedRun(projectId, cid);
+    for (let i = 0; i < seeded.length; i++) {
+      await seedItem(runId, seeded[i].taskId, {
+        status: "done",
+        expectedGrade: expected[i],
+      });
+    }
+
+    // A redelivered terminal item re-attempts run finalization without an
+    // LLM call — the old run still completes, just without confidence data.
+    await handleLlmBatch(
+      env as Env,
+      mockBatch([goldenMessage(runId, seeded[0].taskId)]).batch,
+    );
+
+    const run = await runOf(runId);
+    expect(run.status).toBe("done");
+    expect(run.kappa).not.toBeNull();
+    expect(run.ece).toBeNull();
+    expect(run.confidenceGate).toBeNull();
   });
 });

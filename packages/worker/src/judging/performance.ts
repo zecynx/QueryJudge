@@ -15,6 +15,10 @@ import {
   resampleRecords,
   users,
 } from "../db/schema";
+import {
+  collectLlmOverturnedSubjects,
+  latestArbitrationVerdicts,
+} from "./breaker";
 import { resolvePairFinal, type JudgmentRow } from "./metrics";
 
 /**
@@ -210,7 +214,7 @@ export async function computePerformance(
   const humanVotes: { judgeId: string; pairId: string; grade: number; createdAt: Date }[] = [];
   const llmVotes: { configId: string; pairId: string; grade: number; createdAt: Date }[] = [];
   const humanGradesByPair = new Map<string, number[]>();
-  const latestArbitration = new Map<string, { grade: number; createdAt: Date; id: string }>();
+  const latestArbitration = latestArbitrationVerdicts(judgmentRows);
   for (const row of judgmentRows) {
     const list = judgmentsByPair.get(row.pairId);
     const judgmentRow: JudgmentRow = {
@@ -239,15 +243,6 @@ export async function computePerformance(
         grade: row.grade,
         createdAt: row.createdAt,
       });
-    } else if (row.source === "arbitration") {
-      const current = latestArbitration.get(row.pairId);
-      if (!current || byRecency(row, current) < 0) {
-        latestArbitration.set(row.pairId, {
-          grade: row.grade,
-          createdAt: row.createdAt,
-          id: row.id,
-        });
-      }
     }
   }
 
@@ -461,16 +456,14 @@ export async function computePerformance(
       if (!subjectByPair.has(v.pairId)) subjectByPair.set(v.pairId, { grade: v.grade });
     }
 
-    let overturnedDen = 0;
-    let overturnedNum = 0;
+    const overturnedSubjects = collectLlmOverturnedSubjects(votes, latestArbitration);
+    const overturnedDen = overturnedSubjects.length;
+    const overturnedNum = overturnedSubjects.filter(
+      (s) => s.arbitration.grade !== s.grade,
+    ).length;
     let finalDen = 0;
     let finalNum = 0;
     for (const [pairId, vote] of subjectByPair) {
-      const arbitration = latestArbitration.get(pairId);
-      if (arbitration) {
-        overturnedDen++;
-        if (arbitration.grade !== vote.grade) overturnedNum++;
-      }
       if (pairById.get(pairId)?.status === "finalized") {
         // Same derivation as the metrics endpoints (shared helper); a
         // finalized pair always resolves, but a corrupt miss is excluded

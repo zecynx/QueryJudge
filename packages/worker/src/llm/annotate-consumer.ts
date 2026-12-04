@@ -22,17 +22,20 @@
 //      are handed back to the queue via message.retry().
 //   4. On success the vote is written with a conditional INSERT … SELECT
 //      (only while the pair is still pending/rating and no llm vote from
-//      this config exists), the job is marked success, and the shared
-//      resolvePairVotes + syncRoundStatus run — the same convergence the
-//      human submit path uses.
+//      this config exists). A cascade primary then writes its durable routing
+//      and any secondary job BEFORE success is marked; other modes keep the
+//      original ordering. Finally resolvePairVotes + syncRoundStatus run —
+//      the same convergence the human submit path uses.
 //
 // Golden messages `{ kind: 'golden', run_id, golden_task_id }` (Task 8)
 // score one calibration item: the golden task's query text plus the
 // project's LATEST product snapshot feed the same provider path as pairs
-// (decrypt / dual provider / error classification). A terminal item is
-// acked without a second LLM call — but the (idempotent) run finalization
-// is re-attempted so a crash between the item write and the run update
-// cannot strand the run in 'running'. Business failures (LLM errors,
+// (decrypt / dual provider / error classification). The model's confidence
+// is stored on the item. A terminal item is acked without a second LLM call —
+// but the (idempotent) run finalization is re-attempted so a crash between
+// the item write and the run update cannot strand the run in 'running'.
+// Finalization stores the run's weighted kappa, ECE and confidence gate
+// (M9), computed over the terminal items. Business failures (LLM errors,
 // disabled config, missing snapshot/task) mark the item failed with
 // attempts+1; the run flips to done once no pending items remain (guarded
 // UPDATE — concurrent finalizers are no-ops). Unknown messages and
@@ -62,17 +65,35 @@ import {
 } from "../db/schema";
 import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
+import { weightedCohensKappa } from "../judging/kappa";
 import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
-import type { LlmPairMessageBody } from "./enqueue";
+import { computeEce, CONFIDENCE_GATE_MAX_ECE } from "./calibration-metrics";
+import {
+  parseRoundJudging,
+  type LlmPairMessageBody,
+  type RoundJudging,
+} from "./enqueue";
 import {
   annotateWithOpenAI,
   annotateWithWorkersAI,
   LlmError,
 } from "./provider";
 import { buildAnnotateVars, renderPrompt } from "./prompt";
+import { routeCascadePrimaryVote } from "./routing";
 
 type Db = ReturnType<typeof createDb>;
+
+interface PairAnnotationResult {
+  grade: number;
+  reason: string;
+  confidence: number | null;
+  cascade: {
+    judging: RoundJudging;
+    projectId: string;
+    category: string | null;
+  } | null;
+}
 
 /** Schema-level retry policy (see llm_jobs in db/schema-judging.ts): a job
  *  whose attempts reach the cap is permanently failed — the consumer refuses
@@ -186,7 +207,7 @@ async function callProvider(
   prompt: string,
   maxGrade: number,
   model = config.model,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   // model/prompt come from the job/run snapshot. endpoint/api_key/provider
   // deliberately remain live: credentials are never copied into queued work.
   if (config.provider === "workers_ai") {
@@ -222,7 +243,7 @@ async function annotatePair(
   db: Db,
   env: Env,
   job: typeof llmJobs.$inferSelect,
-): Promise<{ grade: number; reason: string } | null> {
+): Promise<PairAnnotationResult | null> {
   const configRows = await db
     .select()
     .from(llmConfigs)
@@ -241,6 +262,7 @@ async function annotatePair(
       snapshot: productSnapshots,
       query: queries,
       project: projects,
+      roundConfig: evalRounds.config,
     })
     .from(pairs)
     .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
@@ -295,11 +317,11 @@ async function annotatePair(
   // this in-flight provider result ineligible, so it cannot add a late vote.
   // The guard observes the same pre-transition state as the insert.
   // Column list is explicit (id, pair_id, assignment_id, source, grade,
-  // reason, judge_id, llm_config_id, created_at) — llm votes carry no
-  // assignment/judge.
+  // reason, confidence, judge_id, llm_config_id, created_at) — llm votes
+  // carry no assignment/judge. Missing model confidence remains NULL.
   await db.run(sql`
-    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, judge_id, llm_config_id, created_at)
-    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, NULL, ${job.llmConfigId}, unixepoch()
+    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, confidence, judge_id, llm_config_id, created_at)
+    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, ${result.confidence}, NULL, ${job.llmConfigId}, unixepoch()
     FROM "pairs"
     WHERE id = ${job.pairId} AND status IN ('pending', 'rating')
       AND NOT EXISTS (
@@ -313,13 +335,27 @@ async function annotatePair(
           AND status = 'pending' AND attempts = ${job.attempts}
       )
   `);
-  return result;
+  const judging = parseRoundJudging(ctx.roundConfig);
+  const isCascadePrimary =
+    judging.mode === "llm_cascade" &&
+    job.llmConfigId === judging.llm_config_ids[0];
+  return {
+    ...result,
+    cascade: isCascadePrimary
+      ? {
+          judging,
+          projectId: ctx.project.id,
+          category: ctx.snapshot.category,
+        }
+      : null,
+  };
 }
 
 async function processPairMessage(
   env: Env,
   db: Db,
   body: LlmPairMessageBody,
+  knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<void> {
   const jobRows = await db
     .select()
@@ -360,7 +396,7 @@ async function processPairMessage(
 
   // Phase 1: the annotation work. Business failures (LLM call errors,
   // disabled config, missing data) are caught and recorded on the job row.
-  let vote: { grade: number; reason: string } | null = null;
+  let vote: PairAnnotationResult | null = null;
   let failure: string | null = null;
   try {
     vote = await annotatePair(db, env, job);
@@ -382,9 +418,20 @@ async function processPairMessage(
     await markJob(db, job.id, "failed", attempts, failure, job.attempts);
     return;
   }
-  // The job is marked success BEFORE the resolution runs: if the resolution
-  // then fails systemically, redelivery sees a success job and re-attempts
-  // only the (idempotent) resolution — never a second LLM call.
+  // Cascade primary routing is part of the success commit: the stored vote
+  // drives an idempotent routing row and any secondary job BEFORE success is
+  // marked. Other modes retain the original success-then-resolution ordering.
+  if (vote?.cascade) {
+    await routeCascadePrimaryVote(
+      db,
+      env,
+      job,
+      vote.cascade,
+      knownCategoriesCache,
+    );
+  }
+  // If resolution then fails systemically, redelivery sees a success job and
+  // re-attempts only the idempotent resolution — never a second LLM call.
   await markJob(db, job.id, "success", attempts, null, job.attempts);
   if (vote === null) return; // pair already resolved — nothing to converge
   const resolution = await resolvePairVotes(db, job.pairId);
@@ -404,7 +451,7 @@ async function annotateGoldenItem(
   config: typeof llmConfigs.$inferSelect,
   run: typeof llmCalibrationRuns.$inferSelect,
   item: typeof llmCalibrationItems.$inferSelect,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   // A config retired between enqueue and consumption is a business failure
   // (same semantics as the pair branch), never a crash.
   if (config.enabled !== 1) {
@@ -464,9 +511,10 @@ async function annotateGoldenItem(
   return callProvider(env, config, prompt, levels - 1, run.model);
 }
 
-/** Flips the run to done once no pending items remain. The status guard
- *  makes the update idempotent: redelivered messages and concurrent batch
- *  items re-running this check are no-ops. */
+/** Flips the run to done once no pending items remain and stores the run's
+ *  calibration summary. The status guard makes the update idempotent:
+ *  redelivered messages and concurrent batch items re-running this check are
+ *  no-ops, and the derived metrics are deterministic over the same items. */
 async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
   const pending = await db
     .select({ id: llmCalibrationItems.id })
@@ -479,9 +527,52 @@ async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
     )
     .limit(1);
   if (pending.length > 0) return;
+
+  // maxGrade follows the project's grading scale (levels - 1). The join also
+  // confirms the run still exists; a hand-deleted project leaves the run
+  // untouched rather than storing metrics against a guessed scale.
+  const contextRows = await db
+    .select({ gradingConfig: projects.gradingConfig })
+    .from(llmCalibrationRuns)
+    .innerJoin(projects, eq(llmCalibrationRuns.projectId, projects.id))
+    .where(eq(llmCalibrationRuns.id, runId))
+    .limit(1);
+  const context = contextRows[0];
+  if (!context) return;
+
+  const items = await db
+    .select({
+      expectedGrade: llmCalibrationItems.expectedGrade,
+      llmGrade: llmCalibrationItems.llmGrade,
+      correct: llmCalibrationItems.correct,
+      confidence: llmCalibrationItems.confidence,
+    })
+    .from(llmCalibrationItems)
+    .where(eq(llmCalibrationItems.runId, runId));
+
+  const pairs: Array<[number, number]> = [];
+  for (const item of items) {
+    if (item.llmGrade !== null) {
+      pairs.push([item.expectedGrade, item.llmGrade]);
+    }
+  }
+  const maxGrade = parseLevels(context.gradingConfig) - 1;
+  const kappa = weightedCohensKappa(pairs, maxGrade);
+  const ece = computeEce(items);
+  // No confidence coverage → no gate verdict. Otherwise the gate is 1 only
+  // when the calibration error is within the threshold.
+  const confidenceGate =
+    ece === null ? null : ece <= CONFIDENCE_GATE_MAX_ECE ? 1 : 0;
+
   await db
     .update(llmCalibrationRuns)
-    .set({ status: "done", updatedAt: new Date() })
+    .set({
+      status: "done",
+      kappa,
+      ece,
+      confidenceGate,
+      updatedAt: new Date(),
+    })
     .where(
       and(
         eq(llmCalibrationRuns.id, runId),
@@ -543,7 +634,11 @@ async function processGoldenMessage(
   }
 
   const attempts = item.attempts + 1;
-  let result: { grade: number; reason: string } | null = null;
+  let result: {
+    grade: number;
+    reason: string;
+    confidence: number | null;
+  } | null = null;
   let failure: string | null = null;
   try {
     result = await annotateGoldenItem(db, env, config, run, item);
@@ -574,6 +669,7 @@ async function processGoldenMessage(
         llmGrade: result.grade,
         correct: result.grade === item.expectedGrade ? 1 : 0,
         reason: result.reason,
+        confidence: result.confidence,
         error: null,
         updatedAt: new Date(),
       })
@@ -586,10 +682,16 @@ async function processMessage(
   env: Env,
   db: Db,
   body: LlmMessageBody,
+  knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<void> {
   const kind = (body as { kind?: unknown }).kind;
   if (kind === "pair") {
-    await processPairMessage(env, db, body as LlmPairMessageBody);
+    await processPairMessage(
+      env,
+      db,
+      body as LlmPairMessageBody,
+      knownCategoriesCache,
+    );
     return;
   }
   if (kind === "golden") {
@@ -614,9 +716,12 @@ export async function handleLlmBatch(
   batch: LlmBatch,
 ): Promise<void> {
   const db = createDb(env);
+  // Historical categories are immutable for the duration of this batch. Cache
+  // their in-flight load per (project, round), shared only by these messages.
+  const knownCategoriesCache = new Map<string, Promise<ReadonlySet<string>>>();
   for (const message of batch.messages) {
     try {
-      await processMessage(env, db, message.body);
+      await processMessage(env, db, message.body, knownCategoriesCache);
     } catch (error) {
       // processMessage catches its own business failures; anything reaching
       // this guard is systemic (e.g. D1 unavailable inside markJob or the

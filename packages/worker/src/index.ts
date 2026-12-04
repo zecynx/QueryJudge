@@ -34,6 +34,7 @@ import queriesRoutes from "./routes/queries";
 import querySetsRoutes from "./routes/query-sets";
 import resampleRoutes from "./routes/resample";
 import roundsRoutes from "./routes/rounds";
+import routingReportRoutes from "./routes/routing-report";
 import searchSourcesRoutes, {
   templatesApp as searchSourceTemplatesRoutes,
 } from "./routes/search-sources";
@@ -101,6 +102,7 @@ app.route("/api/projects/:id/llm-configs", llmConfigsRoutes);
 app.route("/api/projects/:id/llm-calibrations", llmCalibrationsRoutes);
 app.route("/api", roundsRoutes);
 app.route("/api", qcRoutes);
+app.route("/api", routingReportRoutes);
 app.route("/api", metricsRoutes);
 app.route("/api", performanceRoutes);
 app.route("/api", resampleRoutes);
