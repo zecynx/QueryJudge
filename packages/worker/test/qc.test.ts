@@ -11,6 +11,7 @@ import {
   goldenResults,
   goldenTasks,
   judgments,
+  llmCascadeRoutings,
   memberships,
   pairs,
   productSnapshots,
@@ -490,6 +491,8 @@ describe("GET /api/rounds/:id/qc", () => {
         "golden",
         "suspendedRaters",
         "alerts",
+        "llm",
+        "cascade",
       ].sort(),
     );
 
@@ -498,6 +501,8 @@ describe("GET /api/rounds/:id/qc", () => {
     expect(body.agreementRate).toBe(0.6);
     expect(body.kappa as number).toBeCloseTo(0.375, 4);
     expect(body.kappaThresholdBreached).toBe(true);
+    expect(body.llm).toBeNull();
+    expect(body.cascade).toBeNull();
 
     expect(body.golden).toEqual({
       served: 14,
@@ -548,6 +553,8 @@ describe("GET /api/rounds/:id/qc", () => {
       golden: { served: 0, correct: 0, accuracy: null },
       suspendedRaters: [],
       alerts: [],
+      llm: null,
+      cascade: null,
     });
   });
 
@@ -657,5 +664,172 @@ describe("GET /api/rounds/:id/qc", () => {
       correct: 0,
       accuracy: null,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M9: LLM-LLM agreement and cascade single/two-vote counts
+// ---------------------------------------------------------------------------
+
+async function addLlmVote(
+  pairId: string,
+  grade: number,
+  createdAt: Date,
+): Promise<void> {
+  await db.insert(judgments).values({
+    id: crypto.randomUUID(),
+    pairId,
+    assignmentId: null,
+    source: "llm",
+    grade,
+    confidence: 0.5,
+    judgeId: null,
+    llmConfigId: null,
+    createdAt,
+  });
+}
+
+async function setRoundJudging(
+  roundId: string,
+  mode: "human" | "human_llm" | "llm_panel" | "llm_cascade",
+  llmConfigIds: string[] = [],
+): Promise<void> {
+  await db
+    .update(evalRounds)
+    .set({ config: JSON.stringify({ judging: { mode, llm_config_ids: llmConfigIds } }) })
+    .where(eq(evalRounds.id, roundId));
+}
+
+async function addCascadeRouting(
+  pairId: string,
+  roundId: string,
+  decision: "finalize_single" | "escalate",
+  note: string | null = null,
+): Promise<void> {
+  await db.insert(llmCascadeRoutings).values({
+    id: crypto.randomUUID(),
+    pairId,
+    roundId,
+    decision,
+    triggers: JSON.stringify([]),
+    secondaryJobId: decision === "escalate" ? crypto.randomUUID() : null,
+    note,
+  });
+}
+
+describe("GET /api/rounds/:id/qc — LLM and cascade extensions", () => {
+  it("reports LLM-LLM agreement and kappa for an llm_panel round", async () => {
+    const ctx = await makeProject("qc-llm-panel");
+    const roundId = await makeRound(ctx.projectId, "llm-panel", at(0));
+    await setRoundJudging(roundId, "llm_panel", ["judge"]);
+
+    const specs: Array<[number, number]> = [
+      [1, 2],
+      [2, 1],
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ];
+    let rank = 1;
+    for (const [a, b] of specs) {
+      const pairId = await makePair(
+        ctx.projectId,
+        roundId,
+        ctx.queryId,
+        `llm-panel-p${rank}`,
+        rank,
+      );
+      await addLlmVote(pairId, a, at(rank));
+      await addLlmVote(pairId, b, at(rank + 1));
+      rank++;
+    }
+
+    const res = await fetchQc(roundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<Record<string, unknown>>();
+
+    // Existing human-only metrics stay untouched.
+    expect(body.totalJudged).toBe(0);
+    expect(body.agreed).toBe(0);
+    expect(body.agreementRate).toBeNull();
+    expect(body.kappa).toBeNull();
+    expect(body.cascade).toBeNull();
+
+    expect(body.llm).toEqual({
+      pairs: 5,
+      agreementRate: 0.6,
+      kappa: expect.any(Number),
+    });
+    expect((body.llm as { kappa: number }).kappa).toBeCloseTo(0.375, 4);
+  });
+
+  it("reports cascade single/two-vote counts and LLM metrics on a cascade round", async () => {
+    const ctx = await makeProject("qc-cascade-counts");
+    const roundId = await makeRound(ctx.projectId, "cascade-counts", at(0));
+    await setRoundJudging(roundId, "llm_cascade", ["primary", "secondary"]);
+
+    const single1 = await makePair(
+      ctx.projectId,
+      roundId,
+      ctx.queryId,
+      "cascade-s1",
+      1,
+    );
+    await addCascadeRouting(single1, roundId, "finalize_single");
+    await addLlmVote(single1, 1, at(1));
+
+    const single2 = await makePair(
+      ctx.projectId,
+      roundId,
+      ctx.queryId,
+      "cascade-s2",
+      2,
+    );
+    await addCascadeRouting(single2, roundId, "finalize_single");
+
+    const escalated = await makePair(
+      ctx.projectId,
+      roundId,
+      ctx.queryId,
+      "cascade-e1",
+      3,
+    );
+    await addCascadeRouting(escalated, roundId, "escalate");
+    await addLlmVote(escalated, 2, at(2));
+    await addLlmVote(escalated, 2, at(3));
+
+    const unavailable = await makePair(
+      ctx.projectId,
+      roundId,
+      ctx.queryId,
+      "cascade-u1",
+      4,
+    );
+    await addCascadeRouting(
+      unavailable,
+      roundId,
+      "finalize_single",
+      "secondary_unavailable",
+    );
+
+    const res = await fetchQc(roundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<Record<string, unknown>>();
+
+    expect(body.totalJudged).toBe(0);
+    expect(body.cascade).toEqual({ singleVote: 3, twoVote: 1 });
+    expect(body.llm).toEqual({
+      pairs: 1,
+      agreementRate: 1,
+      kappa: null,
+    });
+  });
+
+  it("keeps both new fields null for a human round", async () => {
+    const res = await fetchQc(mainRoundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<Record<string, unknown>>();
+    expect(body.llm).toBeNull();
+    expect(body.cascade).toBeNull();
   });
 });

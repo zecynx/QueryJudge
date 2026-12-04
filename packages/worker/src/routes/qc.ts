@@ -7,6 +7,7 @@ import {
   goldenResults,
   goldenTasks,
   judgments,
+  llmCascadeRoutings,
   pairs,
   projects,
   raterQualifications,
@@ -18,6 +19,7 @@ import {
   type BreakerConfig,
 } from "../judging/breaker";
 import { cohensKappa } from "../judging/kappa";
+import { parseRoundJudging } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -89,6 +91,64 @@ async function doubleJudgedGradePairs(
     }
   }
   return out;
+}
+
+/**
+ * LLM ballots of the round's pairs: pairs with two source='llm' judgments,
+ * ordered by created_at/id (there is no assignment to order LLM votes by).
+ * Complies with the same two-vote contract as the human helper; a pair with
+ * a single LLM vote (single-vote cascade finalization) never counts.
+ */
+async function llmGradePairs(
+  db: Db,
+  roundId: string,
+): Promise<Array<[number, number]>> {
+  const rows = await db
+    .select({ pairId: judgments.pairId, grade: judgments.grade })
+    .from(judgments)
+    .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+    .where(and(eq(pairs.roundId, roundId), eq(judgments.source, "llm")))
+    .orderBy(asc(judgments.createdAt), asc(judgments.id));
+
+  const gradesByPair = new Map<string, number[]>();
+  for (const row of rows) {
+    const list = gradesByPair.get(row.pairId);
+    if (list) {
+      list.push(row.grade);
+    } else {
+      gradesByPair.set(row.pairId, [row.grade]);
+    }
+  }
+  const out: Array<[number, number]> = [];
+  for (const grades of gradesByPair.values()) {
+    if (grades.length >= 2) {
+      out.push([grades[0], grades[1]]);
+    }
+  }
+  return out;
+}
+
+/** Cascade pair counts from the durable routing rows: single-vote decisions
+ * (including secondary-unavailable downgrades) vs. pairs routed to a second
+ * vote. */
+async function cascadeVoteCounts(
+  db: Db,
+  roundId: string,
+): Promise<{ singleVote: number; twoVote: number }> {
+  const rows = await db
+    .select({ decision: llmCascadeRoutings.decision })
+    .from(llmCascadeRoutings)
+    .where(eq(llmCascadeRoutings.roundId, roundId));
+  let singleVote = 0;
+  let twoVote = 0;
+  for (const row of rows) {
+    if (row.decision === "finalize_single") {
+      singleVote++;
+    } else {
+      twoVote++;
+    }
+  }
+  return { singleVote, twoVote };
 }
 
 interface SuspendedRow {
@@ -197,6 +257,10 @@ async function deriveAlerts(
  *   Accuracy is null when nothing was served.
  * - suspendedRaters: the project's suspended rater_qualifications rows.
  * - alerts: derived breaker trigger events (see deriveAlerts).
+ * - llm: LLM-LLM agreement/κ over pairs holding two source='llm' votes
+ *   (null when no pair qualifies); the human metrics above are untouched.
+ * - cascade: single/two-vote pair counts from llm_cascade_routings for an
+ *   llm_cascade round (null for every other mode).
  */
 app.get(
   "/rounds/:id/qc",
@@ -260,6 +324,22 @@ app.get(
     }));
     const alerts = await deriveAlerts(db, round.projectId, qc.breaker, suspendedRows);
 
+    const llmGradePairsForRound = await llmGradePairs(db, roundId);
+    const llm =
+      llmGradePairsForRound.length === 0
+        ? null
+        : {
+            pairs: llmGradePairsForRound.length,
+            agreementRate:
+              llmGradePairsForRound.filter(([a, b]) => a === b).length /
+              llmGradePairsForRound.length,
+            kappa: cohensKappa(llmGradePairsForRound),
+          };
+    const cascade =
+      parseRoundJudging(round.config).mode === "llm_cascade"
+        ? await cascadeVoteCounts(db, roundId)
+        : null;
+
     return c.json({
       totalJudged,
       agreed,
@@ -269,6 +349,8 @@ app.get(
       golden: { served, correct, accuracy },
       suspendedRaters,
       alerts,
+      llm,
+      cascade,
     });
   },
 );
