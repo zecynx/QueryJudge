@@ -50,6 +50,7 @@ let otherTenantId = "";
 let mixedRoundId = "";
 let zeroRoundId = "";
 let allSingleRoundId = "";
+let midEscalationRoundId = "";
 let humanRoundId = "";
 let panelRoundId = "";
 
@@ -268,6 +269,18 @@ beforeAll(async () => {
   await addRouting(s1, allSingleRoundId, "finalize_single", []);
   await addLlmVote(s1, 2, at(1));
 
+  // --- Mid-escalation: triggered, but the secondary ballot has not landed.
+  const mid = await makeProject("routing-mid-escalation");
+  midEscalationRoundId = await makeRound(mid.projectId, "mid-escalation", CASCADE_CONFIG);
+  const pendingSecondary = await makePair(
+    mid.projectId,
+    midEscalationRoundId,
+    mid.queryId,
+    1,
+  );
+  await addRouting(pendingSecondary, midEscalationRoundId, "escalate", ["confidence"]);
+  await addLlmVote(pendingSecondary, 2, at(1));
+
   // --- Non-cascade rounds -------------------------------------------------
   const human = await makeProject("routing-human");
   humanRoundId = await makeRound(human.projectId, "human", HUMAN_CONFIG);
@@ -346,6 +359,19 @@ describe("GET /api/rounds/:id/routing-report", () => {
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({ error: "not_cascade_round" });
     }
+  });
+
+  it("does not count an in-flight escalation as a two-vote finalization", async () => {
+    const res = await fetchReport(midEscalationRoundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<Record<string, unknown>>();
+    expect(body).toMatchObject({
+      total_pairs: 1,
+      single_vote: 0,
+      escalated: 1,
+      two_vote: 0,
+      second_vote_agreement_rate: null,
+    });
   });
 
   it("returns null rates and token savings for a cascade round with no pairs", async () => {

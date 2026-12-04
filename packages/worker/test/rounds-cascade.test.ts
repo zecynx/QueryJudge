@@ -209,6 +209,48 @@ describe("llm_cascade round creation", () => {
     expect(rounds.some((r) => r.name === "Bad Cascade")).toBe(false);
   });
 
+  it("omits judging and routing metadata from a rater's round serialization", async () => {
+    const primary = await makeLlmConfig({ name: "blind-primary" });
+    const secondary = await makeLlmConfig({ name: "blind-secondary" });
+    const created = await createRound({
+      name: "Cascade Rater Blind",
+      judging: {
+        mode: "llm_cascade",
+        llm_config_ids: [primary, secondary],
+        routing: { confidence_threshold: 0.75, audit_ratio: 0.2 },
+      },
+    });
+    expect(created.status).toBe(201);
+    const roundId = ((await created.json()) as { round: { id: string } }).round.id;
+    const raterId = crypto.randomUUID();
+    await db.insert(users).values({
+      id: raterId,
+      tenantId,
+      email: "cascade-rater@example.com",
+      name: "Cascade Rater",
+      passwordHash: "unused",
+    });
+    await db.insert(memberships).values({
+      id: crypto.randomUUID(),
+      userId: raterId,
+      tenantId,
+      role: "rater",
+    });
+    const token = await createSession(env.SESSIONS, { userId: raterId, tenantId });
+
+    const res = await SELF.fetch(`${BASE}/api/projects/${projectId}/rounds`, {
+      headers: { cookie: `re_session=${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      rounds: Array<Record<string, unknown>>;
+    };
+    const round = body.rounds.find((row) => row.id === roundId);
+    expect(round).toBeDefined();
+    expect(round).not.toHaveProperty("judging");
+    expect(round).not.toHaveProperty("routing");
+  });
+
   it("rejects cascade routing values out of zod range", async () => {
     const primary = await makeLlmConfig({ name: "r-primary" });
     const secondary = await makeLlmConfig({ name: "r-secondary" });

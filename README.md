@@ -183,7 +183,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 - `openai_compatible`：`endpoint` 填 **base URL**（如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1`），调用时自动去尾斜杠拼 `/chat/completions`；`model` 示例 `gpt-4o-mini` / `deepseek-chat` / `qwen-plus`；`api_key` 可选（无鉴权的自建网关可留空）；请求 30s 超时
 - `workers_ai`：**零配置**（无需 endpoint/api_key，走 wrangler.toml `[ai]` 绑定）；`model` 填 Workers AI 模型名（如 `@cf/meta/llama-3.1-8b-instruct`）
 - `api_key` 复用凭证加密体系（AES-256-GCM 落库、响应恒脱敏、缺 `CREDENTIAL_KEY` 时写入 503 fail-closed）；PATCH 省略/置空保留旧密文、提供新值重加密——**单向门：已存 key 不可清除只能覆盖**；被判定 / llm_jobs / 校准 run / 未完结轮次引用的配置删除 409 `config_in_use`——退休用 `enabled=false`
-- **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>"}`；解析容忍 markdown fence 与前后散文，非法输出一律 `invalid_response`，不写脏票
+- **输出契约**：模型须只输出 `{"grade": <0..max_grade 整数>, "reason": "<一句话>", "confidence": <可选，0..1 小数>}`；`confidence` 缺省记为 null，存在时必须是范围内的 JSON number。解析容忍 markdown fence 与前后散文，非法输出（含非法 confidence）一律 `invalid_response`，不写脏票
 
 **Prompt 模板**：配置级 `prompt_template`（留空用系统默认中文模板），PATCH 修改自动 `prompt_version+1`（改其他字段不动版本）；`llm_jobs` 与校准 run 均快照当时的 prompt_version / model / prompt_template——历史票与校准结果可按版本回溯，**在途消费不受后续 PATCH 影响**。变量表：
 
@@ -195,7 +195,9 @@ query,product_id,title,category,image_url,price,rank,attrs
 | `{{grading}}` | 按项目 levels（2–5）生成的中文评分量表（如 4 级："0=无关, 1=边缘相关, 2=相关, 3=完全相关"） |
 | `{{max_grade}}` | levels−1（grade 上限，0 起） |
 
-**校准工作流（选型）**：建黄金题库 → `POST .../llm-configs/:cid/calibrations` 各候选模型各跑一轮（每 active 黄金题一项，经 LLM 队列消费）→ `GET /api/projects/:id/llm-calibrations[/:rid]` 对比各 run 的 accuracy 与错题明细选型 → 再以选中配置建 human_llm / llm_panel 轮次。
+**校准工作流（选型）**：建黄金题库 → `POST .../llm-configs/:cid/calibrations` 各候选模型各跑一轮（每 active 黄金题一项，经 LLM 队列消费）→ `GET /api/projects/:id/llm-calibrations[/:rid]` 对比各 run 的 accuracy、weighted κ、ECE 与错题明细选型 → 再以选中配置建 human_llm / llm_panel / llm_cascade 轮次。ECE 按 confidence 十桶计算（覆盖率 <50% 时为 null）；ECE ≤0.15 时 `confidence_gate=1`，超标为 0，无数据为 null。级联置信度触发只认当前 model + prompt_version 的**最新 done run** 且门禁为 1，缺失、过期或失败均 fail-closed。
+
+**级联路由（llm_cascade）**：主力模型先评全部 pair；命中低置信度（受上述校准门禁约束）、重点/新类目或确定性审计抽样的 pair 升级给兜底模型复评，其余凭主力单票定稿。双票一致自动定稿、分歧进人工仲裁；每 pair 的决策、触发器与 confidence 快照写入 `llm_cascade_routings` 供报表和导出回溯。兜底配置不可用时记录 `secondary_unavailable` 并降级为单票定稿，不阻塞轮次。
 
 完整语义（两票汇合、队列拓扑、retry/fallback、覆盖率五桶）见 [功能详解 · M7](#m7-功能清单)。
 

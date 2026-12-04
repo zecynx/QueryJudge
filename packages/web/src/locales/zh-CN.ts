@@ -159,7 +159,7 @@ export default {
         retry: "重试",
         refresh: "刷新",
         triggerRate: "触发率",
-        triggerRateDetail: "{escalated} / {total} 对触发兜底复评",
+        triggerRateDetail: "已升级复评 {escalated} / {total} 对",
         secondVoteAgreement: "第二票一致率",
         auditDisagreement: "审计流分歧率",
         tokenSavings: "Token 节省",

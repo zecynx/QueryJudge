@@ -63,7 +63,7 @@ function parseTriggers(raw: string | null): RoutingTrigger[] {
  * per-pair decision record:
  * - single_vote: rows decided 'finalize_single' (including escalations
  *   downgraded because the secondary config was unavailable);
- * - two_vote: rows decided 'escalate' (pairs routed to a second vote);
+ * - two_vote: escalated pairs where both LLM votes have actually landed;
  * - escalated: rows whose trigger list is non-empty, i.e. every routing
  *   decision that actually fired a trigger (the downgraded rows included);
  * - triggers: how many rows carry each trigger (a row may carry several);
@@ -118,7 +118,6 @@ app.get(
     ]);
 
     let singleVote = 0;
-    let twoVote = 0;
     let escalated = 0;
     let secondaryUnavailable = 0;
     const triggerCounts = { confidence: 0, slice: 0, audit: 0 };
@@ -128,8 +127,6 @@ app.get(
     for (const row of routingRows) {
       if (row.decision === "finalize_single") {
         singleVote++;
-      } else {
-        twoVote++;
       }
       // An escalate decision always carries triggers by construction; the
       // non-empty check also includes downgraded finalize_single rows.
@@ -186,7 +183,7 @@ app.get(
       mode: judging.mode,
       total_pairs: totalPairs,
       single_vote: singleVote,
-      two_vote: twoVote,
+      two_vote: secondVotePairs,
       escalated,
       triggers: triggerCounts,
       second_vote_agreement_rate:
