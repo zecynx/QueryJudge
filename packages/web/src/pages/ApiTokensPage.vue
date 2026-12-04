@@ -235,14 +235,17 @@ onMounted(load);
         :title="createError"
         :closable="false"
       />
-      <AppForm :model="createForm" label-position="top">
+      <AppForm
+        :model="createForm"
+        label-position="top"
+        @submit.prevent="onCreate"
+      >
         <AppFormItem :label="t('apiTokens.nameLabel')">
           <AppInput
             v-model="createForm.name"
             :placeholder="t('apiTokens.namePlaceholder')"
             :maxlength="64"
             :disabled="creating"
-            @keyup.enter="onCreate"
           />
         </AppFormItem>
       </AppForm>

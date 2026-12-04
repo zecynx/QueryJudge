@@ -151,6 +151,49 @@ describe("API tokens page", () => {
     expect(JSON.parse(String((postCall?.[1] as RequestInit).body))).toEqual({ name: "新 Token" });
   });
 
+  it("creates from the form submit path without a native navigation", async () => {
+    apiMock.mockImplementation((path: string, options?: RequestInit) => {
+      if (path === "/api/tokens" && options?.method === "POST") {
+        return Promise.resolve({
+          id: "t5",
+          name: "表单提交",
+          prefix: "qj_form",
+          token: "qj_form_plaintext",
+          createdAt: "2026-12-03T08:00:00.000Z",
+        });
+      }
+      return Promise.resolve({ tokens: [] });
+    });
+    const el = await mountPage();
+
+    await vi.waitFor(() => expect(el.textContent).toContain("暂无 API Token"));
+    findButton("创建 Token").click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector(".el-dialog form")).not.toBeNull();
+    });
+    const input = document.querySelector(".el-dialog input") as HTMLInputElement;
+    setInput(input, "表单提交");
+    const form = document.querySelector<HTMLFormElement>(".el-dialog form")!;
+    const submitEvent = new Event("submit", { bubbles: true, cancelable: true });
+
+    // A single-text-input form is implicitly submitted by Enter; the page must
+    // cancel that native navigation and route the same event through onCreate.
+    const notCanceled = form.dispatchEvent(submitEvent);
+
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/tokens",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ name: "表单提交" }),
+        }),
+      ),
+    );
+    expect(notCanceled).toBe(false);
+    expect(submitEvent.defaultPrevented).toBe(true);
+  });
+
   it("issues only one POST when create is submitted repeatedly while pending", async () => {
     let resolvePost!: (value: {
       id: string;
