@@ -6,11 +6,13 @@ import {
   arbitrations,
   evalRounds,
   judgments,
+  llmConfigs,
   pairs,
   productSnapshots,
   projects,
   queries,
 } from "../db/schema";
+import { checkLlmBreaker, parseQcConfig } from "../judging/breaker";
 import { finalizePair } from "../judging/finalize";
 import { parseLevels, validateGrade } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
@@ -36,6 +38,7 @@ async function loadPairContext(db: Db, pairId: string, tenantId: string) {
       roundId: evalRounds.id,
       projectId: projects.id,
       gradingConfig: projects.gradingConfig,
+      qcConfig: projects.qcConfig,
     })
     .from(pairs)
     .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
@@ -54,6 +57,8 @@ async function loadVoteJudgments(db: Db, pairId: string) {
       judgeId: judgments.judgeId,
       grade: judgments.grade,
       reason: judgments.reason,
+      source: judgments.source,
+      llmConfigId: judgments.llmConfigId,
     })
     .from(judgments)
     .where(
@@ -263,6 +268,15 @@ app.post(
     const overruled = votes
       .map((j) => j.assignmentId)
       .filter((id): id is string => id !== null);
+    const overturnedLlmConfigIds = [
+      ...new Set(
+        votes.flatMap((vote) =>
+          vote.source === "llm" && vote.llmConfigId !== null && vote.grade !== grade
+            ? [vote.llmConfigId]
+            : [],
+        ),
+      ),
+    ];
 
     const arbitrationId = crypto.randomUUID();
     try {
@@ -313,6 +327,35 @@ app.post(
       entityId: arbitrationId,
       detail: { pair_id: pairId, grade },
     });
+
+    if (overturnedLlmConfigIds.length > 0) {
+      const config = parseQcConfig(ctx.qcConfig).llmBreaker;
+      for (const llmConfigId of overturnedLlmConfigIds) {
+        const verdict = await checkLlmBreaker(db, ctx.projectId, llmConfigId, config);
+        if (!verdict.triggered) continue;
+        if (config.action === "suspend") {
+          await db
+            .update(llmConfigs)
+            .set({ enabled: 0, updatedAt: new Date() })
+            .where(and(eq(llmConfigs.id, llmConfigId), eq(llmConfigs.projectId, ctx.projectId)));
+        }
+        await auditLog(db, {
+          tenantId,
+          projectId: ctx.projectId,
+          userId,
+          action: `llm_breaker.${config.action}`,
+          entity: "llm_config",
+          entityId: llmConfigId,
+          detail: {
+            pair_id: pairId,
+            overturned: verdict.overturned,
+            total: verdict.total,
+            window_size: config.windowSize,
+            max_overturn_rate: config.maxOverturnRate,
+          },
+        });
+      }
+    }
     return c.json({ result: "arbitrated" });
   },
 );

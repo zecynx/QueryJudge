@@ -2,7 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
@@ -12,6 +12,7 @@ import {
   goldLabels,
   goldenTasks,
   judgments,
+  llmCascadeRoutings,
   memberships,
   pairs,
   productSnapshots,
@@ -24,6 +25,7 @@ import {
 } from "../src/db/schema";
 import type { Env } from "../src/env";
 import { parseQcConfig } from "../src/judging/breaker";
+import { syncRoundStatus } from "../src/judging/round-status";
 import { qualifyRater } from "./helpers";
 
 declare global {
@@ -54,6 +56,10 @@ interface ProjectCtx {
   projectId: string;
   queryId: string;
 }
+
+const CASCADE_CONFIG = {
+  judging: { mode: "llm_cascade", llm_config_ids: ["primary", "secondary"] },
+};
 
 interface TaskBody {
   task: null | {
@@ -128,6 +134,7 @@ async function makeProject(
 async function makeRound(
   projectId: string,
   status: "draft" | "rating" = "rating",
+  config: Record<string, unknown> = {},
 ): Promise<string> {
   const id = crypto.randomUUID();
   await db.insert(evalRounds).values({
@@ -135,6 +142,7 @@ async function makeRound(
     projectId,
     name: `round-${id.slice(0, 8)}`,
     status,
+    config: JSON.stringify(config),
   });
   return id;
 }
@@ -164,6 +172,23 @@ async function addPair(
     rank,
   });
   return pairId;
+}
+
+async function addRouting(
+  pairId: string,
+  roundId: string,
+  decision: "finalize_single" | "escalate",
+): Promise<void> {
+  await db.insert(llmCascadeRoutings).values({
+    id: crypto.randomUUID(),
+    pairId,
+    roundId,
+    decision,
+  });
+}
+
+async function finalizeAddedPair(pairId: string): Promise<void> {
+  await db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, pairId));
 }
 
 async function addInitialAssignment(
@@ -1097,6 +1122,129 @@ describe("resample submission — POST /api/tasks/:assignmentId/submit", () => {
     });
     expect(await pairStatus(pairId)).toBe("finalized");
     expect(await roundStatus(roundId)).toBe("done");
+  });
+});
+
+describe("cascade automatic stratified resample", () => {
+  it("runs on the done flip and gives single-vote pairs twice the sampling weight", async () => {
+    const ctx = await makeProject("Auto Weighted", { resampleRatio: 0.5 });
+    const a = await makeRater("aw-a", ctx.projectId);
+    const b = await makeRater("aw-b", ctx.projectId);
+    await makeRater("aw-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId, "rating", CASCADE_CONFIG);
+
+    const singleId = await addPair(ctx, roundId, "aw-single", 1);
+    await finalizeAddedPair(singleId);
+    await addRouting(singleId, roundId, "finalize_single");
+    const doubleIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const pairId = await addPair(ctx, roundId, `aw-double-${i}`, i + 2);
+      await finalizeAddedPair(pairId);
+      await addRouting(pairId, roundId, "escalate");
+      await addInitialAssignment(pairId, a.userId, 1);
+      await addInitialAssignment(pairId, b.userId, 2);
+      doubleIds.push(pairId);
+    }
+
+    // Hand-derived draw: unweighted Fisher–Yates at RNG=0 takes double[0]
+    // and double[1]. Duplicating the single-vote entry makes it first instead.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      await syncRoundStatus(db, roundId);
+    } finally {
+      random.mockRestore();
+    }
+
+    expect(await roundStatus(roundId)).toBe("done");
+    const rows = await resampleAssignmentsForRound(roundId);
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.pairId)).size).toBe(2);
+    const singleCount = rows.filter((r) => r.pairId === singleId).length;
+    expect(singleCount / rows.length).toBeGreaterThan(1 / 4);
+    expect(doubleIds).toContain(rows.find((r) => r.pairId !== singleId)!.pairId);
+  });
+
+  it("leaves non-cascade rounds on the manual-only path", async () => {
+    const ctx = await makeProject("Auto Human", { resampleRatio: 1 });
+    await makeRater("ah-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId);
+    const pairId = await addPair(ctx, roundId, "ah1", 1);
+    await finalizeAddedPair(pairId);
+
+    await syncRoundStatus(db, roundId);
+
+    expect(await roundStatus(roundId)).toBe("done");
+    expect(await resampleAssignmentsForRound(roundId)).toHaveLength(0);
+  });
+
+  it("does not start another automatic wave after an overturn reflows and completes again", async () => {
+    const ctx = await makeProject("Auto Once", { resampleRatio: 1 });
+    const resampler = await makeRater("ao-c", ctx.projectId);
+    const arbitrator = await makeUser(uniqueEmail("ao-arb"), ["arbitrator"]);
+    const roundId = await makeRound(ctx.projectId, "rating", CASCADE_CONFIG);
+    const pairId = await addPair(ctx, roundId, "ao1", 1);
+    await finalizeAddedPair(pairId);
+    await addRouting(pairId, roundId, "finalize_single");
+    await db.insert(goldLabels).values({
+      id: crypto.randomUUID(),
+      projectId: ctx.projectId,
+      queryId: ctx.queryId,
+      productId: "ao1",
+      grade: 3,
+      source: "llm",
+    });
+
+    await syncRoundStatus(db, roundId);
+    const firstWave = await resampleAssignmentsForRound(roundId);
+    expect(firstWave).toHaveLength(1);
+
+    // The real overturn endpoint reflows the pair and reopens the round.
+    const overturn = await submitGrade(resampler.cookie, firstWave[0].id, {
+      grade: 1,
+      reason: "completely irrelevant",
+    });
+    expect(overturn.status).toBe(200);
+    expect(await pairStatus(pairId)).toBe("arbitration");
+    expect(await roundStatus(roundId)).toBe("arbitrating");
+
+    // Re-arbitration reaches the same done flip, but the completed historical
+    // assignment suppresses a second automatic wave.
+    const verdict = await arbitrate(arbitrator.cookie, pairId, {
+      grade: 2,
+      reason: "final ruling",
+    });
+    expect(verdict.status).toBe(200);
+    expect(await roundStatus(roundId)).toBe("done");
+    expect(await resampleAssignmentsForRound(roundId)).toHaveLength(1);
+  });
+
+  it("contains automatic resample failures without breaking the done transition", async () => {
+    const ctx = await makeProject("Auto Failure", { resampleRatio: 1 });
+    await makeRater("af-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId, "rating", CASCADE_CONFIG);
+    const pairId = await addPair(ctx, roundId, "af1", 1);
+    await finalizeAddedPair(pairId);
+    await addRouting(pairId, roundId, "finalize_single");
+    const triggerName = `fail_auto_resample_${pairId.replaceAll("-", "")}`;
+    await env.DB.prepare(`
+      CREATE TRIGGER "${triggerName}"
+      BEFORE INSERT ON "assignments"
+      WHEN "new"."kind" = 'resample' AND "new"."pair_id" = '${pairId}'
+      BEGIN
+        SELECT RAISE(ABORT, 'forced automatic resample failure');
+      END
+    `).run();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await expect(syncRoundStatus(db, roundId)).resolves.toBeUndefined();
+      expect(await roundStatus(roundId)).toBe("done");
+      expect(error).toHaveBeenCalled();
+      expect(await resampleAssignmentsForRound(roundId)).toHaveLength(0);
+    } finally {
+      error.mockRestore();
+      await env.DB.prepare(`DROP TRIGGER IF EXISTS "${triggerName}"`).run();
+    }
   });
 });
 

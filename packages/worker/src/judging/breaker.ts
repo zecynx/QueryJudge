@@ -1,6 +1,12 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, or } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { goldenResults, goldenTasks } from "../db/schema";
+import {
+  evalRounds,
+  goldenResults,
+  goldenTasks,
+  judgments,
+  pairs,
+} from "../db/schema";
 
 /**
  * Circuit breaker over a rater's in-task golden answers (M4), plus the
@@ -16,11 +22,18 @@ export interface BreakerConfig {
   action: BreakerAction;
 }
 
+export interface LlmBreakerConfig {
+  windowSize: number;
+  maxOverturnRate: number;
+  action: BreakerAction;
+}
+
 export interface QcConfig {
   goldenMixRatio: number;
   breaker: BreakerConfig;
   kappaThreshold: number;
   resampleRatio: number;
+  llmBreaker: LlmBreakerConfig;
 }
 
 export const DEFAULT_GOLDEN_MIX_RATIO = 0.05;
@@ -32,6 +45,11 @@ export const DEFAULT_BREAKER: BreakerConfig = {
   minAccuracy: 0.7,
   action: "alert",
 };
+export const DEFAULT_LLM_BREAKER: LlmBreakerConfig = {
+  windowSize: 50,
+  maxOverturnRate: 0.3,
+  action: "alert",
+};
 
 /** Parses a project's qc_config JSON, falling back per field to the plan
  * defaults when the config is malformed or a value is out of range. */
@@ -40,6 +58,7 @@ export function parseQcConfig(raw: string): QcConfig {
   let kappaThreshold = DEFAULT_KAPPA_THRESHOLD;
   let resampleRatio = DEFAULT_RESAMPLE_RATIO;
   const breaker: BreakerConfig = { ...DEFAULT_BREAKER };
+  const llmBreaker: LlmBreakerConfig = { ...DEFAULT_LLM_BREAKER };
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed !== null && typeof parsed === "object") {
@@ -93,11 +112,166 @@ export function parseQcConfig(raw: string): QcConfig {
           breaker.action = b.action;
         }
       }
+      const rawLlmBreaker = config.llmBreaker;
+      if (rawLlmBreaker !== null && typeof rawLlmBreaker === "object") {
+        const b = rawLlmBreaker as Record<string, unknown>;
+        if (
+          typeof b.windowSize === "number" &&
+          Number.isInteger(b.windowSize) &&
+          b.windowSize > 0
+        ) {
+          llmBreaker.windowSize = b.windowSize;
+        }
+        if (
+          typeof b.maxOverturnRate === "number" &&
+          b.maxOverturnRate >= 0 &&
+          b.maxOverturnRate <= 1
+        ) {
+          llmBreaker.maxOverturnRate = b.maxOverturnRate;
+        }
+        if (b.action === "alert" || b.action === "suspend") {
+          llmBreaker.action = b.action;
+        }
+      }
     }
   } catch {
     // Malformed config: keep the defaults.
   }
-  return { goldenMixRatio, breaker, kappaThreshold, resampleRatio };
+  return { goldenMixRatio, breaker, kappaThreshold, resampleRatio, llmBreaker };
+}
+
+export interface ArbitrationVerdict {
+  id: string;
+  grade: number;
+  createdAt: Date;
+}
+
+/** Latest arbitration judgment per pair, with the same created_at/id tiebreak
+ * used by the performance report. */
+export function latestArbitrationVerdicts(
+  rows: ReadonlyArray<{
+    id: string;
+    pairId: string;
+    source: string;
+    grade: number;
+    createdAt: Date;
+  }>,
+): Map<string, ArbitrationVerdict> {
+  const latest = new Map<string, ArbitrationVerdict>();
+  for (const row of rows) {
+    if (row.source !== "arbitration") continue;
+    const current = latest.get(row.pairId);
+    const newer =
+      !current ||
+      row.createdAt.getTime() > current.createdAt.getTime() ||
+      (row.createdAt.getTime() === current.createdAt.getTime() && row.id > current.id);
+    if (newer) {
+      latest.set(row.pairId, {
+        id: row.id,
+        grade: row.grade,
+        createdAt: row.createdAt,
+      });
+    }
+  }
+  return latest;
+}
+
+export interface LlmOverturnVote {
+  configId: string;
+  pairId: string;
+  grade: number;
+  createdAt: Date;
+}
+
+export interface LlmOverturnSubject extends LlmOverturnVote {
+  arbitration: ArbitrationVerdict;
+}
+
+/** Pair-denominated LLM overturn subjects: the first vote per (config, pair),
+ * compared with that pair's latest arbitration verdict. This is the shared
+ * performance-report/checkLlmBreaker 口径. */
+export function collectLlmOverturnedSubjects(
+  votes: readonly LlmOverturnVote[],
+  latestArbitration: ReadonlyMap<string, ArbitrationVerdict>,
+): LlmOverturnSubject[] {
+  const subjectByConfigPair = new Map<string, LlmOverturnVote>();
+  for (const vote of votes) {
+    const key = `${vote.configId}\0${vote.pairId}`;
+    if (!subjectByConfigPair.has(key)) subjectByConfigPair.set(key, vote);
+  }
+  const subjects: LlmOverturnSubject[] = [];
+  for (const vote of subjectByConfigPair.values()) {
+    const arbitration = latestArbitration.get(vote.pairId);
+    if (arbitration) subjects.push({ ...vote, arbitration });
+  }
+  return subjects;
+}
+
+/** Evaluates the latest full window of arbitrated LLM votes. A partial window
+ * still reports its counts but never triggers, matching the human window
+ * breaker's minimum-sample rule. */
+export async function checkLlmBreaker(
+  db: DrizzleDb,
+  projectId: string,
+  llmConfigId: string,
+  config: LlmBreakerConfig,
+): Promise<{ triggered: boolean; overturned: number; total: number }> {
+  const rows = await db
+    .select({
+      id: judgments.id,
+      pairId: judgments.pairId,
+      source: judgments.source,
+      grade: judgments.grade,
+      llmConfigId: judgments.llmConfigId,
+      createdAt: judgments.createdAt,
+    })
+    .from(judgments)
+    .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+    .where(
+      and(
+        eq(evalRounds.projectId, projectId),
+        or(
+          and(
+            eq(judgments.source, "llm"),
+            eq(judgments.llmConfigId, llmConfigId),
+          ),
+          eq(judgments.source, "arbitration"),
+        ),
+      ),
+    )
+    .orderBy(asc(judgments.createdAt), asc(judgments.id));
+
+  const votes: LlmOverturnVote[] = rows.flatMap((row) =>
+    row.source === "llm" && row.llmConfigId === llmConfigId
+      ? [
+          {
+            configId: row.llmConfigId,
+            pairId: row.pairId,
+            grade: row.grade,
+            createdAt: row.createdAt,
+          },
+        ]
+      : [],
+  );
+  const subjects = collectLlmOverturnedSubjects(
+    votes,
+    latestArbitrationVerdicts(rows),
+  );
+  subjects.sort(
+    (a, b) =>
+      b.arbitration.createdAt.getTime() - a.arbitration.createdAt.getTime() ||
+      (a.arbitration.id < b.arbitration.id ? 1 : a.arbitration.id > b.arbitration.id ? -1 : 0),
+  );
+  const window = subjects.slice(0, config.windowSize);
+  const overturned = window.filter((s) => s.arbitration.grade !== s.grade).length;
+  const total = window.length;
+  return {
+    triggered:
+      total >= config.windowSize && overturned / config.windowSize >= config.maxOverturnRate,
+    overturned,
+    total,
+  };
 }
 
 export type BreakerReason = "consecutive" | "window";

@@ -227,6 +227,47 @@ describe("parseQcConfig", () => {
   });
 });
 
+describe("parseQcConfig — llmBreaker", () => {
+  it("defaults to a 50-vote window, 0.3 overturn rate, and alert", () => {
+    for (const raw of ["{}", "not json", "null", "42"]) {
+      expect(parseQcConfig(raw).llmBreaker).toEqual({
+        windowSize: 50,
+        maxOverturnRate: 0.3,
+        action: "alert",
+      });
+    }
+  });
+
+  it("accepts partial overrides without resetting the other fields", () => {
+    const parsed = parseQcConfig(
+      JSON.stringify({ llmBreaker: { windowSize: 10, action: "suspend" } }),
+    );
+    expect(parsed.llmBreaker).toEqual({
+      windowSize: 10,
+      maxOverturnRate: 0.3,
+      action: "suspend",
+    });
+  });
+
+  it("falls back per field for out-of-range or wrongly-typed values", () => {
+    const parsed = parseQcConfig(
+      JSON.stringify({
+        llmBreaker: { windowSize: 0, maxOverturnRate: 0.8, action: "disable" },
+      }),
+    );
+    expect(parsed.llmBreaker).toEqual({
+      windowSize: 50,
+      maxOverturnRate: 0.8,
+      action: "alert",
+    });
+    expect(
+      parseQcConfig(
+        JSON.stringify({ llmBreaker: { windowSize: 2.5, maxOverturnRate: 1.1 } }),
+      ).llmBreaker,
+    ).toEqual({ windowSize: 50, maxOverturnRate: 0.3, action: "alert" });
+  });
+});
+
 describe("checkBreaker", () => {
   it("triggers 'consecutive' when the latest consecutiveWrong in_task results are all wrong", async () => {
     const projectId = await makeProject("unit-consecutive");
