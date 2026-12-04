@@ -7,11 +7,11 @@
 //   name; total/done/correct are aggregated from the items and accuracy is
 //   computed on read (correct/total, null when total is 0). `done` counts
 //   terminal items (done OR failed), so done === total exactly when the run
-//   has finished.
+//   has finished. The stored calibration summary (weighted kappa, ECE,
+//   confidence gate) is serialized alongside.
 // - GET /api/projects/:id/llm-calibrations/:rid → the run plus per-item
-//   detail: query text, product title (latest snapshot, null when the
-//   product was never snapped), expected/llm grades, correct, reason,
-//   status, error.
+//   detail (query text, product title, expected/llm grades, correct, reason,
+//   status, error) and the per-expected-grade accuracy array.
 
 import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -26,6 +26,7 @@ import {
   queries,
 } from "../db/schema";
 import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
+import { perGradeAccuracy } from "../llm/calibration-metrics";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 
@@ -109,6 +110,9 @@ function serializeRun(run: Run, configName: string, agg?: RunAggregate) {
     done,
     correct,
     accuracy: total === 0 ? null : correct / total,
+    kappa: run.kappa,
+    ece: run.ece,
+    confidence_gate: run.confidenceGate,
     created_at: run.createdAt,
   };
 }
@@ -331,6 +335,12 @@ app.get(
       if (item.status !== "pending") done += 1;
       if (item.correct === 1) correct += 1;
     }
+    const perGrade = perGradeAccuracy(
+      items.map(({ item }) => ({
+        expectedGrade: item.expectedGrade,
+        correct: item.correct,
+      })),
+    );
 
     return c.json({
       run: serializeRun(found.run, found.configName, {
@@ -350,6 +360,7 @@ app.get(
         status: item.status,
         error: item.error,
       })),
+      per_grade: perGrade,
     });
   },
 );

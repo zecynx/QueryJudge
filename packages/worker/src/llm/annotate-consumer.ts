@@ -30,10 +30,12 @@
 // Golden messages `{ kind: 'golden', run_id, golden_task_id }` (Task 8)
 // score one calibration item: the golden task's query text plus the
 // project's LATEST product snapshot feed the same provider path as pairs
-// (decrypt / dual provider / error classification). A terminal item is
-// acked without a second LLM call — but the (idempotent) run finalization
-// is re-attempted so a crash between the item write and the run update
-// cannot strand the run in 'running'. Business failures (LLM errors,
+// (decrypt / dual provider / error classification). The model's confidence
+// is stored on the item. A terminal item is acked without a second LLM call —
+// but the (idempotent) run finalization is re-attempted so a crash between
+// the item write and the run update cannot strand the run in 'running'.
+// Finalization stores the run's weighted kappa, ECE and confidence gate
+// (M9), computed over the terminal items. Business failures (LLM errors,
 // disabled config, missing snapshot/task) mark the item failed with
 // attempts+1; the run flips to done once no pending items remain (guarded
 // UPDATE — concurrent finalizers are no-ops). Unknown messages and
@@ -63,8 +65,10 @@ import {
 } from "../db/schema";
 import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
+import { weightedCohensKappa } from "../judging/kappa";
 import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
+import { computeEce, CONFIDENCE_GATE_MAX_ECE } from "./calibration-metrics";
 import {
   parseRoundJudging,
   type LlmPairMessageBody,
@@ -440,7 +444,7 @@ async function annotateGoldenItem(
   config: typeof llmConfigs.$inferSelect,
   run: typeof llmCalibrationRuns.$inferSelect,
   item: typeof llmCalibrationItems.$inferSelect,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   // A config retired between enqueue and consumption is a business failure
   // (same semantics as the pair branch), never a crash.
   if (config.enabled !== 1) {
@@ -500,9 +504,10 @@ async function annotateGoldenItem(
   return callProvider(env, config, prompt, levels - 1, run.model);
 }
 
-/** Flips the run to done once no pending items remain. The status guard
- *  makes the update idempotent: redelivered messages and concurrent batch
- *  items re-running this check are no-ops. */
+/** Flips the run to done once no pending items remain and stores the run's
+ *  calibration summary. The status guard makes the update idempotent:
+ *  redelivered messages and concurrent batch items re-running this check are
+ *  no-ops, and the derived metrics are deterministic over the same items. */
 async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
   const pending = await db
     .select({ id: llmCalibrationItems.id })
@@ -515,9 +520,52 @@ async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
     )
     .limit(1);
   if (pending.length > 0) return;
+
+  // maxGrade follows the project's grading scale (levels - 1). The join also
+  // confirms the run still exists; a hand-deleted project leaves the run
+  // untouched rather than storing metrics against a guessed scale.
+  const contextRows = await db
+    .select({ gradingConfig: projects.gradingConfig })
+    .from(llmCalibrationRuns)
+    .innerJoin(projects, eq(llmCalibrationRuns.projectId, projects.id))
+    .where(eq(llmCalibrationRuns.id, runId))
+    .limit(1);
+  const context = contextRows[0];
+  if (!context) return;
+
+  const items = await db
+    .select({
+      expectedGrade: llmCalibrationItems.expectedGrade,
+      llmGrade: llmCalibrationItems.llmGrade,
+      correct: llmCalibrationItems.correct,
+      confidence: llmCalibrationItems.confidence,
+    })
+    .from(llmCalibrationItems)
+    .where(eq(llmCalibrationItems.runId, runId));
+
+  const pairs: Array<[number, number]> = [];
+  for (const item of items) {
+    if (item.llmGrade !== null) {
+      pairs.push([item.expectedGrade, item.llmGrade]);
+    }
+  }
+  const maxGrade = parseLevels(context.gradingConfig) - 1;
+  const kappa = weightedCohensKappa(pairs, maxGrade);
+  const ece = computeEce(items);
+  // No confidence coverage → no gate verdict. Otherwise the gate is 1 only
+  // when the calibration error is within the threshold.
+  const confidenceGate =
+    ece === null ? null : ece <= CONFIDENCE_GATE_MAX_ECE ? 1 : 0;
+
   await db
     .update(llmCalibrationRuns)
-    .set({ status: "done", updatedAt: new Date() })
+    .set({
+      status: "done",
+      kappa,
+      ece,
+      confidenceGate,
+      updatedAt: new Date(),
+    })
     .where(
       and(
         eq(llmCalibrationRuns.id, runId),
@@ -579,7 +627,11 @@ async function processGoldenMessage(
   }
 
   const attempts = item.attempts + 1;
-  let result: { grade: number; reason: string } | null = null;
+  let result: {
+    grade: number;
+    reason: string;
+    confidence: number | null;
+  } | null = null;
   let failure: string | null = null;
   try {
     result = await annotateGoldenItem(db, env, config, run, item);
@@ -610,6 +662,7 @@ async function processGoldenMessage(
         llmGrade: result.grade,
         correct: result.grade === item.expectedGrade ? 1 : 0,
         reason: result.reason,
+        confidence: result.confidence,
         error: null,
         updatedAt: new Date(),
       })
