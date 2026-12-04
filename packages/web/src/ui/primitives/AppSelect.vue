@@ -1,0 +1,66 @@
+<script setup lang="ts">
+import { ElOption, ElSelect } from "element-plus";
+
+interface AppSelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+withDefaults(
+  defineProps<{
+    modelValue: string | string[];
+    options: AppSelectOption[];
+    placeholder?: string;
+    multiple?: boolean;
+    disabled?: boolean;
+  }>(),
+  {
+    placeholder: "",
+    multiple: false,
+    disabled: false,
+  },
+);
+
+const emit = defineEmits<{
+  "update:modelValue": [value: string | string[]];
+}>();
+
+function onUpdate(value: unknown): void {
+  if (Array.isArray(value)) {
+    emit(
+      "update:modelValue",
+      value.map((item) => String(item)),
+    );
+    return;
+  }
+
+  emit("update:modelValue", value == null ? "" : String(value));
+}
+</script>
+
+<template>
+  <el-select
+    class="app-select"
+    :model-value="modelValue"
+    :placeholder="placeholder"
+    :multiple="multiple"
+    :disabled="disabled"
+    @update:model-value="onUpdate"
+  >
+    <el-option
+      v-for="option in options"
+      :key="option.value"
+      :label="option.label"
+      :value="option.value"
+      :disabled="option.disabled"
+    />
+  </el-select>
+</template>
+
+<style scoped>
+.app-select {
+  --el-select-border-color-hover: var(--line-strong);
+  --el-select-input-focus-border-color: var(--accent);
+}
+</style>
