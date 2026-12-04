@@ -2,30 +2,43 @@ import { describe, expect, it } from "vitest";
 
 import messages from "./locales/zh-CN";
 
-// Landing content pinned by docs/superpowers/specs/2026-12-02-demo-landing-nav-copy-design.md.
-describe("landing content (2026-12-02 refresh)", () => {
+// Landing content pinned by docs/superpowers/plans/2026-12-04-ai-first-ui-p3.md.
+describe("landing content (AI-first)", () => {
   const landing = messages.page.landing;
 
-  it("flow has 6 steps with 抽样建集 second", () => {
-    const flow = landing.flow;
-    expect(flow).toHaveLength(6);
-    expect(flow[1].title).toBe("抽样建集");
+  it("hero leads with the AI cascade default", () => {
+    expect(landing.heroTitle).toBe("AI 跑量，人判边缘。");
+    expect(landing.heroSub).toContain("AI 级联");
   });
 
-  it("features has 10 cards including 数据可见性 and 查询集抽样", () => {
-    const titles = landing.features.map((f) => f.title);
-    expect(titles).toHaveLength(10);
-    expect(titles).toContain("数据可见性");
-    expect(titles).toContain("查询集抽样");
+  it("mode ladder has four rows in AI-first order", () => {
+    expect(landing.modes.map((mode) => mode.key)).toEqual([
+      "cascade",
+      "panel",
+      "humanLlm",
+      "human",
+    ]);
+    // Human load is the point of the ladder: AI-first rows cost less human time.
+    expect(landing.modes[0].humanLoad).toBeGreaterThan(0);
+    expect(landing.modes[1].humanLoad).toBe(0);
+    expect(landing.modes[2].humanLoad).toBe(50);
+    expect(landing.modes[3].humanLoad).toBe(100);
   });
 
-  it("heroSub mentions 查询集抽样", () => {
-    expect(landing.heroSub).toContain("查询集抽样");
+  it("flow has three steps ending in escalation handling", () => {
+    expect(landing.flow).toHaveLength(3);
+    expect(landing.flow[0].title).toContain("搜索源");
+    expect(landing.flow[2].desc).toContain("升级");
   });
 
-  it("deployTitle drops the inaccurate command count", () => {
+  it("features has the six AI-governance capabilities", () => {
+    const titles = landing.features.map((feature) => feature.title);
+    expect(titles).toHaveLength(6);
+    expect(titles).toEqual(["校准门禁", "黄金题", "盲仲裁", "增量复用", "指标钻取", "API / MCP"]);
+  });
+
+  it("deployTitle keeps the single-Worker claim", () => {
     expect(landing.deployTitle).toContain("单 Worker");
-    expect(landing.deployTitle).not.toContain("五条命令");
   });
 
   it("demo reset wording is consistent across banner, hero note, and footer", () => {
