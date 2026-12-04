@@ -211,7 +211,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 
 ```bash
 # 列出当前 token 身份可见的项目
-curl -H "Authorization: Bearer qj_…" https://<实例>/api/projects
+curl -H "Authorization: Bearer <your-token>" https://<实例>/api/projects
 ```
 
 要让 Claude Code / Cursor / Codex 等 Agent 直接操作测评，见下节[开放 MCP](#开放-mcp)——同一套 Bearer token 即其认证底座。
@@ -231,7 +231,7 @@ curl -H "Authorization: Bearer qj_…" https://<实例>/api/projects
 ```bash
 claude mcp add queryjudge \
   -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com \
-  -e QUERYJUDGE_API_TOKEN=qj_… \
+  -e "QUERYJUDGE_API_TOKEN=<your-token>" \
   -- npx -y @queryjudge/mcp
 ```
 
@@ -245,7 +245,7 @@ claude mcp add queryjudge \
       "args": ["-y", "@queryjudge/mcp"],
       "env": {
         "QUERYJUDGE_BASE_URL": "https://queryjudge.example.com",
-        "QUERYJUDGE_API_TOKEN": "qj_…",
+        "QUERYJUDGE_API_TOKEN": "<your-token>",
         "QUERYJUDGE_TIMEOUT_MS": "10000"
       }
     }
@@ -259,14 +259,14 @@ claude mcp add queryjudge \
 [mcp_servers.queryjudge]
 command = "npx"
 args = ["-y", "@queryjudge/mcp"]
-env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_TOKEN = "qj_…", QUERYJUDGE_TIMEOUT_MS = "10000" }
+env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_TOKEN = "<your-token>", QUERYJUDGE_TIMEOUT_MS = "10000" }
 ```
 
 **工具速览**（完整清单、参数与故障排查见 [packages/mcp/README.md](packages/mcp/README.md)）：
 
 | 组 | 数量 | 代表工具 | 角色要求 |
 | --- | --- | --- | --- |
-| 参与测评 | 8 | `start_exam`、`next_task`、`submit_task`、`next_arbitration` | rater（须先通过准入考试）/ arbitrator |
+| 参与测评 | 8 | `start_exam`、`next_task`、`submit_task`、`next_arbitration` | 考试与我的记录登录即可；判分需 rater（先通过准入考试）；仲裁需 arbitrator / PM / admin |
 | 操作测评 | 34 | `list_projects`、`import_queries`、`create_round`、`start_round`、`resolve_invalidations`、`retry_llm_annotate` | 写操作为 project_manager / tenant_admin；多数只读工具登录即可 |
 | 分析数据 | 9 | `get_round_metrics`、`compare_rounds`、`get_round_qc`、`get_performance`、`export_labels_csv` | 报表类为 project_manager / tenant_admin；标签 CSV 与项目读取登录即可 |
 

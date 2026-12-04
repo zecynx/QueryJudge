@@ -38,7 +38,7 @@ If a required variable is missing or invalid, the process exits non-zero and pri
 ```bash
 claude mcp add queryjudge \
   -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com \
-  -e QUERYJUDGE_API_TOKEN=qj_… \
+  -e "QUERYJUDGE_API_TOKEN=<your-token>" \
   -- npx -y @queryjudge/mcp
 ```
 
@@ -52,7 +52,7 @@ Or add the equivalent entry under `mcpServers` in `~/.claude.json`:
       "args": ["-y", "@queryjudge/mcp"],
       "env": {
         "QUERYJUDGE_BASE_URL": "https://queryjudge.example.com",
-        "QUERYJUDGE_API_TOKEN": "qj_…"
+        "QUERYJUDGE_API_TOKEN": "<your-token>"
       }
     }
   }
@@ -71,7 +71,7 @@ Or add the equivalent entry under `mcpServers` in `~/.claude.json`:
       "args": ["-y", "@queryjudge/mcp"],
       "env": {
         "QUERYJUDGE_BASE_URL": "https://queryjudge.example.com",
-        "QUERYJUDGE_API_TOKEN": "qj_…",
+        "QUERYJUDGE_API_TOKEN": "<your-token>",
         "QUERYJUDGE_TIMEOUT_MS": "10000"
       }
     }
@@ -87,18 +87,18 @@ Or add the equivalent entry under `mcpServers` in `~/.claude.json`:
 [mcp_servers.queryjudge]
 command = "npx"
 args = ["-y", "@queryjudge/mcp"]
-env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_TOKEN = "qj_…", QUERYJUDGE_TIMEOUT_MS = "10000" }
+env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_TOKEN = "<your-token>", QUERYJUDGE_TIMEOUT_MS = "10000" }
 ```
 
 ## Tools
 
-A token inherits its owner's roles and tenant scope exactly. Write operations generally require `tenant_admin` or `project_manager`; most reads are available to any authenticated user; reporting endpoints require `tenant_admin` or `project_manager` and return the Worker's `403` unchanged otherwise.
+A token inherits its owner's roles and tenant scope exactly. Write operations generally require `tenant_admin` or `project_manager`; most reads are available to any authenticated user. Most reporting endpoints (`get_round_metrics`, `compare_rounds`, `get_query_judgments`, `get_round_qc`, `get_performance`, `get_performance_csv`, `search_judgments`, `list_audit_logs`) require `tenant_admin` or `project_manager`; `export_labels_csv` is the exception and is available to any authenticated user. A missing role comes back as the Worker's `403` unchanged.
 
 The 34 operations tools are split into two tables below for readability — data/configuration and rounds/judging. Together with participation (8) and analysis (9) that is the three-group, 51-tool catalog.
 
 ### Participation (8 tools)
 
-For raters and arbitrators. Rating requires the `rater` role **and** a passed admission exam.
+Taking the admission exam (`start_exam`, `next_exam_question`, `submit_exam_answer`) and reading your own assignments (`my_assignments`) are open to any authenticated user. Rating (`next_task`, `submit_task`) requires the `rater` role **and** a passed admission exam. Arbitration (`next_arbitration`, `submit_arbitration`) requires `arbitrator`, `tenant_admin`, or `project_manager`, and you must not have judged the case yourself.
 
 | Tool | Description |
 | --- | --- |
