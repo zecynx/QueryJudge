@@ -4,6 +4,21 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [1.5.0] - 2026-12-04
+
+### LLM 级联评审模式（llm_cascade）
+
+- 第四种轮次评审模式：建轮时选定**主力模型**（便宜、全量初评）与**兜底模型**（强、按需复评）；未触发复评的 pair 单票定稿（零人工），触发后两票一致定稿、分歧走现有人工盲仲裁；相对 `llm_panel` 理论上限省 50% token
+- 三触发器（任一命中即复评）：① 置信度低于阈值（默认 0.8，需该配置通过置信度校准门禁）；② 高风险切片（手动标记类目 100%，新类目按用户设置比例确定性抽样）；③ 随机审计流（默认 10%，SHA-256 确定性抽样，审计流分歧率即单票错误率的无偏估计）
+- 路由决策逐 pair 落库（`llm_cascade_routings`），单双票金标可回溯；兜底配置不可用时降级单票并在报表计数
+- 校准升级：黄金题校准新增 weighted Cohen's κ（线性权重）、分档准确率、置信度校准 ECE；`confidence_gate`（ECE ≤ 0.15）为置信度触发的硬门禁，仅当前 model + prompt_version 的校准通过才解锁；换模型/改模板自动视为校准过期
+- 质量网：LLM 推翻率熔断（窗口 50 次，推翻率 ≥ 30% 触发 alert/suspend，QC 页横幅展示）；cascade 轮次 done 后自动分层抽检（单票 pair 2 倍权重，每轮至多一次）；路由报表（触发率/各触发器占比/第二票一致率/审计流分歧率/token 节省）
+- 输出契约扩展可选 `confidence` 字段（先理由后置信）；QC 端点补 LLM-LLM 一致率与 κ；项目导出包含 routing 表；迁移 `0016_friendly_aqueduct`
+
+### 修复
+
+- demo 重置未清理 `llm_cascade_routings`，游客建立 cascade 轮次后每日 reseed 会因外键失败（补 wipe + 回归测试）
+
 ## [1.4.0] - 2026-12-04
 
 ### 开放 API token（M9a）

@@ -14,6 +14,7 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   memberships,
@@ -92,6 +93,9 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
     db.delete(llmCalibrationItems).where(inArray(llmCalibrationItems.runId, runIds)),
     db.delete(llmCalibrationRuns).where(inArray(llmCalibrationRuns.projectId, projectIds)),
     db.delete(llmJobs).where(inArray(llmJobs.roundId, roundIds)),
+    // llm_cascade_routings references both pairs and eval_rounds, so a
+    // visitor-created cascade round otherwise wedges the reseed on the FK.
+    db.delete(llmCascadeRoutings).where(inArray(llmCascadeRoutings.roundId, roundIds)),
     db.delete(fetchJobs).where(inArray(fetchJobs.roundId, roundIds)),
     db.delete(goldenResults).where(inArray(goldenResults.goldenTaskId, goldenTaskIds)),
     db.delete(judgments).where(inArray(judgments.pairId, pairIds)),

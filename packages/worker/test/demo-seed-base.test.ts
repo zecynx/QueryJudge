@@ -4,9 +4,10 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { memberships, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
+import { evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
 import {
   DEMO_ADMIN_EMAIL,
+  DEMO_PROJECT_ID,
   DEMO_ADMIN_USER_ID,
   DEMO_PASSWORD,
   DEMO_RATER_EMAIL,
@@ -138,5 +139,66 @@ describe("demo seed base", () => {
       );
       expect(res.status, email).toBe(200);
     }
+  });
+});
+
+describe("demo seed base — cascade routing wipe", () => {
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  });
+
+  it("wipes llm_cascade_routings before pairs so a visitor cascade round cannot wedge the reseed", async () => {
+    const db = createDb(env as Env);
+    await seedDemoBase(db);
+
+    const query = (
+      await db
+        .select({ id: queries.id })
+        .from(queries)
+        .where(eq(queries.projectId, DEMO_PROJECT_ID))
+        .limit(1)
+    )[0];
+    expect(query).toBeTruthy();
+
+    const roundId = crypto.randomUUID();
+    await db.insert(evalRounds).values({
+      id: roundId,
+      projectId: DEMO_PROJECT_ID,
+      name: "visitor cascade",
+      status: "rating",
+    });
+    const productId = `demo-product-${crypto.randomUUID()}`;
+    const snapshotId = crypto.randomUUID();
+    await db.insert(productSnapshots).values({
+      id: snapshotId,
+      projectId: DEMO_PROJECT_ID,
+      productId,
+      title: "t",
+      fingerprint: `fp-${productId}`,
+      roundId,
+    });
+    const pairId = crypto.randomUUID();
+    await db.insert(pairs).values({
+      id: pairId,
+      roundId,
+      queryId: query.id,
+      productId,
+      snapshotId,
+      rank: 1,
+      status: "finalized",
+    });
+    await db.insert(llmCascadeRoutings).values({
+      id: crypto.randomUUID(),
+      pairId,
+      roundId,
+      decision: "finalize_single",
+      triggers: "[]",
+      primaryConfidence: 0.9,
+    });
+
+    await expect(seedDemoBase(db)).resolves.toBeUndefined();
+    expect(
+      await db.select().from(llmCascadeRoutings).where(eq(llmCascadeRoutings.pairId, pairId)),
+    ).toHaveLength(0);
   });
 });
