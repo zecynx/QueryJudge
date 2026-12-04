@@ -1,9 +1,23 @@
 <script setup lang="ts">
-import { ElMessage, ElMessageBox } from "element-plus";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
-import { api, ApiError } from "../api/client";
+import { ApiError, api } from "../api/client";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  AppTag,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  confirm,
+  toast,
+} from "../ui";
 
 const { t } = useI18n();
 
@@ -17,16 +31,40 @@ interface ApiToken {
 }
 
 const tokens = ref<ApiToken[]>([]);
-const loading = ref(false);
+const loading = ref(true);
 const errorMessage = ref("");
 
 const createVisible = ref(false);
 const creating = ref(false);
 const createError = ref("");
-const tokenName = ref("");
+const createForm = reactive({ name: "" });
 
 const revealVisible = ref(false);
 const revealedToken = ref("");
+
+const columns = computed(() => [
+  {
+    key: "name",
+    label: t("apiTokens.colName"),
+    minWidth: 180,
+    overflowTooltip: true,
+  },
+  { key: "prefix", label: t("apiTokens.colPrefix"), minWidth: 140 },
+  { key: "createdAt", label: t("apiTokens.colCreatedAt"), width: 200 },
+  { key: "lastUsedAt", label: t("apiTokens.colLastUsedAt"), width: 200 },
+  { key: "status", label: t("apiTokens.colStatus"), width: 100 },
+  {
+    key: "actions",
+    label: t("apiTokens.colActions"),
+    width: 100,
+    align: "right" as const,
+    fixed: "right" as const,
+  },
+]);
+
+const rows = computed<Record<string, unknown>[]>(
+  () => tokens.value as unknown as Record<string, unknown>[],
+);
 
 function formatDate(value: string | null): string {
   return value ? new Date(value).toLocaleString("zh-CN") : t("apiTokens.never");
@@ -46,7 +84,7 @@ async function load(): Promise<void> {
 }
 
 function openCreate(): void {
-  tokenName.value = "";
+  createForm.name = "";
   createError.value = "";
   createVisible.value = true;
 }
@@ -61,16 +99,16 @@ function showRevealedToken(token: string): void {
 async function copyToken(): Promise<void> {
   try {
     await navigator.clipboard.writeText(revealedToken.value);
-    ElMessage.success(t("apiTokens.copySuccess"));
+    toast.success(t("apiTokens.copySuccess"));
   } catch {
-    ElMessage.warning(t("apiTokens.copyFailed"));
+    toast.warning(t("apiTokens.copyFailed"));
   }
 }
 
 async function onCreate(): Promise<void> {
   if (creating.value) return;
   createError.value = "";
-  const name = tokenName.value.trim();
+  const name = createForm.name.trim();
   if (!name) {
     createError.value = t("apiTokens.nameRequired");
     return;
@@ -96,181 +134,202 @@ async function onCreate(): Promise<void> {
 }
 
 async function onRevoke(token: ApiToken): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      t("apiTokens.revokeConfirm", { name: token.name }),
-      t("apiTokens.revokeConfirmTitle"),
-      {
-        type: "warning",
-        confirmButtonText: t("apiTokens.revoke"),
-        cancelButtonText: t("apiTokens.cancel"),
-      },
-    );
-  } catch {
-    return;
-  }
+  const confirmed = await confirm({
+    title: t("apiTokens.revokeConfirmTitle"),
+    message: t("apiTokens.revokeConfirm", { name: token.name }),
+    confirmLabel: t("apiTokens.revoke"),
+    cancelLabel: t("apiTokens.cancel"),
+  });
+  if (!confirmed) return;
   try {
     await api<{ ok: true }>(`/api/tokens/${token.id}`, { method: "DELETE" });
-    ElMessage.success(t("apiTokens.revokeSuccess"));
+    toast.success(t("apiTokens.revokeSuccess"));
     await load();
   } catch {
-    ElMessage.error(t("apiTokens.revokeError"));
+    toast.error(t("apiTokens.revokeError"));
   }
 }
+
+function onRevokeRow(row: Record<string, unknown>): void {
+  void onRevoke(row as unknown as ApiToken);
+}
+
+// AppDialog does not forward ElDialog's @closed hook; reset the transient
+// form and the one-time plaintext when their dialogs close.
+watch(createVisible, (visible) => {
+  if (!visible) createForm.name = "";
+});
+watch(revealVisible, (visible) => {
+  if (!visible) revealedToken.value = "";
+});
 
 onMounted(load);
 </script>
 
 <template>
   <div class="api-tokens-page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">{{ t("apiTokens.title") }}</h1>
-        <p class="page-subtitle">{{ t("apiTokens.subtitle") }}</p>
-      </div>
-      <el-button type="primary" @click="openCreate">{{ t("apiTokens.create") }}</el-button>
-    </div>
-    <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="page-error" />
-    <el-card>
-      <el-table v-loading="loading" :data="tokens">
-        <el-table-column prop="name" :label="t('apiTokens.colName')" min-width="180" />
-        <el-table-column :label="t('apiTokens.colPrefix')" min-width="140">
-          <template #default="{ row }">
-            <code class="token-prefix">{{ row.prefix }}</code>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('apiTokens.colCreatedAt')" width="200">
-          <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('apiTokens.colLastUsedAt')" width="200">
-          <template #default="{ row }">{{ formatDate(row.lastUsedAt) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('apiTokens.colStatus')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.revokedAt ? 'danger' : 'success'" size="small">
-              {{ row.revokedAt ? t("apiTokens.statusRevoked") : t("apiTokens.statusActive") }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('apiTokens.colActions')" width="100" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="danger"
-              :disabled="Boolean(row.revokedAt)"
-              @click="onRevoke(row)"
-            >
-              {{ t("apiTokens.revoke") }}
-            </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>{{ t("apiTokens.empty") }}</template>
-      </el-table>
-    </el-card>
+    <PageHeader :title="t('apiTokens.title')" :subtitle="t('apiTokens.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openCreate">
+          {{ t("apiTokens.create") }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
-    <el-dialog
+    <ErrorState v-if="errorMessage" :title="errorMessage" @retry="load" />
+
+    <DataTable
+      v-if="loading || tokens.length > 0"
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :empty-text="t('apiTokens.empty')"
+    >
+      <template #cell-prefix="{ row }">
+        <code class="token-prefix">{{ row.prefix }}</code>
+      </template>
+      <template #cell-createdAt="{ row }">
+        {{ formatDate(String(row.createdAt)) }}
+      </template>
+      <template #cell-lastUsedAt="{ row }">
+        {{ formatDate(row.lastUsedAt ? String(row.lastUsedAt) : null) }}
+      </template>
+      <template #cell-status="{ row }">
+        <AppTag :tone="row.revokedAt ? 'danger' : 'success'">
+          {{ row.revokedAt ? t("apiTokens.statusRevoked") : t("apiTokens.statusActive") }}
+        </AppTag>
+      </template>
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <AppButton
+            variant="danger"
+            size="sm"
+            :disabled="Boolean(row.revokedAt)"
+            @click="onRevokeRow(row)"
+          >
+            {{ t("apiTokens.revoke") }}
+          </AppButton>
+        </div>
+      </template>
+    </DataTable>
+    <EmptyState
+      v-else-if="!errorMessage"
+      :title="t('apiTokens.empty')"
+      :description="t('apiTokens.emptyHint')"
+    >
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openCreate">
+          {{ t("apiTokens.create") }}
+        </AppButton>
+      </template>
+    </EmptyState>
+
+    <AppDialog
       v-model="createVisible"
       :title="t('apiTokens.createDialogTitle')"
       width="440px"
-      @closed="tokenName = ''"
     >
-      <el-alert v-if="createError" type="error" :title="createError" class="dialog-error" />
-      <div class="form-field">
-        <label class="form-label">{{ t("apiTokens.nameLabel") }}</label>
-        <el-input
-          v-model="tokenName"
-          :placeholder="t('apiTokens.namePlaceholder')"
-          maxlength="64"
-          :disabled="creating"
-          @keyup.enter="onCreate"
-        />
-      </div>
+      <AppAlert
+        v-if="createError"
+        type="error"
+        :title="createError"
+        :closable="false"
+      />
+      <AppForm :model="createForm" label-position="top">
+        <AppFormItem :label="t('apiTokens.nameLabel')">
+          <AppInput
+            v-model="createForm.name"
+            :placeholder="t('apiTokens.namePlaceholder')"
+            :maxlength="64"
+            :disabled="creating"
+            @keyup.enter="onCreate"
+          />
+        </AppFormItem>
+      </AppForm>
       <template #footer>
-        <el-button @click="createVisible = false">{{ t("apiTokens.cancel") }}</el-button>
-        <el-button type="primary" :loading="creating" :disabled="creating" @click="onCreate">
+        <AppButton variant="secondary" @click="createVisible = false">
+          {{ t("apiTokens.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
+          :loading="creating"
+          :disabled="creating"
+          @click="onCreate"
+        >
           {{ creating ? t("apiTokens.submitting") : t("apiTokens.submit") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog
+    <AppDialog
       v-model="revealVisible"
       :title="t('apiTokens.revealTitle')"
       width="520px"
       :close-on-click-modal="false"
-      @closed="revealedToken = ''"
     >
-      <el-alert
+      <AppAlert
         type="warning"
         :title="t('apiTokens.revealWarning')"
         :closable="false"
-        show-icon
         class="token-warning"
       />
-      <div class="token-row">
-        <code class="token-value">{{ revealedToken }}</code>
-        <el-button size="small" @click="copyToken">{{ t("apiTokens.copy") }}</el-button>
+      <div class="secret-row">
+        <code class="one-time-secret token-value">{{ revealedToken }}</code>
+        <AppButton variant="secondary" size="sm" @click="copyToken">
+          {{ t("apiTokens.copy") }}
+        </AppButton>
       </div>
       <template #footer>
-        <el-button type="primary" @click="revealVisible = false">
+        <AppButton variant="primary" @click="revealVisible = false">
           {{ t("apiTokens.done") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: #909399;
-}
-.page-error {
-  margin-bottom: 16px;
-}
-.dialog-error {
-  margin-bottom: 16px;
-}
-.form-field {
+.api-tokens-page {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-4);
+  max-width: 1120px;
+  margin: 0 auto;
 }
-.form-label {
-  font-size: 13px;
-  color: var(--ink);
-}
+
 .token-prefix {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
 }
-.token-warning {
-  margin-bottom: 16px;
-}
-.token-row {
+
+.row-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
 }
-.token-value {
+
+.token-warning {
+  margin-bottom: var(--space-4);
+}
+
+.secret-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.one-time-secret {
   flex: 1;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
   font-size: 14px;
+  line-height: 1.6;
   word-break: break-all;
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 0;
   user-select: all;
 }
 </style>

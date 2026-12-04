@@ -1,12 +1,25 @@
 <script setup lang="ts">
-import type { FormInstance, FormRules } from "element-plus";
-import { ElMessageBox } from "element-plus";
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import { useCurrentProjectStore } from "../stores/currentProject";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  confirm,
+  type FormInstance,
+  type FormRules,
+} from "../ui";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -18,9 +31,11 @@ interface Project {
   createdAt: string;
 }
 
-const loading = ref(false);
-const errorMessage = ref("");
+const loading = ref(true);
+const loadError = ref("");
+const actionError = ref("");
 const projects = ref<Project[]>([]);
+const deletingId = ref<string | null>(null);
 
 const dialogVisible = ref(false);
 const submitting = ref(false);
@@ -38,18 +53,42 @@ const rules: FormRules = {
   name: [{ required: true, message: t("page.projects.nameRequired"), trigger: "blur" }],
 };
 
+const columns = computed(() => [
+  {
+    key: "name",
+    label: t("page.projects.name"),
+    minWidth: 240,
+    overflowTooltip: true,
+  },
+  { key: "createdAt", label: t("page.projects.createdAt"), width: 200 },
+  {
+    key: "actions",
+    label: t("page.projects.colActions"),
+    width: 170,
+    align: "right" as const,
+  },
+]);
+
+const rows = computed<Record<string, unknown>[]>(
+  () => projects.value as unknown as Record<string, unknown>[],
+);
+
+function asProject(row: Record<string, unknown>): Project {
+  return row as unknown as Project;
+}
+
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
 }
 
 async function load(): Promise<void> {
   loading.value = true;
-  errorMessage.value = "";
+  loadError.value = "";
   try {
     const res = await api<{ projects: Project[] }>("/api/projects");
     projects.value = res.projects;
   } catch {
-    errorMessage.value = t("page.projects.loadError");
+    loadError.value = t("page.projects.loadError");
   } finally {
     loading.value = false;
   }
@@ -70,7 +109,11 @@ function openDialog(): void {
 
 async function onSubmit(): Promise<void> {
   createError.value = "";
-  await formRef.value?.validate();
+  try {
+    await formRef.value?.validate();
+  } catch {
+    return;
+  }
   submitting.value = true;
   try {
     await api("/api/projects", {
@@ -96,9 +139,17 @@ function openRename(row: Project): void {
   renameVisible.value = true;
 }
 
+function onRenameRow(row: Record<string, unknown>): void {
+  openRename(asProject(row));
+}
+
 async function onRename(): Promise<void> {
   renameError.value = "";
-  await renameFormRef.value?.validate();
+  try {
+    await renameFormRef.value?.validate();
+  } catch {
+    return;
+  }
   renameSubmitting.value = true;
   try {
     await api(`/api/projects/${renameForm.id}`, {
@@ -117,143 +168,209 @@ async function onRename(): Promise<void> {
 }
 
 async function onDelete(row: Project): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      t("page.projects.deleteConfirm", { name: row.name }),
-      t("page.projects.deleteTitle"),
-      { type: "warning", confirmButtonText: t("page.projects.delete"), cancelButtonText: t("page.projects.cancel") },
-    );
-  } catch {
-    return; // Cancelled.
-  }
+  const confirmed = await confirm({
+    title: t("page.projects.deleteTitle"),
+    message: t("page.projects.deleteConfirm", { name: row.name }),
+    confirmLabel: t("page.projects.delete"),
+    cancelLabel: t("page.projects.cancel"),
+  });
+  if (!confirmed) return;
+
+  actionError.value = "";
+  deletingId.value = row.id;
   try {
     await api(`/api/projects/${row.id}`, { method: "DELETE" });
     await load();
     await resyncCurrentProject();
   } catch {
-    errorMessage.value = t("page.projects.deleteError");
+    actionError.value = t("page.projects.deleteError");
+  } finally {
+    deletingId.value = null;
   }
+}
+
+function onDeleteRow(row: Record<string, unknown>): void {
+  void onDelete(asProject(row));
 }
 
 function openProject(row: Project): void {
   currentProject.setCurrent(row.id);
-  router.push(`/projects/${row.id}/rounds`);
+  void router.push(`/projects/${row.id}/rounds`);
 }
+
+function onRowClick(row: Record<string, unknown>): void {
+  openProject(asProject(row));
+}
+
+watch(dialogVisible, (visible) => {
+  if (!visible) formRef.value?.resetFields();
+});
+watch(renameVisible, (visible) => {
+  if (!visible) renameFormRef.value?.resetFields();
+});
 
 onMounted(load);
 </script>
 
 <template>
   <div class="project-manage-page">
-    <div class="page-header">
-      <h1 class="page-title">{{ t("page.projects.title") }}</h1>
-      <el-button type="primary" @click="openDialog">{{ t("page.projects.create") }}</el-button>
-    </div>
-    <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="page-error" />
-    <el-card>
-      <el-table v-loading="loading" :data="projects" highlight-current-row @row-click="openProject">
-        <el-table-column prop="name" :label="t('page.projects.name')" min-width="240" class-name="clickable-cell" />
-        <el-table-column :label="t('page.projects.createdAt')" width="200">
-          <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.projects.colActions')" width="160">
-          <template #default="{ row }">
-            <el-button text type="primary" @click.stop="openRename(row)">
-              {{ t("page.projects.rename") }}
-            </el-button>
-            <el-button text type="danger" @click.stop="onDelete(row)">
-              {{ t("page.projects.delete") }}
-            </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>{{ t("page.projects.empty") }}</template>
-      </el-table>
-    </el-card>
+    <PageHeader :title="t('page.projects.title')" :subtitle="t('page.projects.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openDialog">
+          {{ t("page.projects.create") }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
-    <el-dialog
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
+    <AppAlert v-if="actionError" type="error" :title="actionError" :closable="false" />
+
+    <DataTable
+      v-if="loading || projects.length > 0"
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :empty-text="t('page.projects.empty')"
+      row-class-name="project-row"
+      @row-click="onRowClick"
+    >
+      <template #cell-name="{ row }">
+        <span class="project-link">{{ row.name }}</span>
+      </template>
+      <template #cell-createdAt="{ row }">
+        {{ formatDate(String(row.createdAt)) }}
+      </template>
+      <template #cell-actions="{ row }">
+        <div class="row-actions" @click.stop>
+          <AppButton variant="ghost" size="sm" @click.stop="onRenameRow(row)">
+            {{ t("page.projects.rename") }}
+          </AppButton>
+          <AppButton
+            variant="danger"
+            size="sm"
+            :loading="deletingId === row.id"
+            @click.stop="onDeleteRow(row)"
+          >
+            {{ t("page.projects.delete") }}
+          </AppButton>
+        </div>
+      </template>
+    </DataTable>
+    <EmptyState
+      v-else-if="!loadError"
+      :title="t('page.projects.empty')"
+      :description="t('page.projects.emptyHint')"
+    >
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openDialog">
+          {{ t("page.projects.create") }}
+        </AppButton>
+      </template>
+    </EmptyState>
+
+    <AppDialog
       v-model="dialogVisible"
       :title="t('page.projects.dialogTitle')"
       width="420px"
-      @closed="formRef?.resetFields()"
     >
-      <el-alert v-if="createError" type="error" :title="createError" class="dialog-error" />
-      <el-form
+      <AppAlert
+        v-if="createError"
+        type="error"
+        :title="createError"
+        :closable="false"
+      />
+      <AppForm
         ref="formRef"
         :model="form"
         :rules="rules"
         label-position="top"
         @submit.prevent="onSubmit"
       >
-        <el-form-item :label="t('page.projects.nameLabel')" prop="name">
-          <el-input
+        <AppFormItem :label="t('page.projects.nameLabel')" prop="name">
+          <AppInput
             v-model="form.name"
             :placeholder="t('page.projects.namePlaceholder')"
-            maxlength="200"
+            :maxlength="200"
           />
-        </el-form-item>
-      </el-form>
+        </AppFormItem>
+      </AppForm>
       <template #footer>
-        <el-button @click="dialogVisible = false">{{ t("page.projects.cancel") }}</el-button>
-        <el-button
-          type="primary"
-          native-type="submit"
+        <AppButton variant="secondary" @click="dialogVisible = false">
+          {{ t("page.projects.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
           :loading="submitting"
           :disabled="submitting"
           @click="onSubmit"
         >
           {{ submitting ? t("page.projects.submitting") : t("page.projects.submit") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="renameVisible" :title="t('page.projects.renameTitle')" width="420px">
-      <el-alert v-if="renameError" type="error" :title="renameError" class="dialog-error" />
-      <el-form
+    <AppDialog
+      v-model="renameVisible"
+      :title="t('page.projects.renameTitle')"
+      width="420px"
+    >
+      <AppAlert
+        v-if="renameError"
+        type="error"
+        :title="renameError"
+        :closable="false"
+      />
+      <AppForm
         ref="renameFormRef"
         :model="renameForm"
         :rules="rules"
         label-position="top"
         @submit.prevent="onRename"
       >
-        <el-form-item :label="t('page.projects.nameLabel')" prop="name">
-          <el-input v-model="renameForm.name" maxlength="200" />
-        </el-form-item>
-      </el-form>
+        <AppFormItem :label="t('page.projects.nameLabel')" prop="name">
+          <AppInput v-model="renameForm.name" :maxlength="200" />
+        </AppFormItem>
+      </AppForm>
       <template #footer>
-        <el-button @click="renameVisible = false">{{ t("page.projects.cancel") }}</el-button>
-        <el-button
-          type="primary"
-          native-type="submit"
+        <AppButton variant="secondary" @click="renameVisible = false">
+          {{ t("page.projects.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
           :loading="renameSubmitting"
           :disabled="renameSubmitting"
           @click="onRename"
         >
-          {{ renameSubmitting ? t("page.projects.submitting") : t("page.projects.submit") }}
-        </el-button>
+          {{ renameSubmitting ? t("page.projects.saving") : t("page.projects.save") }}
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.page-header {
+.project-manage-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.project-link {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+:deep(.project-row) {
+  cursor: pointer;
+}
+
+.row-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.page-error {
-  margin-bottom: 16px;
-}
-.dialog-error {
-  margin-bottom: 12px;
-}
-:deep(.clickable-cell) {
-  cursor: pointer;
-  color: var(--el-color-primary);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
 </style>

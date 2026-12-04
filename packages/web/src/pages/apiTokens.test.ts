@@ -70,6 +70,16 @@ function findButton(text: string): HTMLButtonElement {
   return button as HTMLButtonElement;
 }
 
+/** Element Plus keeps a hidden measuring row for column slots, so the revoke
+ *  action must come from the rendered table body. */
+function findTableButton(text: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll("tbody td button")].find(
+    (b) => b.textContent?.trim() === text,
+  );
+  expect(button, `table button "${text}" should be rendered`).toBeDefined();
+  return button as HTMLButtonElement;
+}
+
 function setInput(input: HTMLInputElement, value: string): void {
   input.value = value;
   input.dispatchEvent(new Event("input"));
@@ -130,6 +140,9 @@ describe("API tokens page", () => {
       expect(document.body.textContent).toContain("qj_new_plaintext_secret");
       expect(document.body.textContent).toContain("只显示一次");
     });
+    const chip = document.querySelector(".one-time-secret");
+    expect(chip?.textContent).toContain("qj_new_plaintext_secret");
+    expect(chip?.classList.contains("token-value")).toBe(true);
     const postCall = apiMock.mock.calls.find(
       ([path, options]) =>
         path === "/api/tokens" && (options as RequestInit | undefined)?.method === "POST",
@@ -206,7 +219,7 @@ describe("API tokens page", () => {
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain("CI 部署"),
     );
-    findButton("吊销").click();
+    findTableButton("吊销").click();
 
     await vi.waitFor(() => {
       expect(confirmMock).toHaveBeenCalled();

@@ -17,8 +17,9 @@ export { default as AppTabs } from "./primitives/AppTabs.vue";
 export { default as AppTag } from "./primitives/AppTag.vue";
 export { default as AppTextarea } from "./primitives/AppTextarea.vue";
 
+export type { ConfirmOptions } from "./feedback";
+export { confirm, toast } from "./feedback";
 export type { FormInstance, FormRules } from "./form";
-export { toast } from "./feedback";
 
 export { default as CascadeFunnel, funnelWidth } from "./patterns/CascadeFunnel.vue";
 export { default as CoverageBar, coveragePercent } from "./patterns/CoverageBar.vue";

@@ -1,12 +1,27 @@
 <script setup lang="ts">
-import type { FormInstance, FormRules } from "element-plus";
-import { ElMessage } from "element-plus";
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
-import { api, ApiError } from "../api/client";
+import { ApiError, api } from "../api/client";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  AppSelect,
+  AppTag,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  toast,
+  type FormInstance,
+  type FormRules,
+} from "../ui";
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 
 interface Member {
   id: string;
@@ -17,8 +32,9 @@ interface Member {
   roles: string[];
 }
 
-const loading = ref(false);
-const errorMessage = ref("");
+const loading = ref(true);
+const loadError = ref("");
+const resetError = ref("");
 const members = ref<Member[]>([]);
 const availableRoles = ref<string[]>([]);
 
@@ -39,6 +55,47 @@ const inviteRules: FormRules = {
   role: [{ required: true, message: t("page.members.roleRequired"), trigger: "change" }],
 };
 
+const columns = computed(() => [
+  {
+    key: "email",
+    label: t("page.members.email"),
+    minWidth: 220,
+    overflowTooltip: true,
+  },
+  { key: "name", label: t("page.members.name"), minWidth: 120 },
+  { key: "roles", label: t("page.members.roles"), minWidth: 180 },
+  { key: "status", label: t("page.members.status"), width: 100 },
+  { key: "createdAt", label: t("page.members.createdAt"), width: 200 },
+  {
+    key: "actions",
+    label: t("page.members.actions"),
+    width: 130,
+    align: "right" as const,
+    fixed: "right" as const,
+  },
+]);
+
+const rows = computed<Record<string, unknown>[]>(
+  () => members.value as unknown as Record<string, unknown>[],
+);
+
+const roleOptions = computed(() =>
+  availableRoles.value.map((role) => ({ value: role, label: roleLabel(role) })),
+);
+
+function asMember(row: Record<string, unknown>): Member {
+  return row as unknown as Member;
+}
+
+function rolesOf(row: Record<string, unknown>): string[] {
+  return Array.isArray(row.roles) ? (row.roles as string[]) : [];
+}
+
+function roleLabel(role: string): string {
+  const key = `page.members.role.${role}`;
+  return te(key) ? t(key) : role;
+}
+
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
 }
@@ -47,14 +104,19 @@ function statusText(status: string): string {
   return status === "disabled" ? t("page.members.statusDisabled") : t("page.members.statusActive");
 }
 
+function statusTone(status: string): "success" | "danger" {
+  return status === "disabled" ? "danger" : "success";
+}
+
 async function load(): Promise<void> {
   loading.value = true;
-  errorMessage.value = "";
+  loadError.value = "";
+  resetError.value = "";
   try {
     const res = await api<{ members: Member[] }>("/api/members");
     members.value = res.members;
   } catch {
-    errorMessage.value = t("page.members.loadError");
+    loadError.value = t("page.members.loadError");
   } finally {
     loading.value = false;
   }
@@ -78,15 +140,19 @@ function showInitialPassword(password: string): void {
 async function copyPassword(): Promise<void> {
   try {
     await navigator.clipboard.writeText(passwordDialog.password);
-    ElMessage.success(t("page.members.copySuccess"));
+    toast.success(t("page.members.copySuccess"));
   } catch {
-    ElMessage.warning(t("page.members.copyFailed"));
+    toast.warning(t("page.members.copyFailed"));
   }
 }
 
 async function onInvite(): Promise<void> {
   inviteError.value = "";
-  await inviteFormRef.value?.validate();
+  try {
+    await inviteFormRef.value?.validate();
+  } catch {
+    return;
+  }
   inviting.value = true;
   try {
     const res = await api<{ initialPassword: string }>("/api/members", {
@@ -112,7 +178,7 @@ async function onInvite(): Promise<void> {
 }
 
 async function onResetPassword(member: Member): Promise<void> {
-  errorMessage.value = "";
+  resetError.value = "";
   try {
     const res = await api<{ initialPassword: string }>(
       `/api/members/${member.id}/reset-password`,
@@ -120,9 +186,25 @@ async function onResetPassword(member: Member): Promise<void> {
     );
     showInitialPassword(res.initialPassword);
   } catch {
-    errorMessage.value = t("page.members.resetError");
+    resetError.value = t("page.members.resetError");
   }
 }
+
+function onResetRow(row: Record<string, unknown>): void {
+  void onResetPassword(asMember(row));
+}
+
+// AppDialog wraps ElDialog without re-emitting its @closed hook, so clear the
+// one-time secret and stale validation when the model flips back to false.
+watch(inviteVisible, (visible) => {
+  if (!visible) inviteFormRef.value?.resetFields();
+});
+watch(
+  () => passwordDialog.visible,
+  (visible) => {
+    if (!visible) passwordDialog.password = "";
+  },
+);
 
 onMounted(async () => {
   await load();
@@ -134,154 +216,189 @@ onMounted(async () => {
 
 <template>
   <div class="members-page">
-    <div class="page-header">
-      <h1 class="page-title">{{ t("page.members.title") }}</h1>
-      <el-button type="primary" @click="openInvite">{{ t("page.members.invite") }}</el-button>
-    </div>
-    <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="page-error" />
-    <el-card>
-      <el-table v-loading="loading" :data="members">
-        <el-table-column prop="email" :label="t('page.members.email')" min-width="220" />
-        <el-table-column prop="name" :label="t('page.members.name')" min-width="120" />
-        <el-table-column :label="t('page.members.roles')" min-width="160">
-          <template #default="{ row }">
-            <el-tag v-for="role in row.roles" :key="role" size="small" class="role-tag">
-              {{ role }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.members.status')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'disabled' ? 'danger' : 'success'" size="small">
-              {{ statusText(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.members.createdAt')" width="200">
-          <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.members.actions')" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="onResetPassword(row)">
-              {{ t("page.members.resetPassword") }}
-            </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>{{ t("page.members.empty") }}</template>
-      </el-table>
-    </el-card>
+    <PageHeader :title="t('page.members.title')" :subtitle="t('page.members.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openInvite">
+          {{ t("page.members.invite") }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
-    <el-dialog
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
+    <AppAlert v-if="resetError" type="error" :title="resetError" :closable="false" />
+
+    <DataTable
+      v-if="loading || members.length > 0"
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :empty-text="t('page.members.empty')"
+    >
+      <template #cell-roles="{ row }">
+        <span class="role-tags">
+          <AppTag v-for="role in rolesOf(row)" :key="role" tone="neutral">
+            {{ roleLabel(role) }}
+          </AppTag>
+        </span>
+      </template>
+      <template #cell-status="{ row }">
+        <AppTag :tone="statusTone(String(row.status))">
+          {{ statusText(String(row.status)) }}
+        </AppTag>
+      </template>
+      <template #cell-createdAt="{ row }">
+        {{ formatDate(String(row.createdAt)) }}
+      </template>
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <AppButton variant="ghost" size="sm" @click="onResetRow(row)">
+            {{ t("page.members.resetPassword") }}
+          </AppButton>
+        </div>
+      </template>
+    </DataTable>
+    <EmptyState
+      v-else-if="!loadError"
+      :title="t('page.members.empty')"
+      :description="t('page.members.emptyHint')"
+    >
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openInvite">
+          {{ t("page.members.invite") }}
+        </AppButton>
+      </template>
+    </EmptyState>
+
+    <AppDialog
       v-model="inviteVisible"
       :title="t('page.members.inviteDialogTitle')"
       width="440px"
-      @closed="inviteFormRef?.resetFields()"
     >
-      <el-alert v-if="inviteError" type="error" :title="inviteError" class="dialog-error" />
-      <el-form
+      <AppAlert
+        v-if="inviteError"
+        type="error"
+        :title="inviteError"
+        :closable="false"
+      />
+      <AppForm
         ref="inviteFormRef"
         :model="inviteForm"
         :rules="inviteRules"
         label-position="top"
         @submit.prevent="onInvite"
       >
-        <el-form-item :label="t('page.members.emailLabel')" prop="email">
-          <el-input
+        <AppFormItem :label="t('page.members.emailLabel')" prop="email">
+          <AppInput
             v-model="inviteForm.email"
-            type="email"
+            autocomplete="email"
             :placeholder="t('page.members.emailPlaceholder')"
           />
-        </el-form-item>
-        <el-form-item :label="t('page.members.nameLabel')" prop="name">
-          <el-input
+        </AppFormItem>
+        <AppFormItem :label="t('page.members.nameLabel')" prop="name">
+          <AppInput
             v-model="inviteForm.name"
             :placeholder="t('page.members.namePlaceholder')"
-            maxlength="100"
+            :maxlength="100"
           />
-        </el-form-item>
-        <el-form-item :label="t('page.members.roleLabel')" prop="role">
-          <el-select v-model="inviteForm.role" :placeholder="t('page.members.rolePlaceholder')">
-            <el-option v-for="role in availableRoles" :key="role" :label="role" :value="role" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+        </AppFormItem>
+        <AppFormItem :label="t('page.members.roleLabel')" prop="role">
+          <AppSelect
+            v-model="inviteForm.role"
+            :options="roleOptions"
+            :placeholder="t('page.members.rolePlaceholder')"
+            class="dialog-field"
+          />
+        </AppFormItem>
+      </AppForm>
       <template #footer>
-        <el-button @click="inviteVisible = false">{{ t("page.members.cancel") }}</el-button>
-        <el-button
-          type="primary"
-          native-type="submit"
+        <AppButton variant="secondary" @click="inviteVisible = false">
+          {{ t("page.members.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
           :loading="inviting"
           :disabled="inviting"
           @click="onInvite"
         >
           {{ inviting ? t("page.members.submitting") : t("page.members.submit") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog
+    <AppDialog
       v-model="passwordDialog.visible"
       :title="t('page.members.initialPasswordTitle')"
       width="440px"
       :close-on-click-modal="false"
     >
-      <el-alert
+      <AppAlert
         type="warning"
         :title="t('page.members.initialPasswordWarning')"
         :closable="false"
-        show-icon
         class="password-warning"
       />
-      <div class="password-row">
-        <code class="password-value">{{ passwordDialog.password }}</code>
-        <el-button size="small" @click="copyPassword">{{ t("page.members.copyPassword") }}</el-button>
+      <div class="secret-row">
+        <code class="one-time-secret password-value">{{ passwordDialog.password }}</code>
+        <AppButton variant="secondary" size="sm" @click="copyPassword">
+          {{ t("page.members.copyPassword") }}
+        </AppButton>
       </div>
       <template #footer>
-        <el-button type="primary" @click="passwordDialog.visible = false">
+        <AppButton variant="primary" @click="passwordDialog.visible = false">
           {{ t("page.members.confirm") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.page-header {
+.members-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.role-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.row-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  justify-content: flex-end;
 }
-.page-title {
-  margin: 0;
-  font-size: 20px;
+
+.dialog-field {
+  width: 100%;
 }
-.page-error {
-  margin-bottom: 16px;
-}
-.dialog-error {
-  margin-bottom: 16px;
-}
-.role-tag {
-  margin-right: 4px;
-}
+
 .password-warning {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
-.password-row {
+
+.secret-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
-.password-value {
+
+.one-time-secret {
   flex: 1;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
   font-size: 16px;
   letter-spacing: 1px;
+  word-break: break-all;
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 0;
   user-select: all;
 }
 </style>
