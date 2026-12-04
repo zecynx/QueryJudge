@@ -15,6 +15,7 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  SectionHeader,
   confirm,
   toast,
 } from "../ui";
@@ -41,6 +42,32 @@ const createForm = reactive({ name: "" });
 
 const revealVisible = ref(false);
 const revealedToken = ref("");
+
+interface GuideSnippet {
+  key: string;
+  labelKey: string;
+  code: string;
+}
+
+const usageTags = ["CI", "脚本", "MCP", "Agent"];
+
+const guideSnippets: GuideSnippet[] = [
+  {
+    key: "curl",
+    labelKey: "apiTokens.guide.how.snippetCurl",
+    code: 'curl -H "Authorization: Bearer $QUERYJUDGE_API_TOKEN" "$QUERYJUDGE_BASE_URL/api/projects"',
+  },
+  {
+    key: "mcp",
+    labelKey: "apiTokens.guide.how.snippetMcp",
+    code: "QUERYJUDGE_BASE_URL=https://queryjudge.example.com QUERYJUDGE_API_TOKEN=qj_... npx -y @queryjudge/mcp",
+  },
+  {
+    key: "claude",
+    labelKey: "apiTokens.guide.how.snippetClaude",
+    code: 'claude mcp add queryjudge -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com -e "QUERYJUDGE_API_TOKEN=<your-token>" -- npx -y @queryjudge/mcp',
+  },
+];
 
 const columns = computed(() => [
   {
@@ -96,13 +123,21 @@ function showRevealedToken(token: string): void {
   revealVisible.value = true;
 }
 
-async function copyToken(): Promise<void> {
+async function copyText(text: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(revealedToken.value);
+    await navigator.clipboard.writeText(text);
     toast.success(t("apiTokens.copySuccess"));
   } catch {
     toast.warning(t("apiTokens.copyFailed"));
   }
+}
+
+async function copyToken(): Promise<void> {
+  await copyText(revealedToken.value);
+}
+
+function copySnippet(code: string): void {
+  void copyText(code);
 }
 
 async function onCreate(): Promise<void> {
@@ -175,6 +210,61 @@ onMounted(load);
         </AppButton>
       </template>
     </PageHeader>
+
+    <section class="token-guide" :aria-label="t('apiTokens.guide.title')">
+      <SectionHeader
+        :title="t('apiTokens.guide.title')"
+        :description="t('apiTokens.guide.subtitle')"
+      />
+      <div class="guide-grid">
+        <article class="guide-panel guide-panel--what">
+          <SectionHeader :title="t('apiTokens.guide.what.title')" />
+          <p class="guide-body">{{ t("apiTokens.guide.what.body") }}</p>
+          <div class="guide-tags">
+            <AppTag v-for="tag in usageTags" :key="tag" tone="neutral">{{ tag }}</AppTag>
+          </div>
+        </article>
+
+        <article class="guide-panel guide-panel--how">
+          <SectionHeader
+            :title="t('apiTokens.guide.how.title')"
+            :description="t('apiTokens.guide.how.description')"
+          />
+          <ol class="guide-steps">
+            <li>{{ t("apiTokens.guide.how.stepCreate") }}</li>
+            <li>{{ t("apiTokens.guide.how.stepStore") }}</li>
+            <li>{{ t("apiTokens.guide.how.stepRequest") }}</li>
+          </ol>
+          <div class="snippets">
+            <div v-for="snippet in guideSnippets" :key="snippet.key" class="snippet">
+              <div class="snippet-head">
+                <span class="snippet-label">{{ t(snippet.labelKey) }}</span>
+                <AppButton
+                  variant="ghost"
+                  size="sm"
+                  :aria-label="`${t('apiTokens.guide.how.copy')} ${t(snippet.labelKey)}`"
+                  @click="copySnippet(snippet.code)"
+                >
+                  {{ t("apiTokens.guide.how.copy") }}
+                </AppButton>
+              </div>
+              <pre class="snippet-code"><code>{{ snippet.code }}</code></pre>
+            </div>
+          </div>
+        </article>
+
+        <article class="guide-panel guide-panel--security">
+          <SectionHeader :title="t('apiTokens.guide.security.title')" />
+          <ul class="guide-list">
+            <li>{{ t("apiTokens.guide.security.dedicatedAccount") }}</li>
+            <li>{{ t("apiTokens.guide.security.revoke") }}</li>
+            <li>{{ t("apiTokens.guide.security.sessionOnly") }}</li>
+            <li>{{ t("apiTokens.guide.security.limit") }}</li>
+            <li>{{ t("apiTokens.guide.security.demo") }}</li>
+          </ul>
+        </article>
+      </div>
+    </section>
 
     <ErrorState v-if="errorMessage" :title="errorMessage" @retry="load" />
 
@@ -300,6 +390,130 @@ onMounted(load);
   margin: 0 auto;
 }
 
+.token-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.guide-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-areas:
+    "what how"
+    "security how";
+  gap: var(--space-3);
+}
+
+.guide-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+}
+
+.guide-panel--what {
+  grid-area: what;
+}
+
+.guide-panel--how {
+  grid-area: how;
+}
+
+.guide-panel--security {
+  grid-area: security;
+}
+
+.guide-body {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.guide-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.guide-steps,
+.guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.guide-steps {
+  padding-left: 20px;
+}
+
+.guide-list {
+  padding-left: 18px;
+}
+
+.guide-steps li::marker {
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.guide-list li::marker {
+  color: var(--warning);
+}
+
+.snippets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.snippet {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.snippet-label {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.snippet-code {
+  margin: 0;
+  padding: var(--space-3);
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.snippet-code code {
+  font-family: inherit;
+}
+
 .token-prefix {
   font-family: var(--font-mono);
   color: var(--text-muted);
@@ -334,5 +548,15 @@ onMounted(load);
   border: 1px solid var(--line);
   border-radius: 0;
   user-select: all;
+}
+
+@media (max-width: 1100px) {
+  .guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "what"
+      "how"
+      "security";
+  }
 }
 </style>

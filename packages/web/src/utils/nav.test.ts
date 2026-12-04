@@ -12,17 +12,22 @@ function sectionKeys(roles: string[], projectId: string | null, key: string): st
 }
 
 describe("buildNavSections", () => {
-  it("hides project sections when there is no project", () => {
-    expect(buildNavSections(["rater"], null)).toEqual([]);
+  it("keeps AI tokens and tenant settings when there is no project", () => {
+    const raterSections = buildNavSections(["rater"], null);
+    expect(raterSections.map((s) => s.key)).toEqual(["ai"]);
+    expect(raterSections[0].items.map((i) => i.key)).toEqual(["tokens"]);
+    expect(raterSections[0].items[0].path).toBe("/settings/tokens");
+
     // PM keeps the settings group (project management) even with no project.
     const pmSections = buildNavSections(["project_manager"], null);
-    expect(pmSections.map((s) => s.key)).toEqual(["settings"]);
-    expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage"]);
+    expect(pmSections.map((s) => s.key)).toEqual(["ai", "settings"]);
+    expect(pmSections[0].items.map((i) => i.key)).toEqual(["tokens"]);
+    expect(pmSections[1].items.map((i) => i.key)).toEqual(["projectManage"]);
   });
 
-  it("gives raters the dashboard, rating desk, rounds, records, exam, and query library", () => {
+  it("gives raters the dashboard, rating desk, rounds, records, exam, query library, and tokens", () => {
     const sections = buildNavSections(["rater"], "p1");
-    expect(sections.map((s) => s.key)).toEqual(["work", "data"]);
+    expect(sections.map((s) => s.key)).toEqual(["work", "data", "ai"]);
     expect(itemKeys(["rater"], "p1")).toEqual([
       "dashboard",
       "rating",
@@ -30,6 +35,7 @@ describe("buildNavSections", () => {
       "myRecords",
       "exam",
       "queries",
+      "tokens",
     ]);
   });
 
@@ -40,12 +46,13 @@ describe("buildNavSections", () => {
     expect(itemKeys(["rater"], "p1")).not.toContain("arbitration");
   });
 
-  it("arbitrator sees exactly the dashboard, arbitration desk, rounds, and query library", () => {
+  it("arbitrator sees exactly the dashboard, arbitration desk, rounds, query library, and tokens", () => {
     expect(itemKeys(["arbitrator"], "p1")).toEqual([
       "dashboard",
       "arbitration",
       "rounds",
       "queries",
+      "tokens",
     ]);
   });
 
@@ -60,13 +67,14 @@ describe("buildNavSections", () => {
       "queries",
       "golden",
       "searchSources",
+      "tokens",
       "llm",
       "performance",
       "projectManage",
     ]) {
       expect(keys).toContain(key);
     }
-    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm"]);
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["tokens", "llm"]);
   });
 
   it("puts the dashboard first with the project home path", () => {
@@ -100,10 +108,31 @@ describe("buildNavSections", () => {
       "queries",
       "golden",
       "searchSources",
+      "tokens",
       "llm",
       "performance",
       "projectManage",
     ]);
+  });
+});
+
+describe("API token nav item", () => {
+  it("shows the AI group with tokens only to raters and arbitrators", () => {
+    expect(sectionKeys(["rater"], "p1", "ai")).toEqual(["tokens"]);
+    expect(sectionKeys(["arbitrator"], "p1", "ai")).toEqual(["tokens"]);
+  });
+
+  it("shows tokens plus AI 评分员 to PM and admin", () => {
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["tokens", "llm"]);
+    expect(sectionKeys(["tenant_admin"], "p1", "ai")).toEqual(["tokens", "llm"]);
+  });
+
+  it("builds the token path and label for the AI group", () => {
+    const tokens = buildNavSections(["rater"], "p1")
+      .flatMap((s) => s.items)
+      .find((i) => i.key === "tokens");
+    expect(tokens?.path).toBe("/settings/tokens");
+    expect(tokens?.labelKey).toBe("layout.navTokens");
   });
 });
 

@@ -105,6 +105,34 @@ describe("API tokens page", () => {
     expect(apiMock).toHaveBeenCalledWith("/api/tokens");
   });
 
+  it("explains what tokens are, how to use them, and the security boundaries", async () => {
+    apiMock.mockResolvedValue({ tokens: [] });
+    const el = await mountPage();
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("它是什么");
+      expect(el.textContent).toContain("怎么用");
+      expect(el.textContent).toContain("安全边界");
+    });
+
+    const codes = [...el.querySelectorAll(".snippet-code")].map((node) =>
+      node.textContent?.trim(),
+    );
+    expect(codes).toHaveLength(3);
+    expect(codes).toContain(
+      'curl -H "Authorization: Bearer $QUERYJUDGE_API_TOKEN" "$QUERYJUDGE_BASE_URL/api/projects"',
+    );
+    expect(codes).toContain(
+      "QUERYJUDGE_BASE_URL=https://queryjudge.example.com QUERYJUDGE_API_TOKEN=qj_... npx -y @queryjudge/mcp",
+    );
+    expect(codes).toContain(
+      'claude mcp add queryjudge -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com -e "QUERYJUDGE_API_TOKEN=<your-token>" -- npx -y @queryjudge/mcp',
+    );
+    expect(el.querySelectorAll(".snippet-head button")).toHaveLength(3);
+    expect(el.textContent).toContain("最多保留 20 个有效 Token");
+    expect(el.textContent).toContain("仅接受浏览器 session");
+  });
+
   it("creates a token and shows the plaintext exactly once with a warning", async () => {
     apiMock.mockImplementation((path: string, options?: RequestInit) => {
       if (path === "/api/tokens" && options?.method === "POST") {

@@ -17,8 +17,9 @@ const EXAM_TAKERS = ["rater", "tenant_admin", "project_manager"];
 /**
  * Builds the sidebar's grouped navigation for a role set and the current
  * project. Visibility mirrors the API's role gates (UX only — the API still
- * enforces 403). Without a current project the project-scoped groups
- * (work/data/ai) disappear; tenant-level settings entries stay.
+ * enforces 403). Without a current project the project-scoped work/data
+ * entries disappear; the AI group keeps the tenant-level token shortcut, and
+ * tenant-level settings entries stay.
  */
 export function buildNavSections(roles: string[], projectId: string | null): NavSection[] {
   const has = (...allowed: string[]) => allowed.some((role) => roles.includes(role));
@@ -60,15 +61,21 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       });
     }
     sections.push({ key: "data", labelKey: "layout.navData", items: data });
-
-    if (has(...PM_ADMIN)) {
-      sections.push({
-        key: "ai",
-        labelKey: "layout.navAi",
-        items: [{ key: "llm", path: `${p}/llm-configs`, labelKey: "layout.navLlm" }],
-      });
-    }
   }
+
+  // Every signed-in user owns API tokens; the AI 评分员 config stays PM/admin
+  // only and needs a current project for its project-scoped path.
+  const ai: NavItem[] = [
+    { key: "tokens", path: "/settings/tokens", labelKey: "layout.navTokens" },
+  ];
+  if (projectId && has(...PM_ADMIN)) {
+    ai.push({
+      key: "llm",
+      path: `/projects/${projectId}/llm-configs`,
+      labelKey: "layout.navLlm",
+    });
+  }
+  sections.push({ key: "ai", labelKey: "layout.navAi", items: ai });
 
   const settings: NavItem[] = [];
   if (has(...PM_ADMIN) && projectId) {

@@ -18,6 +18,7 @@ export default {
     navGolden: "黄金题库",
     navSearchSources: "搜索源",
     navLlm: "AI 评分员",
+    navTokens: "API Token",
     navProjectManage: "项目管理",
     navMembers: "成员",
     newEvaluation: "新建评测",
@@ -64,6 +65,36 @@ export default {
     revokeSuccess: "API Token 已吊销",
     revokeError: "吊销失败，请稍后重试",
     headerTooltip: "API Token",
+    guide: {
+      title: "使用指南",
+      subtitle: "API Token 供机器调用；浏览器登录仍使用账号密码。",
+      what: {
+        title: "它是什么",
+        body: "API Token 是 CI、脚本、MCP 与 Agent 访问 QueryJudge API 的 Bearer 凭据，不是浏览器登录方式。Token 完全继承所属用户的角色与租户范围，不额外放大权限。",
+      },
+      how: {
+        title: "怎么用",
+        description:
+          "创建 → 明文只显示一次 → 存入 CI secret 或 MCP 环境变量 → 请求头携带 Authorization: Bearer qj_...。",
+        stepCreate: "创建 Token，并立即复制仅显示一次的明文。",
+        stepStore: "把明文存进 CI secret 或 MCP 环境变量，不要提交到代码仓库。",
+        stepRequest: "请求时附带 Authorization: Bearer qj_... 请求头。",
+        snippetCurl: "curl",
+        snippetMcp: "MCP 环境变量",
+        snippetClaude: "Claude Code",
+        copy: "复制",
+      },
+      security: {
+        title: "安全边界",
+        dedicatedAccount:
+          "建议为 CI / MCP 创建专用的最小权限账号，只授予必需的项目角色。",
+        revoke: "Token 泄露后立即吊销，吊销即时生效，使用该 Token 的客户端会立刻失效。",
+        sessionOnly:
+          "成员、项目管理等管理端点仅接受浏览器 session，API Token 无法调用。",
+        limit: "每个用户最多保留 20 个有效 Token；达到上限请先吊销不再使用的 Token。",
+        demo: "演示实例的共享账号不签发 API Token。",
+      },
+    },
   },
   page: {
     dashboard: {
