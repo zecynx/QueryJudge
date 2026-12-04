@@ -6,3 +6,13 @@ export { default as AppSkeleton } from "./primitives/AppSkeleton.vue";
 export { default as AppSelect } from "./primitives/AppSelect.vue";
 export { default as AppTabs } from "./primitives/AppTabs.vue";
 export { default as AppTag } from "./primitives/AppTag.vue";
+
+export { default as CascadeFunnel, funnelWidth } from "./patterns/CascadeFunnel.vue";
+export { default as CoverageBar, coveragePercent } from "./patterns/CoverageBar.vue";
+export { default as EmptyState } from "./patterns/EmptyState.vue";
+export { default as ErrorState } from "./patterns/ErrorState.vue";
+export { default as GradeBadge } from "./patterns/GradeBadge.vue";
+export { default as MetricTile } from "./patterns/MetricTile.vue";
+export { default as PageHeader } from "./patterns/PageHeader.vue";
+export { default as SectionHeader } from "./patterns/SectionHeader.vue";
+export { default as StatusBadge } from "./patterns/StatusBadge.vue";

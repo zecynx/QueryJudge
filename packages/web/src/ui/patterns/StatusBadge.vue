@@ -1,0 +1,65 @@
+<script setup lang="ts">
+type StatusTone = "neutral" | "accent" | "success" | "warning" | "danger";
+
+withDefaults(
+  defineProps<{
+    label: string;
+    tone?: StatusTone;
+  }>(),
+  {
+    tone: "neutral",
+  },
+);
+</script>
+
+<template>
+  <span class="status-badge" :class="`status-badge--${tone}`">
+    <span class="status-badge__dot" aria-hidden="true" />
+    <span class="status-badge__label">{{ label }}</span>
+  </span>
+</template>
+
+<style scoped>
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-badge__dot {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.status-badge--accent {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.status-badge--success {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.status-badge--warning {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.status-badge--danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+</style>
