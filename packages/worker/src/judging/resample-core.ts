@@ -19,50 +19,33 @@ function shuffled<T>(items: readonly T[]): T[] {
   return arr;
 }
 
-/**
- * Picks the rater for one sampled pair: a user qualified in the project
- * who appears in NONE of the pair's assignments (initial or earlier
- * resample) and NOT among its arbitrators — nobody re-grades a pair they
- * touched. Among the eligible, the one with the fewest currently assigned
- * tasks wins (ties: user id, for determinism). Null when nobody is
- * eligible — the pair is then skipped.
- */
-async function pickResampleRater(
-  db: DrizzleDb,
-  tenantId: string,
-  projectId: string,
-  pairId: string,
-): Promise<string | null> {
-  const involved = new Set<string>();
-  const assignmentRows = await db
-    .select({ userId: assignments.userId })
-    .from(assignments)
-    .where(eq(assignments.pairId, pairId));
-  for (const row of assignmentRows) {
-    involved.add(row.userId);
-  }
-  const arbitrationRows = await db
-    .select({ arbitratorId: arbitrations.arbitratorId })
-    .from(arbitrations)
-    .where(eq(arbitrations.pairId, pairId));
-  for (const row of arbitrationRows) {
-    involved.add(row.arbitratorId);
-  }
+// IN-list queries leave headroom for their other bind parameters. Assignment
+// rows bind six values each, so sixteen rows fit under D1's 100-variable cap.
+const ID_CHUNK_SIZE = 90;
+const ASSIGNMENT_INSERT_CHUNK_SIZE = 16;
 
-  const dispatchEligible = await listDispatchEligibleUserIds(db, tenantId, projectId);
+async function chunkedByIds<Row>(
+  ids: readonly string[],
+  query: (chunk: string[]) => Promise<Row[]>,
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK_SIZE) {
+    rows.push(...(await query(ids.slice(i, i + ID_CHUNK_SIZE))));
+  }
+  return rows;
+}
+
+/** Pure form of the original per-pair choice. The caller preloads the same
+ * eligible users, involvement and assigned-workload rows, then increments the
+ * in-memory load after each pick so sequential least-loaded/id tie-breaking is
+ * identical to the old read-after-insert loop. */
+function pickResampleRater(
+  dispatchEligible: readonly string[],
+  involved: ReadonlySet<string>,
+  load: Map<string, number>,
+): string | null {
   const candidates = dispatchEligible.filter((id) => !involved.has(id));
-  if (candidates.length === 0) {
-    return null;
-  }
-
-  const workload = await db
-    .select({ userId: assignments.userId, n: count() })
-    .from(assignments)
-    .where(
-      and(inArray(assignments.userId, candidates), eq(assignments.status, "assigned")),
-    )
-    .groupBy(assignments.userId);
-  const load = new Map(workload.map((r) => [r.userId, r.n]));
+  if (candidates.length === 0) return null;
   candidates.sort(
     (a, b) => (load.get(a) ?? 0) - (load.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
   );
@@ -160,28 +143,90 @@ export async function runResample(
     args.weightedSingleVote === true,
   );
 
-  let sampled = 0;
-  let skipped = 0;
-  for (const pairId of drawn) {
-    const userId = await pickResampleRater(db, tenantId, projectId, pairId);
-    if (!userId) {
-      skipped++;
-      continue;
-    }
-    const existing = await db
-      .select({ n: count() })
+  if (drawn.length === 0) {
+    return { sampled: 0, skipped: 0, alreadyInProgress: false };
+  }
+
+  // One eligibility read and bounded bulk reads replace five per-pair queries.
+  // These are shared by manual and automatic waves; only the draw weighting
+  // differs, so rater choice, seq assignment and skip semantics stay unchanged.
+  const [dispatchEligible, assignmentRows, arbitrationRows] = await Promise.all([
+    listDispatchEligibleUserIds(db, tenantId, projectId),
+    chunkedByIds(drawn, (chunk) =>
+      db
+        .select({ pairId: assignments.pairId, userId: assignments.userId })
+        .from(assignments)
+        .where(inArray(assignments.pairId, chunk)),
+    ),
+    chunkedByIds(drawn, (chunk) =>
+      db
+        .select({
+          pairId: arbitrations.pairId,
+          arbitratorId: arbitrations.arbitratorId,
+        })
+        .from(arbitrations)
+        .where(inArray(arbitrations.pairId, chunk)),
+    ),
+  ]);
+  const workloadRows = await chunkedByIds(dispatchEligible, (chunk) =>
+    db
+      .select({ userId: assignments.userId, n: count() })
       .from(assignments)
-      .where(eq(assignments.pairId, pairId));
-    await db.insert(assignments).values({
+      .where(
+        and(inArray(assignments.userId, chunk), eq(assignments.status, "assigned")),
+      )
+      .groupBy(assignments.userId),
+  );
+
+  const involvedByPair = new Map<string, Set<string>>();
+  const assignmentCounts = new Map<string, number>();
+  for (const row of assignmentRows) {
+    let involved = involvedByPair.get(row.pairId);
+    if (!involved) {
+      involved = new Set<string>();
+      involvedByPair.set(row.pairId, involved);
+    }
+    involved.add(row.userId);
+    assignmentCounts.set(row.pairId, (assignmentCounts.get(row.pairId) ?? 0) + 1);
+  }
+  for (const row of arbitrationRows) {
+    let involved = involvedByPair.get(row.pairId);
+    if (!involved) {
+      involved = new Set<string>();
+      involvedByPair.set(row.pairId, involved);
+    }
+    involved.add(row.arbitratorId);
+  }
+  const load = new Map(workloadRows.map((row) => [row.userId, row.n]));
+  const planned: Array<typeof assignments.$inferInsert> = [];
+  for (const pairId of drawn) {
+    const userId = pickResampleRater(
+      dispatchEligible,
+      involvedByPair.get(pairId) ?? new Set<string>(),
+      load,
+    );
+    if (!userId) continue;
+    planned.push({
       id: crypto.randomUUID(),
       pairId,
       userId,
       kind: "resample",
-      seq: existing[0].n + 1,
+      seq: (assignmentCounts.get(pairId) ?? 0) + 1,
       status: "assigned",
     });
-    sampled++;
+    // The old next iteration observed this INSERT in its workload query.
+    load.set(userId, (load.get(userId) ?? 0) + 1);
   }
 
-  return { sampled, skipped, alreadyInProgress: false };
+  for (let i = 0; i < planned.length; i += ASSIGNMENT_INSERT_CHUNK_SIZE) {
+    await db
+      .insert(assignments)
+      .values(planned.slice(i, i + ASSIGNMENT_INSERT_CHUNK_SIZE));
+  }
+
+  return {
+    sampled: planned.length,
+    skipped: drawn.length - planned.length,
+    alreadyInProgress: false,
+  };
 }

@@ -187,6 +187,71 @@ async function addRouting(
   });
 }
 
+async function addCascadeWavePairs(
+  ctx: ProjectCtx,
+  roundId: string,
+  count: number,
+): Promise<string[]> {
+  const snapshotRows: Array<typeof productSnapshots.$inferInsert> = [];
+  const pairRows: Array<typeof pairs.$inferInsert> = [];
+  const routingRows: Array<typeof llmCascadeRoutings.$inferInsert> = [];
+  const pairIds: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const productId = `wave-${roundId}-${i}`;
+    const snapshotId = crypto.randomUUID();
+    const pairId = crypto.randomUUID();
+    pairIds.push(pairId);
+    snapshotRows.push({
+      id: snapshotId,
+      projectId: ctx.projectId,
+      productId,
+      title: `Wave Product ${i}`,
+      fingerprint: `fp-${productId}`,
+      roundId,
+    });
+    pairRows.push({
+      id: pairId,
+      roundId,
+      queryId: ctx.queryId,
+      productId,
+      snapshotId,
+      rank: i + 1,
+      status: "finalized",
+      humanVotesRequired: 0,
+    });
+    routingRows.push({
+      id: crypto.randomUUID(),
+      pairId,
+      roundId,
+      decision: "finalize_single",
+      triggers: "[]",
+    });
+  }
+  // Ten rows per statement stays below D1's 100-bound-variable limit for all
+  // three seed shapes. The observed wave itself starts after seeding.
+  for (let i = 0; i < count; i += 10) {
+    await db.insert(productSnapshots).values(snapshotRows.slice(i, i + 10));
+    await db.insert(pairs).values(pairRows.slice(i, i + 10));
+    await db.insert(llmCascadeRoutings).values(routingRows.slice(i, i + 10));
+  }
+  return pairIds;
+}
+
+function observedDb(onPrepare: (query: string) => void): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (query: string) => {
+          onPrepare(query);
+          return target.prepare(query);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 async function finalizeAddedPair(pairId: string): Promise<void> {
   await db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, pairId));
 }
@@ -1216,6 +1281,67 @@ describe("cascade automatic stratified resample", () => {
     expect(verdict.status).toBe(200);
     expect(await roundStatus(roundId)).toBe("done");
     expect(await resampleAssignmentsForRound(roundId)).toHaveLength(1);
+  });
+
+  it("keeps query work bounded for a 200-pair automatic wave", async () => {
+    const ctx = await makeProject("Auto Large Wave", { resampleRatio: 1 });
+    await makeRater("alw-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId, "rating", CASCADE_CONFIG);
+    await addCascadeWavePairs(ctx, roundId, 200);
+    const queries: string[] = [];
+    const countedDb = createDb({
+      ...env,
+      DB: observedDb((query) => queries.push(query)),
+    } as Env);
+
+    await syncRoundStatus(countedDb, roundId);
+
+    expect(await roundStatus(roundId)).toBe("done");
+    expect(await resampleAssignmentsForRound(roundId)).toHaveLength(200);
+    // Includes round transition/context reads, three 90-id read chunks and
+    // sixteen-row insert chunks; crucially it does not scale at 5+ reads/pair.
+    expect(queries.length).toBeLessThanOrEqual(40);
+  });
+
+  it("leaves a done round and valid partial wave when a later insert chunk fails", async () => {
+    const ctx = await makeProject("Auto Interrupted Wave", { resampleRatio: 1 });
+    await makeRater("aiw-c", ctx.projectId);
+    const roundId = await makeRound(ctx.projectId, "rating", CASCADE_CONFIG);
+    await addCascadeWavePairs(ctx, roundId, 40);
+    const triggerName = `fail_auto_wave_${roundId.replaceAll("-", "")}`;
+    await env.DB.prepare(`
+      CREATE TRIGGER "${triggerName}"
+      BEFORE INSERT ON "assignments"
+      WHEN "new"."kind" = 'resample' AND (
+        SELECT COUNT(*) FROM "assignments" AS "existing"
+        INNER JOIN "pairs" ON "pairs"."id" = "existing"."pair_id"
+        WHERE "pairs"."round_id" = '${roundId}' AND "existing"."kind" = 'resample'
+      ) >= 16
+      BEGIN
+        SELECT RAISE(ABORT, 'forced later resample chunk failure');
+      END
+    `).run();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      await expect(syncRoundStatus(db, roundId)).resolves.toBeUndefined();
+      expect(await roundStatus(roundId)).toBe("done");
+      const rows = await resampleAssignmentsForRound(roundId);
+      // The first sixteen-row INSERT committed; the failing statement is
+      // atomic, so it cannot leave a partial second chunk or duplicate rows.
+      expect(rows).toHaveLength(16);
+      expect(new Set(rows.map((row) => row.pairId)).size).toBe(16);
+      expect(rows.every((row) => row.seq === 1 && row.status === "assigned")).toBe(true);
+      const pairRows = await db
+        .select({ status: pairs.status })
+        .from(pairs)
+        .where(eq(pairs.roundId, roundId));
+      expect(pairRows.every((row) => row.status === "finalized")).toBe(true);
+      expect(error).toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+      await env.DB.prepare(`DROP TRIGGER IF EXISTS "${triggerName}"`).run();
+    }
   });
 
   it("contains automatic resample failures without breaking the done transition", async () => {
