@@ -10,6 +10,20 @@ import RoundCompare from "../components/RoundCompare.vue";
 import RoundReport from "../components/RoundReport.vue";
 import RoutingReportCard from "../components/RoutingReportCard.vue";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppButton,
+  AppProgress,
+  AppSkeleton,
+  AppTabs,
+  CascadeFunnel,
+  CoverageBar,
+  ErrorState,
+  MetricTile,
+  PageHeader,
+  StatusBadge,
+} from "../ui";
+import { roundModeLabel, type Coverage, type RoundSummary } from "../utils/dashboard";
+import { roundKpis } from "../utils/roundKpis";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -43,8 +57,43 @@ interface RoundProgress {
   };
   /** M6: fetch-job tallies for search-source rounds; null for file imports. */
   fetch: FetchStats | null;
-  /** M7: llm-job tallies for rounds with LLM annotation; null otherwise. */
-  llm: FetchStats | null;
+  /** M7: llm-job tallies for rounds with LLM annotation; absent otherwise. */
+  llm?: FetchStats | null;
+}
+
+interface MetricsReport {
+  round_id: string;
+  status: string;
+  graded_pairs: number;
+  total_pairs: number;
+  coverage: Coverage;
+}
+
+interface RoutingReport {
+  mode: string;
+  total_pairs: number;
+  single_vote: number;
+  two_vote: number;
+  escalated: number;
+  triggers: { confidence: number; slice: number; audit: number };
+  second_vote_agreement_rate: number | null;
+  audit_disagreement_rate: number | null;
+  secondary_unavailable: number;
+  token_savings: number | null;
+}
+
+interface CoverageSegment {
+  key: string;
+  label: string;
+  count: number;
+  tone: "neutral" | "accent" | "grade-0" | "grade-1" | "grade-2" | "grade-3";
+}
+
+interface FunnelStage {
+  key: string;
+  label: string;
+  count: number;
+  detail?: string;
 }
 
 const progress = ref<RoundProgress | null>(null);
@@ -53,10 +102,34 @@ const loadError = ref("");
 const starting = ref(false);
 const startError = ref("");
 
+const metricsReport = ref<MetricsReport | null>(null);
+const metricsLoading = ref(false);
+const metricsError = ref("");
+
+const routingReport = ref<RoutingReport | null>(null);
+const routingLoading = ref(false);
+const routingError = ref("");
+const routingUnavailable = ref(false);
+
+const roundMode = ref<string | null>(null);
+const activeTab = ref("overview");
+
 // Retry of failed fetch jobs is PM/admin-only, same gate as the API.
 const canManageRound = computed(() =>
   (auth.user?.roles ?? []).some((role) => ["tenant_admin", "project_manager"].includes(role)),
 );
+
+const tabs = computed(() => {
+  const items = [{ key: "overview", label: t("page.roundDetail.tabs.overview") }];
+  if (canManageRound.value) {
+    items.push(
+      { key: "quality", label: t("page.roundDetail.tabs.quality") },
+      { key: "metrics", label: t("page.roundDetail.tabs.metrics") },
+      { key: "routing", label: t("page.roundDetail.tabs.routing") },
+    );
+  }
+  return items;
+});
 
 const statusCounts = computed(() => [
   { key: "pending", count: progress.value?.pending ?? 0 },
@@ -82,6 +155,10 @@ const panelsNonce = ref(0);
 function onRoundDataChanged(): void {
   panelsNonce.value += 1;
   void loadProgress();
+  if (canManageRound.value) {
+    void loadMetrics();
+    void loadRouting();
+  }
 }
 
 // The QC/report/compare panels only have data once rating starts; draft and
@@ -118,10 +195,11 @@ const retryingFetch = ref(false);
 const retryFetchError = ref("");
 const retryFetchNotice = ref("");
 
-function statusType(status: string): "info" | "warning" | "success" {
+function statusTone(status: string): "neutral" | "accent" | "success" | "warning" {
   if (status === "rating" || status === "arbitrating") return "warning";
   if (status === "done") return "success";
-  return "info";
+  if (status === "collecting") return "accent";
+  return "neutral";
 }
 
 function statusLabel(status: string): string {
@@ -131,6 +209,123 @@ function statusLabel(status: string): string {
   if (status === "done") return t("page.roundDetail.statusDone");
   return t("page.roundDetail.statusDraft");
 }
+
+const progressTone = computed<"accent" | "success">(() =>
+  progress.value?.status === "done" ? "success" : "accent",
+);
+
+const mode = computed(() => roundMode.value ?? routingReport.value?.mode ?? null);
+const modeLabel = computed(() =>
+  mode.value ? t(`page.dashboard.focus.mode.${roundModeLabel(mode.value)}`) : "",
+);
+
+const kpis = computed(() =>
+  roundKpis(metricsReport.value?.coverage ?? null, routingReport.value, null),
+);
+
+function kpiValue(value: number | null): string | number {
+  return value === null ? t("page.roundDetail.kpi.noData") : value;
+}
+
+const tokenSavingsValue = computed(() => {
+  const value = kpis.value.tokenSavings;
+  if (value === null || !Number.isFinite(value)) return t("page.roundDetail.kpi.noData");
+  return `${(value * 100).toFixed(1)}%`;
+});
+
+const heroSummary = computed(() => {
+  if (!progress.value) return "";
+  if (kpis.value.aiOnly === null || kpis.value.humanInvolved === null) {
+    return t("page.roundDetail.hero.summaryNoMetrics", {
+      finalized: progress.value.finalized,
+      total: progress.value.total,
+    });
+  }
+  return t("page.roundDetail.hero.summary", {
+    ai: kpis.value.aiOnly,
+    human: kpis.value.humanInvolved,
+    total: progress.value.total,
+  });
+});
+
+const coverageSegments = computed<CoverageSegment[]>(() => {
+  const coverage = metricsReport.value?.coverage;
+  if (!coverage) return [];
+  return (
+    [
+      {
+        key: "llm",
+        label: t("page.roundDetail.report.coverage.llm"),
+        count: coverage.llm,
+        tone: "accent" as const,
+      },
+      {
+        key: "human_llm",
+        label: t("page.roundDetail.report.coverage.human_llm"),
+        count: coverage.human_llm,
+        tone: "grade-2" as const,
+      },
+      {
+        key: "human_agreed",
+        label: t("page.roundDetail.report.coverage.human_agreed"),
+        count: coverage.human_agreed,
+        tone: "grade-3" as const,
+      },
+      {
+        key: "arbitration",
+        label: t("page.roundDetail.report.coverage.arbitration"),
+        count: coverage.arbitration,
+        tone: "grade-1" as const,
+      },
+      {
+        key: "reused",
+        label: t("page.roundDetail.report.coverage.reused"),
+        count: coverage.reused,
+        tone: "neutral" as const,
+      },
+    ] satisfies CoverageSegment[]
+  ).filter((segment) => segment.count > 0);
+});
+
+const funnelStages = computed<FunnelStage[]>(() => {
+  const routing = routingReport.value;
+  if (!routing) return [];
+  const stages: FunnelStage[] = [
+    {
+      key: "total",
+      label: t("page.roundDetail.funnel.total"),
+      count: routing.total_pairs,
+    },
+    {
+      key: "single",
+      label: t("page.roundDetail.funnel.single"),
+      count: routing.single_vote,
+    },
+    {
+      key: "escalated",
+      label: t("page.roundDetail.funnel.escalated"),
+      count: routing.escalated,
+      detail: t("page.roundDetail.funnel.triggerDetail", {
+        confidence: routing.triggers.confidence,
+        slice: routing.triggers.slice,
+        audit: routing.triggers.audit,
+      }),
+    },
+    {
+      key: "twoVote",
+      label: t("page.roundDetail.funnel.twoVote"),
+      count: routing.two_vote,
+    },
+  ];
+  if (kpis.value.humanInvolved !== null) {
+    stages.push({
+      key: "human",
+      label: t("page.roundDetail.funnel.human"),
+      count: kpis.value.humanInvolved,
+    });
+  }
+  return stages;
+});
 
 /** While the round is collecting, the fetch queue advances in the
  *  background — poll quietly (no spinner flash) until it leaves that state. */
@@ -186,6 +381,65 @@ async function loadProgress(quiet = false): Promise<boolean> {
   } finally {
     if (!quiet) loading.value = false;
   }
+}
+
+async function loadMetrics(): Promise<void> {
+  metricsLoading.value = true;
+  metricsError.value = "";
+  try {
+    metricsReport.value = await api<MetricsReport>(`/api/rounds/${roundId}/metrics`);
+  } catch {
+    metricsReport.value = null;
+    metricsError.value = t("page.roundDetail.kpi.loadError");
+  } finally {
+    metricsLoading.value = false;
+  }
+}
+
+async function loadRouting(): Promise<void> {
+  routingLoading.value = true;
+  routingError.value = "";
+  routingUnavailable.value = false;
+  try {
+    routingReport.value = await api<RoutingReport>(`/api/rounds/${roundId}/routing-report`);
+  } catch (err) {
+    routingReport.value = null;
+    if (
+      err instanceof ApiError &&
+      (err.code === "not_cascade_round" || err.code === "forbidden")
+    ) {
+      routingUnavailable.value = true;
+    } else {
+      routingError.value = t("page.roundDetail.funnel.loadError");
+    }
+  } finally {
+    routingLoading.value = false;
+  }
+}
+
+/** Judging mode is management metadata hidden from the blind roles. The
+ *  progress endpoint does not carry it, so managers read the round summary;
+ *  a failure simply leaves the badge off instead of blanking the page. */
+async function loadRoundMode(): Promise<void> {
+  try {
+    const res = await api<{ rounds: RoundSummary[] }>(`/api/projects/${projectId}/rounds`);
+    roundMode.value = res.rounds.find((round) => round.id === roundId)?.judging?.mode ?? null;
+  } catch {
+    roundMode.value = null;
+  }
+}
+
+function loadManagementSections(): void {
+  if (!canManageRound.value) return;
+  void Promise.allSettled([loadMetrics(), loadRouting(), loadRoundMode()]);
+}
+
+function retryMetrics(): void {
+  if (canManageRound.value) void loadMetrics();
+}
+
+function retryRouting(): void {
+  if (canManageRound.value) void loadRouting();
 }
 
 /** Manual retry of failed fetch jobs (M6): the backend resets them to
@@ -262,8 +516,8 @@ async function onFallback(): Promise<void> {
 }
 
 /** Starts a draft round. This is also the only way to launch rounds whose
- * wizard was cancelled mid-flow (the wizard normally starts the round right
- * after import). */
+ *  wizard was cancelled mid-flow (the wizard normally starts the round right
+ *  after import). */
 async function onStart(): Promise<void> {
   if (starting.value) return;
   starting.value = true;
@@ -295,33 +549,66 @@ function goArbitration(): void {
   void router.push(`/projects/${projectId}/arbitration`);
 }
 
-onMounted(loadProgress);
+onMounted(() => {
+  void loadProgress();
+  loadManagementSections();
+});
 onUnmounted(stopPolling);
 </script>
 
 <template>
   <div class="round-detail-page">
-    <div class="page-header">
-      <div class="page-header-left">
-        <h1 class="page-title">{{ t("page.roundDetail.title") }}</h1>
-        <el-tag v-if="progress" :type="statusType(progress.status)">
-          {{ statusLabel(progress.status) }}
-        </el-tag>
-      </div>
-    </div>
-
-    <el-alert v-if="loadError" type="error" :title="loadError" class="page-error">
-      <template v-if="pollingStopped" #default>
-        {{ t("page.roundDetail.pollingStopped") }}
+    <PageHeader :title="t('page.roundDetail.title')">
+      <template #meta>
+        <StatusBadge
+          v-if="progress"
+          :label="statusLabel(progress.status)"
+          :tone="statusTone(progress.status)"
+        />
+        <StatusBadge v-if="modeLabel" :label="modeLabel" tone="accent" />
       </template>
-      <template #extra>
-        <el-button size="small" @click="loadProgress">{{ t("page.roundDetail.retry") }}</el-button>
+      <template #actions>
+        <template v-if="progress">
+          <AppButton v-if="isDraft" variant="primary" size="sm" :loading="starting" @click="onStart">
+            {{ starting ? t("page.roundDetail.starting") : t("page.roundDetail.start") }}
+          </AppButton>
+          <AppButton variant="secondary" size="sm" @click="goRating">
+            {{ t("page.roundDetail.goRating") }}
+          </AppButton>
+          <AppButton variant="secondary" size="sm" @click="goArbitration">
+            {{ t("page.roundDetail.goArbitration") }}
+          </AppButton>
+        </template>
       </template>
-    </el-alert>
+    </PageHeader>
 
-    <el-card v-loading="loading" class="progress-card">
-      <template v-if="progress">
-        <!-- M6: live fetch progress while the search-source round collects. -->
+    <ErrorState
+      v-if="loadError"
+      :title="loadError"
+      :description="pollingStopped ? t('page.roundDetail.pollingStopped') : undefined"
+      @retry="loadProgress"
+    />
+
+    <AppTabs v-model="activeTab" :items="tabs" />
+
+    <!-- 概览 -->
+    <template v-if="activeTab === 'overview'">
+      <AppSkeleton v-if="loading && !progress" :rows="4" />
+
+      <article v-if="progress" class="hero">
+        <div class="hero__head">
+          <div class="hero__main">
+            <p class="hero__summary">{{ heroSummary }}</p>
+            <span class="hero__meta">
+              {{ t("page.roundDetail.pairsTotal", { count: progress.total }) }}
+              ·
+              {{ t("page.roundDetail.hero.finalized", { finalized: progress.finalized }) }}
+            </span>
+          </div>
+          <span class="hero__percent">{{ progress.percent }}%</span>
+        </div>
+        <AppProgress :value="progress.percent" :tone="progressTone" />
+
         <div v-if="fetchStats && isCollecting" class="fetch-area">
           <div class="fetch-title">{{ t("page.roundDetail.fetch.title") }}</div>
           <el-progress :percentage="fetchPercent" :stroke-width="14" class="fetch-bar" />
@@ -386,13 +673,6 @@ onUnmounted(stopPolling);
           <el-alert v-if="llmActionNotice" type="success" :title="llmActionNotice" class="fetch-alert" :closable="false" />
         </div>
 
-        <div class="progress-head">
-          <span class="progress-percent">{{ progress.percent }}%</span>
-          <span class="progress-total">
-            {{ t("page.roundDetail.pairsTotal", { count: progress.total }) }}
-          </span>
-        </div>
-        <el-progress :percentage="progress.percent" :stroke-width="14" class="progress-bar" />
         <div class="status-counts">
           <div v-for="item in statusCounts" :key="item.key" class="status-count">
             <span class="status-count-label">{{ t(`page.roundDetail.count.${item.key}`) }}</span>
@@ -418,45 +698,98 @@ onUnmounted(stopPolling);
           show-icon
           :closable="false"
         />
-        <div class="actions-row">
-          <el-button
-            v-if="isDraft"
-            type="primary"
-            :loading="starting"
-            @click="onStart"
-          >
-            {{ starting ? t("page.roundDetail.starting") : t("page.roundDetail.start") }}
-          </el-button>
-          <el-button @click="goRating">{{ t("page.roundDetail.goRating") }}</el-button>
-          <el-button @click="goArbitration">{{ t("page.roundDetail.goArbitration") }}</el-button>
+      </article>
+
+      <section v-if="canManageRound" class="workbench-section">
+        <div class="section-head">
+          <h2 class="section-title">{{ t("page.roundDetail.kpi.title") }}</h2>
+          <p class="section-desc">{{ t("page.roundDetail.kpi.description") }}</p>
         </div>
-      </template>
-    </el-card>
 
-    <!-- QC has no data for draft/collecting rounds; mount the panel once the
-         round starts rating (it self-gates to PM/admin like the queue below).
-         Resamples refresh progress AND the report/compare panels via the
-         nonce. -->
-    <QcPanel v-if="progress && showRatingPanels" :round-id="roundId" :status="progress.status" @resampled="onRoundDataChanged" />
+        <AppSkeleton v-if="metricsLoading && !metricsReport" :rows="2" />
+        <ErrorState v-else-if="metricsError" :title="metricsError" @retry="retryMetrics" />
+        <div class="metric-grid">
+          <template v-if="metricsReport">
+            <MetricTile
+              :label="t('page.roundDetail.kpi.aiOnly')"
+              :value="kpiValue(kpis.aiOnly)"
+              :hint="t('page.roundDetail.kpi.aiOnlyHint')"
+            />
+            <MetricTile
+              :label="t('page.roundDetail.kpi.aiInvolved')"
+              :value="kpiValue(kpis.aiInvolved)"
+              :hint="t('page.roundDetail.kpi.aiInvolvedHint')"
+            />
+            <MetricTile
+              :label="t('page.roundDetail.kpi.humanInvolved')"
+              :value="kpiValue(kpis.humanInvolved)"
+              :hint="t('page.roundDetail.kpi.humanInvolvedHint')"
+            />
+            <MetricTile
+              :label="t('page.roundDetail.kpi.arbitration')"
+              :value="kpiValue(kpis.arbitration)"
+            />
+            <MetricTile
+              :label="t('page.roundDetail.kpi.reused')"
+              :value="kpiValue(kpis.reused)"
+              :hint="t('page.roundDetail.kpi.reusedHint')"
+            />
+          </template>
+          <MetricTile
+            :label="t('page.roundDetail.kpi.tokenSavings')"
+            :value="tokenSavingsValue"
+          />
+        </div>
 
-    <!-- Metrics report likewise only has data once pairs finalize; it
-         self-gates to PM/admin exactly like the QC panel above. -->
-    <RoundReport v-if="showRatingPanels" :round-id="roundId" :refresh-nonce="panelsNonce" />
+        <div v-if="metricsReport && coverageSegments.length > 0" class="coverage-block">
+          <h3 class="section-subtitle">{{ t("page.roundDetail.kpi.coverage") }}</h3>
+          <CoverageBar :segments="coverageSegments" />
+        </div>
+      </section>
 
-    <!-- Cascade routing report (management only). The card hides itself for
-         non-cascade rounds (404 not_cascade_round) and never renders for
-         raters/arbitrators, keeping the blind view intact. -->
-    <RoutingReportCard
-      v-if="showRatingPanels"
-      :round-id="roundId"
-      :refresh-nonce="panelsNonce"
-    />
+      <section v-if="canManageRound" class="workbench-section">
+        <h2 class="section-title">{{ t("page.roundDetail.funnel.title") }}</h2>
 
-    <!-- Version comparison against a sibling round (same PM/admin gating
-         as the report above). -->
-    <RoundCompare v-if="progress && showRatingPanels" :round-id="roundId" :project-id="progress.project_id" :refresh-nonce="panelsNonce" />
+        <AppSkeleton v-if="routingLoading && !routingReport" :rows="3" />
+        <ErrorState v-else-if="routingError" :title="routingError" @retry="retryRouting" />
+        <p v-else-if="routingUnavailable" class="muted">
+          {{ t("page.roundDetail.funnel.unavailable") }}
+        </p>
+        <CascadeFunnel v-else-if="funnelStages.length > 0" :stages="funnelStages" />
+        <p v-else class="muted">{{ t("page.roundDetail.kpi.noData") }}</p>
+      </section>
+    </template>
 
-    <InvalidationQueue :round-id="roundId" @resolved="onRoundDataChanged" />
+    <!-- 质量 -->
+    <template v-if="activeTab === 'quality' && canManageRound">
+      <QcPanel
+        v-if="progress && showRatingPanels"
+        :round-id="roundId"
+        :status="progress.status"
+        @resampled="onRoundDataChanged"
+      />
+      <InvalidationQueue :round-id="roundId" @resolved="onRoundDataChanged" />
+    </template>
+
+    <!-- 指标 -->
+    <template v-if="activeTab === 'metrics' && canManageRound">
+      <RoundReport v-if="showRatingPanels" :round-id="roundId" :refresh-nonce="panelsNonce" />
+      <RoundCompare
+        v-if="progress && showRatingPanels"
+        :round-id="roundId"
+        :project-id="progress.project_id"
+        :refresh-nonce="panelsNonce"
+      />
+    </template>
+
+    <!-- 路由 -->
+    <template v-if="activeTab === 'routing' && canManageRound">
+      <RoutingReportCard
+        v-if="showRatingPanels"
+        :round-id="roundId"
+        :refresh-nonce="panelsNonce"
+      />
+    </template>
 
     <!-- Fallback confirm: spells out the consequence before demoting. -->
     <el-dialog
@@ -481,62 +814,115 @@ onUnmounted(stopPolling);
 
 <style scoped>
 .round-detail-page {
-  max-width: 860px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 1280px;
   margin: 0 auto;
 }
-.page-header {
+.hero {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+}
+.hero__head {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 16px;
+  gap: var(--space-4);
 }
-.page-header-left {
+.hero__main {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
-.page-title {
+.hero__summary {
   margin: 0;
-  font-size: 20px;
-}
-.page-error {
-  margin-bottom: 16px;
-}
-.progress-card {
-  min-height: 200px;
-}
-.progress-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-.progress-percent {
-  font-size: 28px;
+  color: var(--text);
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
 }
-.progress-total {
-  font-size: 13px;
-  color: #909399;
+.hero__meta {
+  color: var(--text-muted);
+  font-size: 12px;
 }
-.progress-bar {
-  margin-bottom: 16px;
+.hero__percent {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.workbench-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.section-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.section-subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.section-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+.coverage-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.muted {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
 }
 .status-counts {
   display: flex;
   gap: 24px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
 }
 .reuse-stats {
-  margin-bottom: 20px;
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 .reuse-stats-title {
   display: block;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .reuse-stats-counts {
@@ -549,19 +935,18 @@ onUnmounted(stopPolling);
 }
 .status-count-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-muted);
 }
 .status-count-value {
   font-size: 20px;
   font-weight: 600;
 }
 .start-error {
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 .fetch-area {
-  margin-bottom: 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--line);
 }
 .fetch-title {
   font-size: 14px;
@@ -575,7 +960,7 @@ onUnmounted(stopPolling);
   display: flex;
   gap: 16px;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .fetch-failed {
@@ -584,7 +969,7 @@ onUnmounted(stopPolling);
 }
 .fetch-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 .fetch-actions {
@@ -598,11 +983,10 @@ onUnmounted(stopPolling);
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .fetch-final .fetch-alert {
   width: 100%;
@@ -610,11 +994,12 @@ onUnmounted(stopPolling);
 .fallback-hint {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
   line-height: 1.6;
 }
-.actions-row {
-  display: flex;
-  gap: 12px;
+@media (max-width: 960px) {
+  .hero__head {
+    flex-direction: column;
+  }
 }
 </style>
