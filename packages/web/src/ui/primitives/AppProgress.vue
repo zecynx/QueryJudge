@@ -39,4 +39,9 @@ const color = computed(() => `var(--${props.tone})`);
 .app-progress {
   --el-progress-bg-color: var(--surface-hover);
 }
+
+.app-progress :deep(.el-progress-bar__outer),
+.app-progress :deep(.el-progress-bar__inner) {
+  border-radius: 0;
+}
 </style>

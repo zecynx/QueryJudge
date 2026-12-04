@@ -12,6 +12,7 @@ import {
   AppTabs,
   AppTag,
 } from "../index";
+import appProgressSource from "./AppProgress.vue?raw";
 
 const mounted: VueApp[] = [];
 
@@ -165,6 +166,17 @@ describe("AppProgress", () => {
 
     expect(el.querySelector(".app-progress")).not.toBeNull();
     expect(el.textContent).toContain("100%");
+  });
+});
+
+describe("AppProgress corners", () => {
+  it("overrides Element Plus pill radii with square corners", () => {
+    // Vitest does not process SFC styles, so happy-dom cannot compute this
+    // scoped :deep rule. Assert the component contract at the source level.
+    const squareRule =
+      /\.app-progress\s*:deep\(\.el-progress-bar__outer\),\s*\.app-progress\s*:deep\(\.el-progress-bar__inner\)\s*\{\s*border-radius:\s*0;?\s*\}/;
+
+    expect(appProgressSource).toMatch(squareRule);
   });
 });
 
