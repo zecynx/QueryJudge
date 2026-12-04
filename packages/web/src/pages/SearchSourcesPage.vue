@@ -1,15 +1,33 @@
 <script setup lang="ts">
-import type { FormInstance, FormRules } from "element-plus";
-import { ElMessage } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  AppPopconfirm,
+  AppSelect,
+  AppTag,
+  AppTextarea,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FilterBar,
+  PageHeader,
+  SectionHeader,
+  toast,
+  type FormInstance,
+  type FormRules,
+} from "../ui";
 
 const { t } = useI18n();
 const route = useRoute();
-const router = useRouter();
 const projectId = route.params.id as string;
 
 type SourceType = "generic" | "elasticsearch" | "solr";
@@ -42,7 +60,7 @@ const SOURCE_TYPES: SourceType[] = ["generic", "elasticsearch", "solr"];
 const AUTH_TYPES: AuthType[] = ["none", "header", "query"];
 
 const items = ref<SearchSource[]>([]);
-const loading = ref(false);
+const loading = ref(true);
 const loadError = ref("");
 const deletingId = ref<string | null>(null);
 
@@ -62,6 +80,50 @@ function authLabel(type: AuthType): string {
   if (type === "header") return t("page.searchSources.authHeader");
   if (type === "query") return t("page.searchSources.authQuery");
   return t("page.searchSources.authNone");
+}
+
+const typeOptions = computed(() =>
+  SOURCE_TYPES.map((type) => ({ value: type, label: typeLabel(type) })),
+);
+const authOptions = computed(() =>
+  AUTH_TYPES.map((type) => ({ value: type, label: authLabel(type) })),
+);
+
+const columns = computed(() => [
+  {
+    key: "name",
+    label: t("page.searchSources.colName"),
+    minWidth: 160,
+    overflowTooltip: true,
+  },
+  { key: "type", label: t("page.searchSources.colType"), width: 140 },
+  {
+    key: "endpoint",
+    label: t("page.searchSources.colEndpoint"),
+    minWidth: 240,
+    overflowTooltip: true,
+    mono: true,
+  },
+  { key: "auth", label: t("page.searchSources.colAuth"), width: 110 },
+  { key: "updated_at", label: t("page.searchSources.colUpdatedAt"), width: 180 },
+  {
+    key: "actions",
+    label: t("page.searchSources.colActions"),
+    width: 150,
+    align: "right" as const,
+    fixed: "right" as const,
+  },
+]);
+
+const rows = computed<Record<string, unknown>[]>(() =>
+  items.value.map((source) => ({
+    ...source,
+    auth: authLabel(source.auth_config.type),
+  })),
+);
+
+function asSource(row: Record<string, unknown>): SearchSource {
+  return row as unknown as SearchSource;
 }
 
 async function load(): Promise<void> {
@@ -110,6 +172,12 @@ const tplError = ref("");
 const mapError = ref("");
 
 const isEdit = computed(() => editingSource.value !== null);
+const hasStoredCredential = computed(
+  () =>
+    isEdit.value &&
+    editingSource.value?.auth_config.value !== "" &&
+    editingSource.value?.auth_config.type === form.authType,
+);
 
 const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t("page.searchSources.dialog.nameRequired"), trigger: "blur" }],
@@ -149,8 +217,10 @@ function applyTemplate(type: SourceType): void {
   mapError.value = "";
 }
 
-function onTypeChange(type: SourceType): void {
-  applyTemplate(type);
+function onTypeChange(value: string): void {
+  if (SOURCE_TYPES.includes(value as SourceType)) {
+    applyTemplate(value as SourceType);
+  }
 }
 
 function resetTest(): void {
@@ -194,6 +264,10 @@ function openEdit(source: SearchSource): void {
   mapError.value = "";
   resetTest();
   dialogVisible.value = true;
+}
+
+function onEditRow(row: Record<string, unknown>): void {
+  openEdit(asSource(row));
 }
 
 function parseJsonAreas(): { requestTpl: unknown; responseMap: unknown } | null {
@@ -301,13 +375,17 @@ async function remove(source: SearchSource): Promise<void> {
     await load();
   } catch (err) {
     if (err instanceof ApiError && err.code === "source_in_use") {
-      ElMessage.error(t("page.searchSources.deleteInUse"));
+      toast.error(t("page.searchSources.deleteInUse"));
     } else {
-      ElMessage.error(t("page.searchSources.deleteError"));
+      toast.error(t("page.searchSources.deleteError"));
     }
   } finally {
     deletingId.value = null;
   }
+}
+
+function onDeleteRow(row: Record<string, unknown>): void {
+  void remove(asSource(row));
 }
 
 // --- Connection test (edit mode only: the endpoint needs a saved source) ---
@@ -320,7 +398,7 @@ async function runTest(): Promise<void> {
   if (!editingSource.value) return;
   const query = testQuery.value.trim();
   if (query === "") {
-    ElMessage.warning(t("page.searchSources.dialog.testQueryRequired"));
+    toast.warning(t("page.searchSources.dialog.testQueryRequired"));
     return;
   }
   testing.value = true;
@@ -346,135 +424,198 @@ async function runTest(): Promise<void> {
 }
 
 onMounted(() => {
-  load();
-  loadTemplates();
+  void load();
+  void loadTemplates();
 });
 </script>
 
 <template>
   <div class="search-sources-page">
-    <div class="page-header">
-      <div class="page-header-left">
-        <h1 class="page-title">{{ t("page.searchSources.title") }}</h1>
-      </div>
-      <div class="page-header-actions">
-        <el-button type="primary" @click="openCreate">
+    <PageHeader :title="t('page.searchSources.title')" :subtitle="t('page.searchSources.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openCreate">
           {{ t("page.searchSources.create") }}
-        </el-button>
-      </div>
-    </div>
+        </AppButton>
+      </template>
+    </PageHeader>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
-    <el-card>
-      <el-table v-loading="loading" :data="items">
-        <el-table-column prop="name" :label="t('page.searchSources.colName')" min-width="160" show-overflow-tooltip />
-        <el-table-column :label="t('page.searchSources.colType')" width="140">
-          <template #default="{ row }">{{ typeLabel(row.type) }}</template>
-        </el-table-column>
-        <el-table-column prop="endpoint" :label="t('page.searchSources.colEndpoint')" min-width="240" show-overflow-tooltip />
-        <el-table-column :label="t('page.searchSources.colAuth')" width="110">
-          <template #default="{ row }">{{ authLabel(row.auth_config.type) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.searchSources.colUpdatedAt')" width="180">
-          <template #default="{ row }">{{ formatDate(row.updated_at) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.searchSources.colActions')" width="140">
-          <template #default="{ row }">
-            <el-button size="small" text type="primary" @click="openEdit(row)">
-              {{ t("page.searchSources.edit") }}
-            </el-button>
-            <el-popconfirm
-              :title="t('page.searchSources.deleteConfirm', { name: row.name })"
-              @confirm="remove(row)"
+    <FilterBar>
+      <span class="total-text">
+        {{ t("page.searchSources.count", { count: items.length }) }}
+      </span>
+    </FilterBar>
+
+    <DataTable
+      v-if="loading || items.length > 0"
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :empty-text="t('page.searchSources.empty')"
+    >
+      <template #cell-type="{ row }">
+        <AppTag tone="neutral">{{ typeLabel(row.type as SourceType) }}</AppTag>
+      </template>
+      <template #cell-auth="{ row }">{{ row.auth }}</template>
+      <template #cell-updated_at="{ row }">
+        {{ formatDate(String(row.updated_at)) }}
+      </template>
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <AppButton variant="ghost" size="sm" @click="onEditRow(row)">
+            {{ t("page.searchSources.edit") }}
+          </AppButton>
+          <AppPopconfirm
+            :title="t('page.searchSources.deleteConfirm', { name: String(row.name) })"
+            @confirm="onDeleteRow(row)"
+          >
+            <AppButton
+              variant="danger"
+              size="sm"
+              :loading="deletingId === row.id"
             >
-              <template #reference>
-                <el-button size="small" text type="danger" :loading="deletingId === row.id">
-                  {{ t("page.searchSources.delete") }}
-                </el-button>
-              </template>
-            </el-popconfirm>
-          </template>
-        </el-table-column>
-        <template #empty>{{ t("page.searchSources.empty") }}</template>
-      </el-table>
-    </el-card>
+              {{ t("page.searchSources.delete") }}
+            </AppButton>
+          </AppPopconfirm>
+        </div>
+      </template>
+    </DataTable>
+    <EmptyState
+      v-else-if="!loadError"
+      :title="t('page.searchSources.empty')"
+      :description="t('page.searchSources.emptyHint')"
+    >
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="openCreate">
+          {{ t("page.searchSources.create") }}
+        </AppButton>
+      </template>
+    </EmptyState>
 
-    <el-dialog
+    <AppDialog
       v-model="dialogVisible"
       :title="isEdit ? t('page.searchSources.dialog.editTitle') : t('page.searchSources.dialog.createTitle')"
       width="680px"
       :close-on-click-modal="false"
     >
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item :label="t('page.searchSources.dialog.nameLabel')" prop="name">
-          <el-input v-model="form.name" :placeholder="t('page.searchSources.dialog.namePlaceholder')" maxlength="200" />
-        </el-form-item>
-        <el-form-item :label="t('page.searchSources.dialog.typeLabel')">
-          <el-select v-model="form.type" @change="onTypeChange">
-            <el-option v-for="type in SOURCE_TYPES" :key="type" :value="type" :label="typeLabel(type)" />
-          </el-select>
+      <AppAlert v-if="saveError" type="error" :title="saveError" :closable="false" />
+      <AppForm ref="formRef" :model="form" :rules="formRules" label-position="top">
+        <AppFormItem :label="t('page.searchSources.dialog.nameLabel')" prop="name">
+          <AppInput
+            v-model="form.name"
+            :placeholder="t('page.searchSources.dialog.namePlaceholder')"
+            :maxlength="200"
+          />
+        </AppFormItem>
+        <AppFormItem :label="t('page.searchSources.dialog.typeLabel')">
+          <AppSelect
+            v-model="form.type"
+            :options="typeOptions"
+            class="dialog-field"
+            @update:model-value="onTypeChange"
+          />
           <div class="field-hint">{{ t("page.searchSources.dialog.typeHint") }}</div>
-        </el-form-item>
-        <el-form-item :label="t('page.searchSources.dialog.endpointLabel')" prop="endpoint">
-          <el-input v-model="form.endpoint" :placeholder="t('page.searchSources.dialog.endpointPlaceholder')" maxlength="2000" />
-        </el-form-item>
+        </AppFormItem>
+        <AppFormItem :label="t('page.searchSources.dialog.endpointLabel')" prop="endpoint">
+          <AppInput
+            v-model="form.endpoint"
+            :placeholder="t('page.searchSources.dialog.endpointPlaceholder')"
+            :maxlength="2000"
+          />
+        </AppFormItem>
 
         <div class="auth-row">
-          <el-form-item :label="t('page.searchSources.dialog.authTypeLabel')" class="auth-type">
-            <el-select v-model="form.authType">
-              <el-option v-for="type in AUTH_TYPES" :key="type" :value="type" :label="authLabel(type)" />
-            </el-select>
-          </el-form-item>
+          <AppFormItem
+            :label="t('page.searchSources.dialog.authTypeLabel')"
+            class="auth-type"
+          >
+            <AppSelect
+              v-model="form.authType"
+              :options="authOptions"
+              class="dialog-field"
+            />
+          </AppFormItem>
           <template v-if="form.authType !== 'none'">
-            <el-form-item :label="t('page.searchSources.dialog.authNameLabel')" prop="authName" class="auth-name">
-              <el-input v-model="form.authName" :placeholder="t('page.searchSources.dialog.authNamePlaceholder')" maxlength="200" />
-            </el-form-item>
-            <el-form-item :label="t('page.searchSources.dialog.authValueLabel')" prop="authValue" class="auth-value">
-              <el-input
+            <AppFormItem
+              :label="t('page.searchSources.dialog.authNameLabel')"
+              prop="authName"
+              class="auth-name"
+            >
+              <AppInput
+                v-model="form.authName"
+                :placeholder="t('page.searchSources.dialog.authNamePlaceholder')"
+                :maxlength="200"
+              />
+            </AppFormItem>
+            <AppFormItem
+              :label="t('page.searchSources.dialog.authValueLabel')"
+              prop="authValue"
+              class="auth-value"
+            >
+              <AppInput
                 v-model="form.authValue"
                 type="password"
                 show-password
-                :placeholder="isEdit ? t('page.searchSources.dialog.authValuePlaceholderEdit') : t('page.searchSources.dialog.authValuePlaceholderCreate')"
-                maxlength="2000"
+                :placeholder="
+                  isEdit
+                    ? t('page.searchSources.dialog.authValuePlaceholderEdit')
+                    : t('page.searchSources.dialog.authValuePlaceholderCreate')
+                "
+                :maxlength="2000"
               />
-            </el-form-item>
+              <div v-if="hasStoredCredential" class="field-hint credential-hint">
+                {{ t("page.searchSources.dialog.authValueStored") }}
+              </div>
+            </AppFormItem>
           </template>
         </div>
 
-        <el-form-item :label="t('page.searchSources.dialog.requestTplLabel')" :error="tplError">
-          <el-input v-model="form.requestTplText" type="textarea" :rows="6" spellcheck="false" class="json-input" />
-        </el-form-item>
-        <el-form-item :label="t('page.searchSources.dialog.responseMapLabel')" :error="mapError">
-          <el-input v-model="form.responseMapText" type="textarea" :rows="6" spellcheck="false" class="json-input" />
-        </el-form-item>
-      </el-form>
+        <AppFormItem :label="t('page.searchSources.dialog.requestTplLabel')" :error="tplError">
+          <AppTextarea
+            v-model="form.requestTplText"
+            :rows="6"
+            class="json-input"
+          />
+        </AppFormItem>
+        <AppFormItem :label="t('page.searchSources.dialog.responseMapLabel')" :error="mapError">
+          <AppTextarea
+            v-model="form.responseMapText"
+            :rows="6"
+            class="json-input"
+          />
+        </AppFormItem>
+      </AppForm>
 
       <!-- Connection test: the endpoint tests a saved source, so this area
            only exists in edit mode. -->
-      <div class="test-area">
-        <div class="test-title">{{ t("page.searchSources.dialog.testTitle") }}</div>
+      <section class="test-area">
+        <SectionHeader :title="t('page.searchSources.dialog.testTitle')" />
         <template v-if="isEdit">
           <div class="test-row">
-            <el-input
+            <AppInput
               v-model="testQuery"
               :placeholder="t('page.searchSources.dialog.testQueryPlaceholder')"
               class="test-query"
               @keyup.enter="runTest"
             />
-            <el-button :loading="testing" :disabled="testing" @click="runTest">
-              {{ testing ? t("page.searchSources.dialog.testing") : t("page.searchSources.dialog.testButton") }}
-            </el-button>
+            <AppButton :loading="testing" :disabled="testing" @click="runTest">
+              {{
+                testing
+                  ? t("page.searchSources.dialog.testing")
+                  : t("page.searchSources.dialog.testButton")
+              }}
+            </AppButton>
           </div>
           <template v-if="testResult">
-            <el-alert
+            <AppAlert
               v-if="testResult.ok"
               type="success"
               :title="t('page.searchSources.dialog.testSuccess', { count: testResult.count })"
               class="test-result"
               :closable="false"
             />
-            <el-alert
+            <AppAlert
               v-else
               type="error"
               :title="testResult.error.message"
@@ -489,107 +630,114 @@ onMounted(() => {
           </template>
         </template>
         <div v-else class="field-hint">{{ t("page.searchSources.dialog.testCreateHint") }}</div>
-      </div>
-
-      <el-alert v-if="saveError" type="error" :title="saveError" class="save-error" :closable="false" />
+      </section>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">{{ t("page.searchSources.dialog.cancel") }}</el-button>
-        <el-button type="primary" :loading="saving" :disabled="saving" @click="submit">
-          {{ saving ? t("page.searchSources.dialog.submitting") : t("page.searchSources.dialog.submit") }}
-        </el-button>
+        <AppButton variant="secondary" @click="dialogVisible = false">
+          {{ t("page.searchSources.dialog.cancel") }}
+        </AppButton>
+        <AppButton variant="primary" :loading="saving" :disabled="saving" @click="submit">
+          {{
+            saving
+              ? t("page.searchSources.dialog.submitting")
+              : t("page.searchSources.dialog.submit")
+          }}
+        </AppButton>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
 .search-sources-page {
-  max-width: 1080px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 1120px;
   margin: 0 auto;
 }
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.page-error {
-  margin-bottom: 16px;
-}
-.field-hint {
+
+.total-text {
+  color: var(--text-muted);
   font-size: 12px;
-  color: #909399;
+}
+
+.dialog-field {
+  width: 100%;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.field-hint {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: 12px;
   line-height: 1.4;
 }
+
+.credential-hint {
+  overflow-wrap: anywhere;
+}
+
 .auth-row {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 160px 220px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
 }
-.auth-type {
-  width: 160px;
-  flex-shrink: 0;
-}
-.auth-name {
-  width: 220px;
-  flex-shrink: 0;
-}
-.auth-value {
-  flex: 1;
-}
+
 .json-input :deep(textarea) {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 1.6;
 }
+
 .test-area {
-  margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px solid #ebeef5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
 }
-.test-title {
-  font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 8px;
-}
+
 .test-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
 }
+
 .test-query {
   flex: 1;
 }
-.test-result {
-  margin-top: 8px;
-}
+
 .test-samples {
-  margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
+
 .test-sample code {
   display: block;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
   font-size: 12px;
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.save-error {
-  margin-top: 12px;
+
+@media (max-width: 760px) {
+  .auth-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

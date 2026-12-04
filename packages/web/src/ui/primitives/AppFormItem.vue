@@ -15,7 +15,7 @@ defineProps<{
     :label="label"
     :prop="prop"
     :error="error"
-    :required="required"
+    :required="required || undefined"
   >
     <slot />
   </el-form-item>

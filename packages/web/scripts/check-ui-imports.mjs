@@ -30,7 +30,6 @@ const STAGED_ALLOWLIST = new Set([
   "src/pages/ArbitrationPage.vue",
   "src/pages/ExamPage.vue",
   "src/pages/ForbiddenPage.vue",
-  "src/pages/GoldenBankPage.vue",
   "src/pages/LandingPage.vue",
   "src/pages/LlmConfigsPage.vue",
   "src/pages/LoginPage.vue",
@@ -41,7 +40,6 @@ const STAGED_ALLOWLIST = new Set([
   "src/pages/ProjectManagementPage.vue",
   "src/pages/RoundDetailPage.vue",
   "src/pages/RoundsPage.vue",
-  "src/pages/SearchSourcesPage.vue",
   "src/pages/SetupPage.vue",
   "src/ui/patterns/DataTable.vue",
 ]);
