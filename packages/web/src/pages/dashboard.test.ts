@@ -94,7 +94,7 @@ const CONFIGS = {
   ],
 };
 
-function mockApi(options: { metricsFails?: boolean } = {}): void {
+function mockApi(options: { metricsFails?: boolean; tokenSavings?: number | null } = {}): void {
   apiMock.mockImplementation((path: string) => {
     if (path === "/api/projects/p1/rounds") {
       return Promise.resolve({ rounds: ROUNDS });
@@ -108,13 +108,23 @@ function mockApi(options: { metricsFails?: boolean } = {}): void {
       return Promise.resolve(QC);
     }
     if (path === "/api/rounds/r2/routing-report") {
-      return Promise.resolve(ROUTING);
+      return Promise.resolve({
+        ...ROUTING,
+        token_savings:
+          options.tokenSavings === undefined ? ROUTING.token_savings : options.tokenSavings,
+      });
     }
     if (path === "/api/projects/p1/llm-configs") {
       return Promise.resolve(CONFIGS);
     }
     return Promise.reject(new Error(`unexpected api call: ${path}`));
   });
+}
+
+function metricTile(label: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>(".metric-tile")].find(
+    (tile) => tile.querySelector(".metric-tile__label")?.textContent?.trim() === label,
+  );
 }
 
 async function mountDashboard(roles: string[]): Promise<HTMLElement> {
@@ -172,6 +182,25 @@ describe("dashboard page", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("指标加载失败"));
     expect(document.body.textContent).toContain("第 2 轮");
     expect(document.body.textContent).toContain("质量信号");
+  });
+
+  it("keeps token savings visible when metrics fail but routing succeeds", async () => {
+    mockApi({ metricsFails: true });
+    await mountDashboard(["project_manager"]);
+
+    await vi.waitFor(() => {
+      expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
+    });
+    expect(document.body.textContent).toContain("指标加载失败");
+  });
+
+  it("shows a dash for token savings when routing has no value", async () => {
+    mockApi({ metricsFails: true, tokenSavings: null });
+    await mountDashboard(["project_manager"]);
+
+    await vi.waitFor(() => {
+      expect(metricTile("Token 节省")?.textContent).toContain("—");
+    });
   });
 
   it("offers the create-round empty state when the project has no rounds", async () => {

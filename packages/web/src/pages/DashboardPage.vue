@@ -730,8 +730,8 @@ onMounted(load);
             :title="metricsError"
             @retry="retryMetrics"
           />
-          <template v-else-if="metricsReport">
-            <div class="metric-grid">
+          <div class="metric-grid">
+            <template v-if="metricsReport">
               <MetricTile
                 :label="t('page.dashboard.kpi.aiOnly')"
                 :value="kpis.aiOnly"
@@ -756,21 +756,21 @@ onMounted(load);
                 :value="kpis.reused"
                 :hint="t('page.dashboard.kpi.reusedHint')"
               />
-              <MetricTile
-                :label="t('page.dashboard.kpi.tokenSavings')"
-                :value="tokenSavings"
-              />
-            </div>
+            </template>
+            <MetricTile
+              :label="t('page.dashboard.kpi.tokenSavings')"
+              :value="tokenSavings"
+            />
+          </div>
 
-            <div class="coverage-block">
-              <SectionHeader :title="t('page.dashboard.kpi.coverage')" />
-              <CoverageBar
-                v-if="coverageSegments.length > 0"
-                :segments="coverageSegments"
-              />
-              <p v-else class="muted">{{ t("page.dashboard.kpi.noData") }}</p>
-            </div>
-          </template>
+          <div v-if="metricsReport" class="coverage-block">
+            <SectionHeader :title="t('page.dashboard.kpi.coverage')" />
+            <CoverageBar
+              v-if="coverageSegments.length > 0"
+              :segments="coverageSegments"
+            />
+            <p v-else class="muted">{{ t("page.dashboard.kpi.noData") }}</p>
+          </div>
         </section>
 
         <section class="dashboard-section">
