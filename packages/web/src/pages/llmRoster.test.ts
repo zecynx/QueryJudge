@@ -96,7 +96,10 @@ const RUNS = {
   ],
 };
 
-function mockApi(options: { configs?: typeof CONFIGS } = {}): void {
+function mockApi(
+  options: { configs?: typeof CONFIGS; runs?: typeof RUNS } = {},
+): void {
+  const runs = options.runs ?? RUNS;
   apiMock.mockImplementation((path: string, init?: RequestInit) => {
     if (path === "/api/projects/p1/llm-configs" && init?.method === undefined) {
       return Promise.resolve(options.configs ?? CONFIGS);
@@ -105,7 +108,29 @@ function mockApi(options: { configs?: typeof CONFIGS } = {}): void {
       return Promise.resolve({ ...CONFIGS.configs[0], enabled: false });
     }
     if (path === "/api/projects/p1/llm-calibrations") {
-      return Promise.resolve(RUNS);
+      return Promise.resolve(runs);
+    }
+    if (path.startsWith("/api/projects/p1/llm-calibrations/")) {
+      const run = runs.runs.find((candidate) => candidate.id === path.split("/").pop());
+      if (!run) return Promise.reject(new Error(`unknown calibration run: ${path}`));
+      return Promise.resolve({
+        run,
+        items: [
+          {
+            id: "item1",
+            golden_task_id: "g1",
+            query_text: "无线耳机",
+            product_title: "降噪耳机",
+            expected_grade: 3,
+            llm_grade: 2,
+            correct: false,
+            reason: "类目不完全匹配",
+            status: "done",
+            error: null,
+          },
+        ],
+        per_grade: [{ grade: 2, total: 1, correct: 0, accuracy: 0 }],
+      });
     }
     if (path === "/api/projects/p1") {
       return Promise.resolve({ qcConfig: { kappaThreshold: 0.6 } });
@@ -165,6 +190,26 @@ describe("AI judge roster", () => {
     expect(fallback!.textContent).toContain("无数据");
   });
 
+  it("shows no data when the only run belongs to an older model", async () => {
+    mockApi({
+      runs: {
+        runs: [
+          {
+            ...RUNS.runs[1],
+            model: "old-model",
+          },
+        ],
+      },
+    });
+    const el = await mountPage();
+
+    await vi.waitFor(() => expect(rosterCard("主力评分员")).toBeDefined());
+
+    const primary = rosterCard("主力评分员")!;
+    expect(primary.textContent).toContain("无数据");
+    expect(primary.textContent).not.toContain("未通过");
+  });
+
   it("offers the create and golden-bank next steps when the roster is empty", async () => {
     mockApi({ configs: { configs: [] } });
     const el = await mountPage();
@@ -192,6 +237,34 @@ describe("AI judge roster", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: false }),
       });
+    });
+  });
+
+  it("opens calibration detail with the raw numeric metrics", async () => {
+    mockApi();
+    const el = await mountPage();
+
+    await vi.waitFor(() => expect(el.textContent).toContain("校准记录"));
+
+    const rows = [...el.querySelectorAll<HTMLElement>(".data-table .el-table__row")];
+    expect(rows).toHaveLength(2);
+    // Second row is the newest run (run-new-fail).
+    buttonByText(rows[1], "明细")?.click();
+
+    await vi.waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/projects/p1/llm-calibrations/run-new-fail",
+      );
+    });
+
+    const dialog = [...document.querySelectorAll<HTMLElement>(".el-dialog")].find(
+      (candidate) => candidate.textContent?.includes("校准明细"),
+    );
+    expect(dialog).toBeDefined();
+    await vi.waitFor(() => {
+      expect(dialog!.textContent).toContain("80.0%");
+      expect(dialog!.textContent).toContain("0.61");
+      expect(dialog!.textContent).not.toContain("NaN");
     });
   });
 });

@@ -507,8 +507,9 @@ function isKappaBreached(run: CalibrationRun): boolean {
 
 // --- Roster ---
 
-/** The newest calibration run per config; the roster shows these metrics. */
-const latestRuns = computed(() => latestRunByConfig(runs.value));
+/** The newest usable calibration run per config; only done runs that match the
+ *  config's current model + prompt version can drive the roster gate. */
+const latestRuns = computed(() => latestRunByConfig(runs.value, items.value));
 
 function latestRunFor(config: LlmConfig): CalibrationRun | undefined {
   return latestRuns.value[config.id];
@@ -539,9 +540,9 @@ function runStatusTone(status: string): "success" | "warning" | "neutral" {
   return "neutral";
 }
 
-/** Keep the original run available inside DataTable cell slots. */
+/** Keep the original raw run available inside DataTable cell slots. */
 function runOf(row: Record<string, unknown>): CalibrationRun {
-  return row as unknown as CalibrationRun;
+  return row.__run as CalibrationRun;
 }
 
 const calibrationColumns = computed(() => [
@@ -564,6 +565,7 @@ const calibrationRows = computed<Record<string, unknown>[]>(() =>
     ece: formatEce(run.ece),
     gate: confidenceGateLabel(run),
     created_at: formatDate(run.created_at),
+    __run: run,
   })),
 );
 
@@ -824,6 +826,7 @@ onUnmounted(stopPolling);
       >
         <template #cell-config_name="{ row }">
           <button
+            v-if="runOf(row)"
             type="button"
             class="link-button"
             @click="openRunDetail(runOf(row))"
@@ -833,30 +836,39 @@ onUnmounted(stopPolling);
         </template>
         <template #cell-status="{ row }">
           <StatusBadge
+            v-if="runOf(row)"
             :label="runStatusLabel(runOf(row).status)"
             :tone="runStatusTone(runOf(row).status)"
           />
         </template>
         <template #cell-kappa="{ row }">
-          <span :class="{ 'wrong-grade': isKappaBreached(runOf(row)) }">
-            {{ String(row.kappa) }}
-          </span>
-          <div v-if="isKappaBreached(runOf(row))" class="kappa-warning">
-            {{
-              t("page.llmConfigs.calibration.kappaBreached", {
-                threshold: kappaThreshold.toFixed(2),
-              })
-            }}
-          </div>
+          <template v-if="runOf(row)">
+            <span :class="{ 'wrong-grade': isKappaBreached(runOf(row)) }">
+              {{ String(row.kappa) }}
+            </span>
+            <div v-if="isKappaBreached(runOf(row))" class="kappa-warning">
+              {{
+                t("page.llmConfigs.calibration.kappaBreached", {
+                  threshold: kappaThreshold.toFixed(2),
+                })
+              }}
+            </div>
+          </template>
         </template>
         <template #cell-gate="{ row }">
           <StatusBadge
+            v-if="runOf(row)"
             :label="String(row.gate)"
             :tone="confidenceGateTone(runOf(row))"
           />
         </template>
         <template #cell-detail="{ row }">
-          <AppButton variant="ghost" size="sm" @click="openRunDetail(runOf(row))">
+          <AppButton
+            v-if="runOf(row)"
+            variant="ghost"
+            size="sm"
+            @click="openRunDetail(runOf(row))"
+          >
             {{ t("page.llmConfigs.detail") }}
           </AppButton>
         </template>
