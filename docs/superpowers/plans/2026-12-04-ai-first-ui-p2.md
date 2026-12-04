@@ -208,6 +208,27 @@
 
 ---
 
+### Task 9 (P3 之后): API Token 入口与说明
+
+**Files:**
+- Modify: `packages/web/src/utils/nav.ts` / `nav.test.ts`
+- Modify: `packages/web/src/components/AppLayout.vue`（顶部钥匙图标保留为快捷入口）
+- Modify: `packages/web/src/pages/ApiTokensPage.vue`
+- Modify: `packages/web/src/locales/zh-CN.ts`
+
+**Interfaces:**
+- AI 分组新增 `tokens` item，path `/settings/tokens`，label「API Token」。
+- AI 分组对全部登录用户可见；`llm`（AI 评分员）仍只对 PM/admin 可见。
+- 页面顶部新增三段说明：**它是什么**（CI/脚本/MCP/Agent 的 Bearer 凭据，不是浏览器登录方式）、**怎么用**（创建 → 只显示一次 → 存 CI secret → `Authorization: Bearer qj_...`，含 curl 与 MCP 配置示例）、**安全边界**（继承用户角色、建议专用最小权限账号、吊销即时生效、管理端点仅 session）。
+- 不新增后端能力；沿用现有 token API 和复制/吊销行为。
+
+- [ ] **Step 1: 更新 nav + 测试** — AI 分组含 tokens；raters 也能看到 API Token，但看不到 AI 评分员。
+- [ ] **Step 2: 页面加说明区** — 三段式说明 + 可复制的 curl / MCP 示例；暗色 token 样式。
+- [ ] **Step 3: 全量测试 + build + guard + 手工暗色走查**。
+- [ ] **Step 4: Commit** — `feat(web): surface API tokens in AI navigation with usage guide`.
+
+---
+
 ## Self-Review
 
 - **Spec coverage:** 设计文档 10 的 P2 页面清单全部覆盖；P3 Landing 不在本计划。
