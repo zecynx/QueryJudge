@@ -1,12 +1,6 @@
-import { and, asc, desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import {
-  evalRounds,
-  goldenResults,
-  goldenTasks,
-  judgments,
-  pairs,
-} from "../db/schema";
+import { goldenResults, goldenTasks } from "../db/schema";
 
 /**
  * Circuit breaker over a rater's in-task golden answers (M4), plus the
@@ -216,56 +210,59 @@ export async function checkLlmBreaker(
   llmConfigId: string,
   config: LlmBreakerConfig,
 ): Promise<{ triggered: boolean; overturned: number; total: number }> {
-  const rows = await db
-    .select({
-      id: judgments.id,
-      pairId: judgments.pairId,
-      source: judgments.source,
-      grade: judgments.grade,
-      llmConfigId: judgments.llmConfigId,
-      createdAt: judgments.createdAt,
-    })
-    .from(judgments)
-    .innerJoin(pairs, eq(judgments.pairId, pairs.id))
-    .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
-    .where(
-      and(
-        eq(evalRounds.projectId, projectId),
-        or(
-          and(
-            eq(judgments.source, "llm"),
-            eq(judgments.llmConfigId, llmConfigId),
-          ),
-          eq(judgments.source, "arbitration"),
-        ),
-      ),
+  // The first CTE is also the arbitration scan boundary: only pairs with a
+  // vote from this config can contribute a verdict. Window functions preserve
+  // the performance report's first-vote/latest-verdict/created_at+id semantics
+  // while SQL selects and aggregates just the requested recency window.
+  const rows = await db.all<{ total: number; overturned: number }>(sql`
+    WITH "first_votes" AS (
+      SELECT "pair_id", "grade" FROM (
+        SELECT "vote"."pair_id", "vote"."grade",
+          ROW_NUMBER() OVER (
+            PARTITION BY "vote"."pair_id"
+            ORDER BY "vote"."created_at" ASC, "vote"."id" ASC
+          ) AS "vote_order"
+        FROM "judgments" AS "vote"
+        INNER JOIN "pairs" ON "pairs"."id" = "vote"."pair_id"
+        INNER JOIN "eval_rounds" ON "eval_rounds"."id" = "pairs"."round_id"
+        WHERE "eval_rounds"."project_id" = ${projectId}
+          AND "vote"."source" = 'llm'
+          AND "vote"."llm_config_id" = ${llmConfigId}
+      ) AS "ranked_votes"
+      WHERE "vote_order" = 1
+    ),
+    "latest_arbitrations" AS (
+      SELECT "pair_id", "grade", "created_at", "id" FROM (
+        SELECT "arbitration"."pair_id", "arbitration"."grade",
+          "arbitration"."created_at", "arbitration"."id",
+          ROW_NUMBER() OVER (
+            PARTITION BY "arbitration"."pair_id"
+            ORDER BY "arbitration"."created_at" DESC, "arbitration"."id" DESC
+          ) AS "arbitration_order"
+        FROM "judgments" AS "arbitration"
+        INNER JOIN "first_votes" ON "first_votes"."pair_id" = "arbitration"."pair_id"
+        WHERE "arbitration"."source" = 'arbitration'
+      ) AS "ranked_arbitrations"
+      WHERE "arbitration_order" = 1
+    ),
+    "recent_subjects" AS (
+      SELECT "first_votes"."grade" AS "vote_grade",
+        "latest_arbitrations"."grade" AS "arbitration_grade",
+        ROW_NUMBER() OVER (
+          ORDER BY "latest_arbitrations"."created_at" DESC,
+            "latest_arbitrations"."id" DESC
+        ) AS "recency"
+      FROM "first_votes"
+      INNER JOIN "latest_arbitrations"
+        ON "latest_arbitrations"."pair_id" = "first_votes"."pair_id"
     )
-    .orderBy(asc(judgments.createdAt), asc(judgments.id));
-
-  const votes: LlmOverturnVote[] = rows.flatMap((row) =>
-    row.source === "llm" && row.llmConfigId === llmConfigId
-      ? [
-          {
-            configId: row.llmConfigId,
-            pairId: row.pairId,
-            grade: row.grade,
-            createdAt: row.createdAt,
-          },
-        ]
-      : [],
-  );
-  const subjects = collectLlmOverturnedSubjects(
-    votes,
-    latestArbitrationVerdicts(rows),
-  );
-  subjects.sort(
-    (a, b) =>
-      b.arbitration.createdAt.getTime() - a.arbitration.createdAt.getTime() ||
-      (a.arbitration.id < b.arbitration.id ? 1 : a.arbitration.id > b.arbitration.id ? -1 : 0),
-  );
-  const window = subjects.slice(0, config.windowSize);
-  const overturned = window.filter((s) => s.arbitration.grade !== s.grade).length;
-  const total = window.length;
+    SELECT COUNT(*) AS "total",
+      COALESCE(SUM(CASE WHEN "arbitration_grade" <> "vote_grade" THEN 1 ELSE 0 END), 0) AS "overturned"
+    FROM "recent_subjects"
+    WHERE "recency" <= ${config.windowSize}
+  `);
+  const total = Number(rows[0]?.total ?? 0);
+  const overturned = Number(rows[0]?.overturned ?? 0);
   return {
     triggered:
       total >= config.windowSize && overturned / config.windowSize >= config.maxOverturnRate,

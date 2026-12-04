@@ -188,6 +188,21 @@ async function addArbitratedLlmVote(
   return pairId;
 }
 
+function dbWithQueryLog(log: string[]): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (query: string) => {
+          log.push(query);
+          return target.prepare(query);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 async function makeOverturnScenario(
   name: string,
   action: LlmBreakerConfig["action"],
@@ -263,6 +278,53 @@ describe("checkLlmBreaker", () => {
         action: "suspend",
       }),
     ).toEqual({ triggered: false, overturned: 2, total: 2 });
+  });
+
+  it("scopes arbitration reads to first-vote pairs for the target config", async () => {
+    const ctx = await makeProject("Breaker Scoped Arbitration");
+    const roundId = await makeRound(ctx, "scoped-arbitration");
+    const targetId = await makeLlmConfig(ctx.projectId, "target-model");
+    const unrelatedId = await makeLlmConfig(ctx.projectId, "unrelated-model");
+    await addArbitratedLlmVote(ctx, roundId, targetId, "target", 1, 0);
+    const unrelatedPair = await makePair(ctx, roundId, "unrelated");
+    await addJudgment(unrelatedPair, "llm", 3, nextInstant(), unrelatedId);
+    await addJudgment(unrelatedPair, "arbitration", 0, nextInstant());
+    const queries: string[] = [];
+    const scopedDb = createDb({ ...env, DB: dbWithQueryLog(queries) } as Env);
+
+    await expect(
+      checkLlmBreaker(scopedDb, ctx.projectId, targetId, {
+        windowSize: 1,
+        maxOverturnRate: 0.3,
+        action: "alert",
+      }),
+    ).resolves.toEqual({ triggered: true, overturned: 1, total: 1 });
+    expect(queries).toHaveLength(1);
+    // Structural performance contract: arbitration rows join through the
+    // target config's first-vote CTE instead of an OR over project history.
+    expect(queries[0]).toContain("WITH \"first_votes\"");
+    expect(queries[0]).toContain(
+      'INNER JOIN "first_votes" ON "first_votes"."pair_id" = "arbitration"."pair_id"',
+    );
+  });
+
+  it("keeps first-vote/latest-arbitration semantics for repeated pair history", async () => {
+    const ctx = await makeProject("Breaker Repeated History");
+    const roundId = await makeRound(ctx, "repeated-history");
+    const configId = await makeLlmConfig(ctx.projectId, "history-model");
+    const pairId = await makePair(ctx, roundId, "history-pair");
+    await addJudgment(pairId, "llm", 1, nextInstant(), configId);
+    await addJudgment(pairId, "llm", 3, nextInstant(), configId);
+    await addJudgment(pairId, "arbitration", 0, nextInstant());
+    await addJudgment(pairId, "arbitration", 1, nextInstant());
+
+    await expect(
+      checkLlmBreaker(db, ctx.projectId, configId, {
+        windowSize: 1,
+        maxOverturnRate: 0.3,
+        action: "alert",
+      }),
+    ).resolves.toEqual({ triggered: false, overturned: 0, total: 1 });
   });
 });
 
