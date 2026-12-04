@@ -361,7 +361,7 @@ onMounted(() => {
 }
 .product-id {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
   word-break: break-all;
 }
 .changed-tag {
@@ -376,7 +376,7 @@ onMounted(() => {
 }
 .selected-count {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
   margin-right: auto;
 }
 .compare-grid {
@@ -397,11 +397,11 @@ onMounted(() => {
 .compare-head {
   font-size: 13px;
   font-weight: 600;
-  color: #606266;
+  color: var(--text-muted);
 }
 .compare-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .compare-value {
   font-size: 13px;
@@ -409,36 +409,36 @@ onMounted(() => {
 }
 .compare-label.changed,
 .compare-value.changed {
-  background: #fdf6ec;
+  background: var(--surface-raised);
   border-radius: 4px;
   padding: 2px 6px;
   margin: -2px -6px;
-  color: #b88230;
+  color: var(--warning);
 }
 .compare-image {
   width: 72px;
   height: 72px;
   object-fit: contain;
-  border: 1px solid #e4e7ed;
+  border: 1px solid var(--line);
   border-radius: 4px;
-  background: #fafafa;
+  background: var(--surface);
 }
 .compare-nohistory {
-  color: #909399;
+  color: var(--text-faint);
 }
 .reason-hint {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .reason-label {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
   margin-bottom: 6px;
 }
 .reason-error {
   margin-top: 4px;
   font-size: 12px;
-  color: #f56c6c;
+  color: var(--danger);
 }
 </style>

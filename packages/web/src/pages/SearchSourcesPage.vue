@@ -581,7 +581,9 @@ onMounted(() => {
   display: block;
   padding: 4px 8px;
   font-size: 12px;
-  background: #f5f7fa;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
   border-radius: 4px;
   overflow: hidden;
   text-overflow: ellipsis;

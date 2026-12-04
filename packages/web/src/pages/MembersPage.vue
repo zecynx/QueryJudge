@@ -278,8 +278,9 @@ onMounted(async () => {
   padding: 8px 12px;
   font-size: 16px;
   letter-spacing: 1px;
-  background: #f5f7fa;
-  border: 1px solid #dcdfe6;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
   border-radius: 4px;
   user-select: all;
 }

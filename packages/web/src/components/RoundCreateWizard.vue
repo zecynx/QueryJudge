@@ -1451,7 +1451,9 @@ async function copySample(text: string, index: number): Promise<void> {
   min-width: 0;
   padding: 2px 6px;
   font-size: 12px;
-  background: #f5f7fa;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--line);
   border-radius: 4px;
   overflow: hidden;
   text-overflow: ellipsis;

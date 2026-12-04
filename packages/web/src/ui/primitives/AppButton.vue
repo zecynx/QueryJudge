@@ -92,4 +92,11 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
   --el-button-active-border-color: transparent;
   --el-button-active-text-color: var(--text);
 }
+
+.app-button--primary,
+.app-button--danger {
+  --el-button-text-color: var(--bg);
+  --el-button-hover-text-color: var(--bg);
+  --el-button-active-text-color: var(--bg);
+}
 </style>

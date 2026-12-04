@@ -314,7 +314,7 @@ onMounted(() => {
 }
 .report-control-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .report-metrics {
   display: flex;
@@ -329,7 +329,7 @@ onMounted(() => {
 }
 .report-metric-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .report-metric-value {
   font-size: 20px;
@@ -338,12 +338,12 @@ onMounted(() => {
 .report-section-title {
   display: block;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
   margin-bottom: 8px;
 }
 .report-coverage {
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
   margin-bottom: 20px;
 }
 .coverage-bar {
@@ -352,16 +352,16 @@ onMounted(() => {
   border-radius: 4px;
   overflow: hidden;
   margin-bottom: 8px;
-  background: #ebeef5;
+  background: var(--line);
 }
 .coverage-segment {
   height: 100%;
 }
 .coverage-reused {
-  background-color: #409eff;
+  background-color: var(--accent);
 }
 .coverage-human_agreed {
-  background-color: #67c23a;
+  background-color: var(--success);
 }
 .coverage-human_llm {
   background-color: #36cfc9;
@@ -370,7 +370,7 @@ onMounted(() => {
   background-color: #9254de;
 }
 .coverage-arbitration {
-  background-color: #e6a23c;
+  background-color: var(--warning);
 }
 .coverage-legend {
   display: flex;
@@ -382,7 +382,7 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .coverage-dot {
   width: 10px;
@@ -393,11 +393,11 @@ onMounted(() => {
 .coverage-overturns {
   margin-top: 8px;
   font-size: 12px;
-  color: #e6a23c;
+  color: var(--warning);
 }
 .report-drill {
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
   margin-bottom: 20px;
 }
 .report-drill:last-child {
@@ -405,6 +405,6 @@ onMounted(() => {
 }
 .report-empty {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
 }
 </style>

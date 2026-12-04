@@ -115,7 +115,7 @@ async function onSubmit(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  background: var(--bg);
 }
 .setup-card {
   width: 400px;
@@ -126,7 +126,7 @@ async function onSubmit(): Promise<void> {
 }
 .description {
   margin: 0 0 16px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .error-alert {
   margin-bottom: 16px;

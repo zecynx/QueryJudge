@@ -308,30 +308,30 @@ onMounted(() => {
 }
 .qc-metric-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .qc-metric-value {
   font-size: 20px;
   font-weight: 600;
 }
 .qc-metric-value.breached {
-  color: #f56c6c;
+  color: var(--danger);
 }
 .qc-metric-sub {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .qc-metric-sub.breached {
-  color: #f56c6c;
+  color: var(--danger);
 }
 .qc-breaker {
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 .qc-section-title {
   display: block;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
   margin-bottom: 8px;
 }
 .qc-alerts-title {
@@ -352,21 +352,21 @@ onMounted(() => {
 }
 .qc-entry-user {
   font-size: 12px;
-  color: #606266;
+  color: var(--text-muted);
   word-break: break-all;
 }
 .qc-entry-time {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .qc-empty {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .qc-resample {
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 .qc-resample-status {
   margin-bottom: 12px;
@@ -374,11 +374,11 @@ onMounted(() => {
 .resample-hint {
   margin: 0 0 12px;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .resample-dialog-error {
   margin-top: 4px;
   font-size: 12px;
-  color: #f56c6c;
+  color: var(--danger);
 }
 </style>

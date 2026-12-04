@@ -171,10 +171,6 @@ onBeforeUnmount(() => {
   background: var(--surface);
 }
 
-.grading-panel .grade-grid :deep(.grade-scale) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
 .grading-error {
   margin-bottom: var(--space-3);
 }
@@ -206,11 +202,5 @@ onBeforeUnmount(() => {
 
 .submit-button {
   min-width: 160px;
-}
-
-@media (max-width: 720px) {
-  .grading-panel .grade-grid :deep(.grade-scale) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 </style>

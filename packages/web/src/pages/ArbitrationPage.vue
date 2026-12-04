@@ -329,10 +329,6 @@ watch(projectId, (id) => {
   font-size: 13px;
 }
 
-.verdict-section .grade-grid :deep(.grade-scale) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
 .grade-hint {
   color: var(--text-faint);
   font-size: 12px;
@@ -360,10 +356,6 @@ watch(projectId, (id) => {
 }
 
 @media (max-width: 720px) {
-  .verdict-section .grade-grid :deep(.grade-scale) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .judgments-grid {
     grid-template-columns: minmax(0, 1fr);
   }

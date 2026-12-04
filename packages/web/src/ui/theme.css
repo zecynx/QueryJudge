@@ -15,6 +15,18 @@ html.dark {
   --el-color-danger: var(--danger);
   --el-color-info: var(--info);
 
+  --el-color-success-light-8: rgba(74, 222, 128, 0.18);
+  --el-color-success-light-9: rgba(74, 222, 128, 0.10);
+  --el-color-warning-light-8: rgba(251, 191, 36, 0.18);
+  --el-color-warning-light-9: rgba(251, 191, 36, 0.10);
+  --el-color-danger-light-8: rgba(251, 113, 133, 0.18);
+  --el-color-danger-light-9: rgba(251, 113, 133, 0.10);
+  --el-color-error: var(--danger);
+  --el-color-error-light-8: rgba(251, 113, 133, 0.18);
+  --el-color-error-light-9: rgba(251, 113, 133, 0.10);
+  --el-color-info-light-8: rgba(161, 161, 170, 0.18);
+  --el-color-info-light-9: rgba(161, 161, 170, 0.10);
+
   --el-bg-color: var(--surface);
   --el-bg-color-page: var(--bg);
   --el-bg-color-overlay: var(--surface-raised);
@@ -62,4 +74,11 @@ html.dark {
   --el-border-radius-round: 0;
   --el-box-shadow-light: none;
   --el-box-shadow: none;
+}
+
+html.dark .el-button--primary,
+html.dark .el-button--danger {
+  --el-button-text-color: var(--bg);
+  --el-button-hover-text-color: var(--bg);
+  --el-button-active-text-color: var(--bg);
 }

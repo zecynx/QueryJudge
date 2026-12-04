@@ -230,7 +230,7 @@ onMounted(() => {
 }
 .routing-metric-label {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .routing-metric-value {
   font-size: 20px;
@@ -238,16 +238,16 @@ onMounted(() => {
 }
 .routing-metric-sub {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .routing-triggers {
   padding-top: 16px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 .routing-section-title {
   display: block;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
   margin-bottom: 8px;
 }
 .routing-trigger-list {
@@ -262,7 +262,7 @@ onMounted(() => {
 }
 .routing-trigger-label {
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .routing-trigger-value {
   font-size: 16px;
@@ -270,7 +270,7 @@ onMounted(() => {
 }
 .routing-trigger-share {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .routing-votes {
   margin-top: 16px;
@@ -279,7 +279,7 @@ onMounted(() => {
   display: flex;
   gap: 24px;
   font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
 }
 .routing-note {
   margin-top: 16px;
