@@ -23,7 +23,7 @@ const canManage = computed(() =>
 const sections = computed(() => buildNavSections(roles.value, currentProject.currentId));
 
 onMounted(() => {
-  // The authenticated app is dark; Landing keeps the light tokens until P3.
+  // The authenticated app is dark; public auth/landing pages use .dark-surface.
   document.documentElement.classList.add("dark");
   // Routes without a project id (members, settings) never trigger the
   // router's project guard, so the layout makes sure the list is loaded.

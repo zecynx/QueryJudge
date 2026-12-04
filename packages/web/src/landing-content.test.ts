@@ -18,7 +18,9 @@ describe("landing content (AI-first)", () => {
       "humanLlm",
       "human",
     ]);
-    // Human load is the point of the ladder: AI-first rows cost less human time.
+    expect(landing.modesNote).toBe("默认 AI 级联；其余模式在自动化、保障与成本之间取舍。");
+    // The ladder is a tradeoff, not a monotonic dial: cascade keeps a small
+    // human backstop, panel needs none, then mixed/human rows rise.
     expect(landing.modes[0].humanLoad).toBeGreaterThan(0);
     expect(landing.modes[1].humanLoad).toBe(0);
     expect(landing.modes[2].humanLoad).toBe(50);

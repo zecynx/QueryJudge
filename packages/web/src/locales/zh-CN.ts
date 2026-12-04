@@ -90,7 +90,7 @@ export default {
           "建议为 CI / MCP 创建专用的最小权限账号，只授予必需的项目角色。",
         revoke: "Token 泄露后立即吊销，吊销即时生效，使用该 Token 的客户端会立刻失效。",
         sessionOnly:
-          "成员、项目管理等管理端点仅接受浏览器 session，API Token 无法调用。",
+          "Token 管理（创建 / 吊销）仅接受浏览器 session；其他 API 用 Token 调用时按所属用户角色鉴权。租户管理员 Token 同样可以管理成员与项目，请只发给专用最小权限账号。",
         limit: "每个用户最多保留 20 个有效 Token；达到上限请先吊销不再使用的 Token。",
         demo: "演示实例的共享账号不签发 API Token。",
       },
@@ -1388,7 +1388,7 @@ export default {
         reason: "52 寸、白色、带灯、带遥控：4/4 满足",
       },
       modesTitle: "四种判定方式，AI 先跑",
-      modesNote: "默认 AI 级联；人力投入越高，模型自主空间越小。",
+      modesNote: "默认 AI 级联；其余模式在自动化、保障与成本之间取舍。",
       modesDefault: "默认",
       modesHumanLoad: "人力投入",
       modesFit: "适用",

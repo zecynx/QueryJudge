@@ -576,9 +576,9 @@ main {
 .hero-demo-note {
   max-width: 38em;
   margin: 20px 0 0;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
@@ -1154,6 +1154,7 @@ section[id] {
   }
 
   .deploy-stack li {
+    flex: 1 1 100%;
     border-top: 1px solid var(--line);
     border-left: none;
   }

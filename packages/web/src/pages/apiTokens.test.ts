@@ -130,7 +130,10 @@ describe("API tokens page", () => {
     );
     expect(el.querySelectorAll(".snippet-head button")).toHaveLength(3);
     expect(el.textContent).toContain("最多保留 20 个有效 Token");
-    expect(el.textContent).toContain("仅接受浏览器 session");
+    expect(el.textContent).toContain("Token 管理（创建 / 吊销）仅接受浏览器 session");
+    expect(el.textContent).toContain("其他 API 用 Token 调用时按所属用户角色鉴权");
+    expect(el.textContent).toContain("租户管理员 Token 同样可以管理成员与项目");
+    expect(el.textContent).not.toContain("API Token 无法调用");
   });
 
   it("creates a token and shows the plaintext exactly once with a warning", async () => {
