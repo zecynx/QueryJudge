@@ -155,7 +155,7 @@ git commit -m "feat(web): add first UI primitive layer"
 - `MetricTile`: `label: string`、`value: string | number`、`hint?: string`、`tone?: "default"|"success"|"warning"|"danger"`。
 - `StatusBadge`: `label: string`、`tone?: "neutral"|"accent"|"success"|"warning"|"danger"`。
 - `GradeBadge`: `grade: number`、`max: number`。
-- `CoverageBar`: `segments: { key: string; label: string; count: number; tone?: "neutral"|"accent"|"success"|"warning"|"danger" }[]`；导出纯函数 `coveragePercent(count, total): number`。
+- `CoverageBar`: `segments: { key: string; label: string; count: number; tone?: "neutral"|"accent"|"grade-0"|"grade-1"|"grade-2"|"grade-3" }[]`；导出纯函数 `coveragePercent(count, total): number`。
 - `CascadeFunnel`: `stages: { key: string; label: string; count: number; detail?: string }[]`；导出纯函数 `funnelWidth(count, max): string`。
 - `EmptyState`: `title: string`、`description?: string`；slot `actions`。
 - `ErrorState`: `title: string`、`description?: string`、`retryLabel?: string`；emit `retry`。
