@@ -107,8 +107,11 @@ function onRowClick(row: Record<string, unknown>): void {
 
 .data-table__table {
   --el-table-border-color: var(--line);
-  --el-table-bg-color: transparent;
-  --el-table-tr-bg-color: transparent;
+  /* Element Plus sticky fixed cells use `background: inherit`; the row must
+   * stay opaque or columns scrolling underneath show through the fixed
+   * action column. */
+  --el-table-bg-color: var(--surface);
+  --el-table-tr-bg-color: var(--surface);
   --el-table-header-bg-color: var(--surface-raised);
   --el-table-header-text-color: var(--text-muted);
   --el-table-text-color: var(--text);
