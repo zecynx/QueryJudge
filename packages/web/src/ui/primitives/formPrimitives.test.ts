@@ -206,6 +206,7 @@ describe("AppDatePicker", () => {
       type: "daterange",
       startPlaceholder: "开始日期",
       endPlaceholder: "结束日期",
+      rangeSeparator: "至",
       "onUpdate:modelValue": onUpdate,
     });
     await nextTick();
@@ -214,6 +215,7 @@ describe("AppDatePicker", () => {
     const inputs = el.querySelectorAll<HTMLInputElement>(".app-date-picker input");
     expect(inputs[0]?.placeholder).toBe("开始日期");
     expect(inputs[1]?.placeholder).toBe("结束日期");
+    expect(el.querySelector(".el-range-separator")?.textContent).toBe("至");
 
     inputs[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await nextTick();

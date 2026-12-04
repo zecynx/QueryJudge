@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 
 import { api } from "../api/client";
+import {
+  AppButton,
+  AppDatePicker,
+  AppPagination,
+  AppSelect,
+  AppSkeleton,
+  AppTag,
+  DataTable,
+  ErrorState,
+  FilterBar,
+  PageHeader,
+  SectionHeader,
+  toast,
+} from "../ui";
 
 const { t, te } = useI18n();
 const route = useRoute();
-const router = useRouter();
 const projectId = route.params.id as string;
 
 interface RaterPerformance {
@@ -49,12 +61,21 @@ interface Round {
   name: string;
 }
 
+/** DataTable rows are intentionally untyped; pages cast their API records. */
+function asTableRows<T extends object>(rows: T[]): Record<string, unknown>[] {
+  return rows as unknown as Record<string, unknown>[];
+}
+
 // --- Filters ---
 
 /** [start, end] as local-midnight Dates from the range picker. */
 const dateRange = ref<[Date, Date] | null>(null);
-const roundId = ref<string | undefined>(undefined);
+const roundId = ref("");
 const rounds = ref<Round[]>([]);
+
+const roundOptions = computed(() =>
+  rounds.value.map((round) => ({ value: round.id, label: round.name })),
+);
 
 /** Shared query string for the JSON report and the CSV export. `from` is
  * the local start of the first day; `to` is the local end of the last day
@@ -77,7 +98,7 @@ function queryString(): string {
 // --- Report ---
 
 const report = ref<PerformanceReport | null>(null);
-const loading = ref(false);
+const loading = ref(true);
 const loadError = ref("");
 
 async function load(): Promise<void> {
@@ -126,11 +147,122 @@ async function downloadCsv(): Promise<void> {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 100);
   } catch {
-    ElMessage.error(t("page.performance.csvError"));
+    toast.error(t("page.performance.csvError"));
   } finally {
     downloading.value = false;
   }
 }
+
+// --- Table columns ---
+
+const raterColumns = computed(() => [
+  {
+    key: "name",
+    label: t("page.performance.raters.colName"),
+    minWidth: 140,
+    fixed: "left" as const,
+    overflowTooltip: true,
+  },
+  {
+    key: "completed",
+    label: t("page.performance.raters.colCompleted"),
+    width: 100,
+    align: "right" as const,
+    mono: true,
+  },
+  {
+    key: "daily_avg",
+    label: t("page.performance.raters.colDailyAvg"),
+    width: 110,
+    align: "right" as const,
+  },
+  {
+    key: "agreement_rate",
+    label: t("page.performance.raters.colAgreement"),
+    width: 120,
+    align: "right" as const,
+  },
+  {
+    key: "overturned_rate",
+    label: t("page.performance.raters.colOverturned"),
+    width: 130,
+    align: "right" as const,
+  },
+  {
+    key: "resample_overturned_rate",
+    label: t("page.performance.raters.colResampleOverturned"),
+    width: 120,
+    align: "right" as const,
+  },
+  {
+    key: "golden_accuracy",
+    label: t("page.performance.raters.colGolden"),
+    width: 130,
+    align: "right" as const,
+  },
+]);
+
+const arbitratorColumns = computed(() => [
+  {
+    key: "name",
+    label: t("page.performance.arbitrators.colName"),
+    minWidth: 140,
+    fixed: "left" as const,
+    overflowTooltip: true,
+  },
+  {
+    key: "arbitrated",
+    label: t("page.performance.arbitrators.colArbitrated"),
+    width: 100,
+    align: "right" as const,
+    mono: true,
+  },
+  {
+    key: "upheld_rate",
+    label: t("page.performance.arbitrators.colUpheld"),
+    width: 120,
+    align: "right" as const,
+  },
+]);
+
+const llmJudgeColumns = computed(() => [
+  {
+    key: "name",
+    label: t("page.performance.llmJudges.colName"),
+    minWidth: 140,
+    fixed: "left" as const,
+    overflowTooltip: true,
+  },
+  {
+    key: "model",
+    label: t("page.performance.llmJudges.colModel"),
+    minWidth: 160,
+    overflowTooltip: true,
+  },
+  {
+    key: "judged",
+    label: t("page.performance.llmJudges.colJudged"),
+    width: 100,
+    align: "right" as const,
+    mono: true,
+  },
+  {
+    key: "overturned_rate",
+    label: t("page.performance.llmJudges.colOverturned"),
+    width: 120,
+    align: "right" as const,
+  },
+  {
+    key: "final_agreement_rate",
+    label: t("page.performance.llmJudges.colFinalAgreement"),
+    width: 130,
+    align: "right" as const,
+  },
+]);
+
+const raterRows = computed(() => asTableRows(report.value?.raters ?? []));
+const arbitratorRows = computed(() => asTableRows(report.value?.arbitrators ?? []));
+const llmJudgeRows = computed(() => asTableRows(report.value?.llm_judges ?? []));
 
 // --- Formatting ---
 
@@ -163,10 +295,63 @@ const judgmentRows = ref<JudgmentRow[]>([]);
 const judgmentTotal = ref(0);
 const judgmentPage = ref(1);
 const judgmentPageSize = 20;
-const judgmentUserId = ref<string | undefined>(undefined);
-const judgmentRoundId = ref<string | undefined>(undefined);
-const judgmentsLoading = ref(false);
+const judgmentUserId = ref("");
+const judgmentRoundId = ref("");
+const judgmentsLoading = ref(true);
 const judgmentsError = ref("");
+
+const judgmentColumns = computed(() => [
+  { key: "created_at", label: t("page.performance.judgments.colTime"), width: 170 },
+  {
+    key: "judge_name",
+    label: t("page.performance.judgments.colJudge"),
+    minWidth: 140,
+    overflowTooltip: true,
+  },
+  {
+    key: "round_name",
+    label: t("page.performance.judgments.colRound"),
+    minWidth: 140,
+    overflowTooltip: true,
+  },
+  {
+    key: "query_text",
+    label: t("page.performance.judgments.colQuery"),
+    minWidth: 200,
+    overflowTooltip: true,
+  },
+  {
+    key: "product_title",
+    label: t("page.performance.judgments.colProduct"),
+    minWidth: 180,
+    overflowTooltip: true,
+  },
+  {
+    key: "grade",
+    label: t("page.performance.judgments.colGrade"),
+    width: 70,
+    align: "center" as const,
+  },
+  {
+    key: "source",
+    label: t("page.performance.judgments.colSource"),
+    width: 100,
+  },
+  {
+    key: "reason",
+    label: t("page.performance.judgments.colReason"),
+    minWidth: 180,
+    overflowTooltip: true,
+  },
+]);
+
+const judgmentUserOptions = computed(() =>
+  (report.value?.raters ?? []).map((rater) => ({
+    value: rater.user_id,
+    label: rater.name,
+  })),
+);
+const judgmentTableRows = computed(() => asTableRows(judgmentRows.value));
 
 async function loadJudgments(): Promise<void> {
   judgmentsLoading.value = true;
@@ -219,246 +404,228 @@ onMounted(() => {
 
 <template>
   <div class="performance-page">
-    <div class="page-header">
-      <div class="page-header-left">
-        <h1 class="page-title">{{ t("page.performance.title") }}</h1>
-      </div>
-    </div>
+    <PageHeader
+      :title="t('page.performance.title')"
+      :subtitle="t('page.performance.subtitle')"
+    />
 
-    <el-card class="filter-card">
-      <div class="filter-bar">
-        <el-date-picker
-          v-model="dateRange"
-          type="daterange"
-          :start-placeholder="t('page.performance.filter.startPlaceholder')"
-          :end-placeholder="t('page.performance.filter.endPlaceholder')"
-          :range-separator="t('page.performance.filter.rangeSeparator')"
-          clearable
-          class="date-range"
-        />
-        <el-select
-          v-model="roundId"
-          :placeholder="t('page.performance.filter.allRounds')"
-          clearable
-          class="round-select"
+    <FilterBar>
+      <AppDatePicker
+        v-model="dateRange"
+        :start-placeholder="t('page.performance.filter.startPlaceholder')"
+        :end-placeholder="t('page.performance.filter.endPlaceholder')"
+        :range-separator="t('page.performance.filter.rangeSeparator')"
+        class="date-range"
+      />
+      <AppSelect
+        v-model="roundId"
+        :options="roundOptions"
+        :placeholder="t('page.performance.filter.allRounds')"
+        clearable
+        class="round-select"
+      />
+      <template #actions>
+        <AppButton
+          variant="primary"
+          :loading="downloading"
+          :disabled="downloading"
+          @click="downloadCsv"
         >
-          <el-option
-            v-for="round in rounds"
-            :key="round.id"
-            :label="round.name"
-            :value="round.id"
-          />
-        </el-select>
-        <el-button type="primary" :loading="downloading" :disabled="downloading" @click="downloadCsv">
-          {{ downloading ? t("page.performance.filter.downloading") : t("page.performance.filter.downloadCsv") }}
-        </el-button>
-      </div>
-    </el-card>
+          {{
+            downloading
+              ? t("page.performance.filter.downloading")
+              : t("page.performance.filter.downloadCsv")
+          }}
+        </AppButton>
+      </template>
+    </FilterBar>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
-    <template v-if="loading && !report">
-      <el-card v-for="i in 3" :key="i" class="report-card">
-        <el-skeleton :rows="6" animated />
-      </el-card>
-    </template>
+    <div v-if="loading && !report" class="skeleton-stack">
+      <section v-for="i in 3" :key="i" class="skeleton-card">
+        <AppSkeleton :rows="5" />
+      </section>
+    </div>
 
     <template v-if="report">
       <!-- Raters leaderboard -->
-      <el-card class="report-card">
-        <h2 class="section-title">{{ t("page.performance.raters.title") }}</h2>
-        <el-table v-loading="loading" :data="report.raters">
-          <el-table-column prop="name" :label="t('page.performance.raters.colName')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="completed" :label="t('page.performance.raters.colCompleted')" width="100" />
-          <el-table-column :label="t('page.performance.raters.colDailyAvg')" width="110">
-            <template #default="{ row }">{{ formatAvg(row.daily_avg) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.raters.colAgreement')" width="120">
-            <template #default="{ row }">{{ formatRate(row.agreement_rate) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.raters.colOverturned')" width="130">
-            <template #default="{ row }">{{ formatRate(row.overturned_rate) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.raters.colResampleOverturned')" width="120">
-            <template #default="{ row }">{{ formatRate(row.resample_overturned_rate) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.raters.colGolden')" width="130">
-            <template #default="{ row }">{{ formatRate(row.golden_accuracy) }}</template>
-          </el-table-column>
-          <template #empty>{{ t("page.performance.raters.empty") }}</template>
-        </el-table>
-      </el-card>
+      <section class="report-card">
+        <SectionHeader :title="t('page.performance.raters.title')" />
+        <DataTable
+          :columns="raterColumns"
+          :rows="raterRows"
+          :loading="loading"
+          :empty-text="t('page.performance.raters.empty')"
+        >
+          <template #cell-daily_avg="{ row }">
+            <span class="numeric">{{ formatAvg(row.daily_avg as number | null) }}</span>
+          </template>
+          <template #cell-agreement_rate="{ row }">
+            <span class="numeric">{{ formatRate(row.agreement_rate as number | null) }}</span>
+          </template>
+          <template #cell-overturned_rate="{ row }">
+            <span class="numeric">{{ formatRate(row.overturned_rate as number | null) }}</span>
+          </template>
+          <template #cell-resample_overturned_rate="{ row }">
+            <span class="numeric">
+              {{ formatRate(row.resample_overturned_rate as number | null) }}
+            </span>
+          </template>
+          <template #cell-golden_accuracy="{ row }">
+            <span class="numeric">{{ formatRate(row.golden_accuracy as number | null) }}</span>
+          </template>
+        </DataTable>
+      </section>
 
       <!-- Arbitrators leaderboard -->
-      <el-card class="report-card">
-        <h2 class="section-title">{{ t("page.performance.arbitrators.title") }}</h2>
-        <el-table v-loading="loading" :data="report.arbitrators">
-          <el-table-column prop="name" :label="t('page.performance.arbitrators.colName')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="arbitrated" :label="t('page.performance.arbitrators.colArbitrated')" width="100" />
-          <el-table-column :label="t('page.performance.arbitrators.colUpheld')" width="120">
-            <template #default="{ row }">{{ formatRate(row.upheld_rate) }}</template>
-          </el-table-column>
-          <template #empty>{{ t("page.performance.arbitrators.empty") }}</template>
-        </el-table>
-      </el-card>
+      <section class="report-card">
+        <SectionHeader :title="t('page.performance.arbitrators.title')" />
+        <DataTable
+          :columns="arbitratorColumns"
+          :rows="arbitratorRows"
+          :loading="loading"
+          :empty-text="t('page.performance.arbitrators.empty')"
+        >
+          <template #cell-upheld_rate="{ row }">
+            <span class="numeric">{{ formatRate(row.upheld_rate as number | null) }}</span>
+          </template>
+        </DataTable>
+      </section>
 
       <!-- LLM judges leaderboard -->
-      <el-card class="report-card">
-        <h2 class="section-title">{{ t("page.performance.llmJudges.title") }}</h2>
-        <el-table v-loading="loading" :data="report.llm_judges">
-          <el-table-column prop="name" :label="t('page.performance.llmJudges.colName')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="model" :label="t('page.performance.llmJudges.colModel')" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="judged" :label="t('page.performance.llmJudges.colJudged')" width="100" />
-          <el-table-column :label="t('page.performance.llmJudges.colOverturned')" width="120">
-            <template #default="{ row }">{{ formatRate(row.overturned_rate) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.llmJudges.colFinalAgreement')" width="130">
-            <template #default="{ row }">{{ formatRate(row.final_agreement_rate) }}</template>
-          </el-table-column>
-          <template #empty>{{ t("page.performance.llmJudges.empty") }}</template>
-        </el-table>
-      </el-card>
+      <section class="report-card">
+        <SectionHeader :title="t('page.performance.llmJudges.title')" />
+        <DataTable
+          :columns="llmJudgeColumns"
+          :rows="llmJudgeRows"
+          :loading="loading"
+          :empty-text="t('page.performance.llmJudges.empty')"
+        >
+          <template #cell-overturned_rate="{ row }">
+            <span class="numeric">{{ formatRate(row.overturned_rate as number | null) }}</span>
+          </template>
+          <template #cell-final_agreement_rate="{ row }">
+            <span class="numeric">
+              {{ formatRate(row.final_agreement_rate as number | null) }}
+            </span>
+          </template>
+        </DataTable>
+      </section>
 
       <!-- Judgments drilldown -->
-      <el-card class="report-card">
-        <div class="judgments-header">
-          <h2 class="section-title">{{ t("page.performance.judgments.title") }}</h2>
-          <div class="judgments-filters">
-            <el-select
-              v-model="judgmentUserId"
-              :placeholder="t('page.performance.judgments.filterUser')"
-              clearable
-              class="judgments-filter"
-            >
-              <el-option
-                v-for="rater in report?.raters ?? []"
-                :key="rater.user_id"
-                :label="rater.name"
-                :value="rater.user_id"
+      <section class="report-card">
+        <SectionHeader :title="t('page.performance.judgments.title')">
+          <template #actions>
+            <div class="judgments-filters">
+              <AppSelect
+                v-model="judgmentUserId"
+                :options="judgmentUserOptions"
+                :placeholder="t('page.performance.judgments.filterUser')"
+                clearable
+                class="judgments-filter"
               />
-            </el-select>
-            <el-select
-              v-model="judgmentRoundId"
-              :placeholder="t('page.performance.judgments.filterRound')"
-              clearable
-              class="judgments-filter"
-            >
-              <el-option
-                v-for="round in rounds"
-                :key="round.id"
-                :label="round.name"
-                :value="round.id"
+              <AppSelect
+                v-model="judgmentRoundId"
+                :options="roundOptions"
+                :placeholder="t('page.performance.judgments.filterRound')"
+                clearable
+                class="judgments-filter"
               />
-            </el-select>
-          </div>
-        </div>
-        <el-alert
+            </div>
+          </template>
+        </SectionHeader>
+        <ErrorState
           v-if="judgmentsError"
-          type="error"
           :title="judgmentsError"
-          class="judgments-error"
+          @retry="loadJudgments"
         />
-        <el-table v-loading="judgmentsLoading" :data="judgmentRows">
-          <el-table-column :label="t('page.performance.judgments.colTime')" width="170">
-            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.judgments.colJudge')" min-width="140" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.judge_name ?? t("page.performance.noValue") }}</template>
-          </el-table-column>
-          <el-table-column prop="round_name" :label="t('page.performance.judgments.colRound')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="query_text" :label="t('page.performance.judgments.colQuery')" min-width="160" show-overflow-tooltip />
-          <el-table-column :label="t('page.performance.judgments.colProduct')" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.product_title ?? t("page.performance.noValue") }}</template>
-          </el-table-column>
-          <el-table-column prop="grade" :label="t('page.performance.judgments.colGrade')" width="70" />
-          <el-table-column :label="t('page.performance.judgments.colSource')" width="90">
-            <template #default="{ row }">
-              <el-tag effect="plain">{{ judgmentSourceLabel(row.source) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.performance.judgments.colReason')" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.reason ?? t("page.performance.noValue") }}</template>
-          </el-table-column>
-          <template #empty>{{ t("page.performance.judgments.empty") }}</template>
-        </el-table>
-        <el-pagination
+        <DataTable
+          :columns="judgmentColumns"
+          :rows="judgmentTableRows"
+          :loading="judgmentsLoading"
+          :empty-text="t('page.performance.judgments.empty')"
+        >
+          <template #cell-created_at="{ row }">
+            <span class="numeric">{{ formatTime(String(row.created_at)) }}</span>
+          </template>
+          <template #cell-judge_name="{ row }">
+            {{ row.judge_name ?? t("page.performance.noValue") }}
+          </template>
+          <template #cell-product_title="{ row }">
+            {{ row.product_title ?? t("page.performance.noValue") }}
+          </template>
+          <template #cell-source="{ row }">
+            <AppTag>{{ judgmentSourceLabel(String(row.source)) }}</AppTag>
+          </template>
+          <template #cell-reason="{ row }">
+            {{ row.reason ?? t("page.performance.noValue") }}
+          </template>
+        </DataTable>
+        <AppPagination
           v-model:current-page="judgmentPage"
-          :total="judgmentTotal"
           :page-size="judgmentPageSize"
-          layout="prev, pager, next"
+          :total="judgmentTotal"
           class="judgments-pagination"
         />
-      </el-card>
+      </section>
     </template>
   </div>
 </template>
 
 <style scoped>
 .performance-page {
-  max-width: 1080px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 1120px;
   margin: 0 auto;
 }
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.filter-card {
-  margin-bottom: 16px;
-}
-.filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+
 .date-range {
   max-width: 280px;
 }
+
 .round-select {
   width: 220px;
 }
-.page-error {
-  margin-bottom: 16px;
-}
-.report-card {
-  margin-bottom: 16px;
-}
-.judgments-header {
+
+.skeleton-stack {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: var(--space-4);
 }
-.judgments-header .section-title {
-  margin: 0;
+
+.skeleton-card {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
+
+.report-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .judgments-filters {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
+
 .judgments-filter {
   width: 180px;
 }
-.judgments-error {
-  margin-bottom: 12px;
-}
+
 .judgments-pagination {
-  margin-top: 12px;
-  justify-content: flex-end;
+  margin-top: var(--space-1);
 }
-.section-title {
-  margin: 0 0 12px;
-  font-size: 16px;
+
+.numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 </style>

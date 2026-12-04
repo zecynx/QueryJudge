@@ -34,8 +34,6 @@ const STAGED_ALLOWLIST = new Set([
   "src/pages/LlmConfigsPage.vue",
   "src/pages/LoginPage.vue",
   "src/pages/MembersPage.vue",
-  "src/pages/MyRecordsPage.vue",
-  "src/pages/PerformancePage.vue",
   "src/pages/ProjectEmptyPage.vue",
   "src/pages/ProjectManagementPage.vue",
   "src/pages/RoundDetailPage.vue",

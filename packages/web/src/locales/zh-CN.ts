@@ -657,6 +657,7 @@ export default {
     },
     myRecords: {
       title: "我的记录",
+      subtitle: "查看你领取与提交的标注记录",
       filterStatus: "按状态筛选",
       colStatus: "状态",
       colQuery: "查询",
@@ -667,6 +668,7 @@ export default {
       colSubmittedAt: "提交时间",
       resample: "重评",
       empty: "还没有标注记录",
+      emptyHint: "去标注台领取任务，提交后记录会出现在这里。",
       goRating: "去标注台领题",
       loadError: "记录加载失败，请稍后重试",
       status: {
@@ -1154,6 +1156,7 @@ export default {
     },
     performance: {
       title: "绩效报表",
+      subtitle: "按轮次与时间范围查看标注、仲裁与 LLM 评分员的判分表现",
       loadError: "绩效数据加载失败，请稍后重试",
       csvError: "CSV 下载失败，请稍后重试",
       noValue: "—",

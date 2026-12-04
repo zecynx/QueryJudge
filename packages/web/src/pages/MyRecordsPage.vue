@@ -1,9 +1,19 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { api } from "../api/client";
+import {
+  AppButton,
+  AppPagination,
+  AppSelect,
+  AppTag,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+} from "../ui";
 
 const { t, te } = useI18n();
 const route = useRoute();
@@ -27,22 +37,64 @@ const total = ref(0);
 const page = ref(1);
 const pageSize = 20;
 const statusFilter = ref("");
-const loading = ref(false);
+const loading = ref(true);
 const loadError = ref("");
+
+const STATUS_OPTIONS: MyAssignment["status"][] = ["assigned", "submitted", "expired"];
+
+const statusOptions = computed(() =>
+  STATUS_OPTIONS.map((status) => ({
+    value: status,
+    label: statusLabel(status),
+  })),
+);
+
+const columns = computed(() => [
+  { key: "status", label: t("page.myRecords.colStatus"), width: 100 },
+  {
+    key: "query_text",
+    label: t("page.myRecords.colQuery"),
+    minWidth: 220,
+    overflowTooltip: true,
+  },
+  {
+    key: "product_title",
+    label: t("page.myRecords.colProduct"),
+    minWidth: 180,
+    overflowTooltip: true,
+  },
+  { key: "grade", label: t("page.myRecords.colGrade"), width: 110 },
+  {
+    key: "reason",
+    label: t("page.myRecords.colReason"),
+    minWidth: 180,
+    overflowTooltip: true,
+  },
+  { key: "source", label: t("page.myRecords.colSource"), width: 90 },
+  {
+    key: "submitted_at",
+    label: t("page.myRecords.colSubmittedAt"),
+    width: 170,
+  },
+]);
+
+const tableRows = computed<Record<string, unknown>[]>(
+  () => rows.value as unknown as Record<string, unknown>[],
+);
 
 function formatTime(value: string | null): string {
   return value ? new Date(value).toLocaleString("zh-CN") : "—";
 }
 
-function statusLabel(status: MyAssignment["status"]): string {
+function statusLabel(status: string): string {
   const key = `page.myRecords.status.${status}`;
   return te(key) ? t(key) : status;
 }
 
-function statusType(status: MyAssignment["status"]): "info" | "success" | "warning" {
+function statusTone(status: string): "neutral" | "success" | "warning" {
   if (status === "submitted") return "success";
   if (status === "assigned") return "warning";
-  return "info";
+  return "neutral";
 }
 
 /** Reuses the rating grade copy (page.rating.grade*) like the other panels. */
@@ -73,6 +125,10 @@ async function load(): Promise<void> {
   }
 }
 
+function goRating(): void {
+  void router.push(`/projects/${projectId}/tasks`);
+}
+
 watch([page, statusFilter], ([, nextStatus], [, prevStatus]) => {
   if (nextStatus !== prevStatus && page.value !== 1) {
     page.value = 1; // status change re-triggers via the page watcher
@@ -94,85 +150,92 @@ onMounted(load);
 
 <template>
   <div class="my-records-page">
-    <div class="page-header">
-      <h1 class="page-title">{{ t("page.myRecords.title") }}</h1>
-      <el-select
-        v-model="statusFilter"
-        :placeholder="t('page.myRecords.filterStatus')"
-        clearable
-        class="status-filter"
-      >
-        <el-option :label="t('page.myRecords.status.assigned')" value="assigned" />
-        <el-option :label="t('page.myRecords.status.submitted')" value="submitted" />
-        <el-option :label="t('page.myRecords.status.expired')" value="expired" />
-      </el-select>
-    </div>
-    <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />
-    <el-card>
-      <el-table v-loading="loading" :data="rows">
-        <el-table-column :label="t('page.myRecords.colStatus')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="query_text" :label="t('page.myRecords.colQuery')" min-width="200" show-overflow-tooltip />
-        <el-table-column :label="t('page.myRecords.colProduct')" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.product_title ?? "—" }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.myRecords.colGrade')" width="110">
-          <template #default="{ row }">{{ gradeLabel(row.grade) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.myRecords.colReason')" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.reason ?? "—" }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.myRecords.colSource')" width="90">
-          <template #default="{ row }">
-            <el-tag v-if="row.source === 'resample'" type="warning" effect="plain">
-              {{ t("page.myRecords.resample") }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.myRecords.colSubmittedAt')" width="170">
-          <template #default="{ row }">{{ formatTime(row.submitted_at) }}</template>
-        </el-table-column>
-        <template #empty>
-          <el-empty :description="t('page.myRecords.empty')">
-            <el-button type="primary" @click="router.push(`/projects/${projectId}/tasks`)">
-              {{ t("page.myRecords.goRating") }}
-            </el-button>
-          </el-empty>
-        </template>
-      </el-table>
-      <el-pagination
-        v-model:current-page="page"
-        :total="total"
-        :page-size="pageSize"
-        layout="prev, pager, next"
-        class="page-pagination"
-      />
-    </el-card>
+    <PageHeader
+      :title="t('page.myRecords.title')"
+      :subtitle="t('page.myRecords.subtitle')"
+    >
+      <template #actions>
+        <AppSelect
+          v-model="statusFilter"
+          :options="statusOptions"
+          :placeholder="t('page.myRecords.filterStatus')"
+          clearable
+          class="status-filter"
+        />
+      </template>
+    </PageHeader>
+
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
+
+    <DataTable
+      v-if="loading || rows.length > 0"
+      :columns="columns"
+      :rows="tableRows"
+      :loading="loading"
+      :empty-text="t('page.myRecords.empty')"
+    >
+      <template #cell-status="{ row }">
+        <AppTag :tone="statusTone(String(row.status))">
+          {{ statusLabel(String(row.status)) }}
+        </AppTag>
+      </template>
+      <template #cell-product_title="{ row }">
+        {{ row.product_title ?? "—" }}
+      </template>
+      <template #cell-grade="{ row }">
+        {{ gradeLabel(typeof row.grade === "number" ? row.grade : null) }}
+      </template>
+      <template #cell-reason="{ row }">
+        {{ row.reason ?? "—" }}
+      </template>
+      <template #cell-source="{ row }">
+        <AppTag v-if="row.source === 'resample'" tone="warning">
+          {{ t("page.myRecords.resample") }}
+        </AppTag>
+      </template>
+      <template #cell-submitted_at="{ row }">
+        {{
+          formatTime(row.submitted_at ? String(row.submitted_at) : null)
+        }}
+      </template>
+    </DataTable>
+
+    <EmptyState
+      v-else-if="!loadError"
+      :title="t('page.myRecords.empty')"
+      :description="t('page.myRecords.emptyHint')"
+    >
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="goRating">
+          {{ t("page.myRecords.goRating") }}
+        </AppButton>
+      </template>
+    </EmptyState>
+
+    <AppPagination
+      v-if="total > pageSize"
+      v-model:current-page="page"
+      :page-size="pageSize"
+      :total="total"
+      class="page-pagination"
+    />
   </div>
 </template>
 
 <style scoped>
-.page-header {
+.my-records-page {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 1120px;
+  margin: 0 auto;
 }
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
+
 .status-filter {
   width: 160px;
 }
-.page-error {
-  margin-bottom: 16px;
-}
+
 .page-pagination {
-  margin-top: 12px;
-  justify-content: flex-end;
+  margin-top: var(--space-1);
 }
 </style>

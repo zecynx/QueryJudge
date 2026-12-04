@@ -9,11 +9,13 @@ withDefaults(
     type?: "daterange";
     startPlaceholder?: string;
     endPlaceholder?: string;
+    rangeSeparator?: string;
   }>(),
   {
     type: "daterange",
     startPlaceholder: "",
     endPlaceholder: "",
+    rangeSeparator: "-",
   },
 );
 
@@ -37,6 +39,7 @@ function onUpdate(value: unknown): void {
     :type="type"
     :start-placeholder="startPlaceholder"
     :end-placeholder="endPlaceholder"
+    :range-separator="rangeSeparator"
     @update:model-value="onUpdate"
   />
 </template>
