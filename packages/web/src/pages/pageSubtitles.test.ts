@@ -77,10 +77,22 @@ describe("page subtitles render below their titles", () => {
   it.each(pages)("%s: title and subtitle share a block wrapper", async (_name, page) => {
     mockApi();
     const el = await mountPage(page);
-    const title = el.querySelector("h1.page-title");
-    const subtitle = el.querySelector("p.page-subtitle");
+    const title = el.querySelector("h1.page-title, h1.page-header__title");
+    const subtitle = el.querySelector("p.page-subtitle, p.page-header__subtitle");
     expect(title).not.toBeNull();
     expect(subtitle).not.toBeNull();
+
+    if (title!.classList.contains("page-header__title")) {
+      // Migrated PageHeader: title sits in the heading row, subtitle is a
+      // sibling block below it inside the page-header main column.
+      const main = title!.closest(".page-header__main");
+      expect(main).not.toBeNull();
+      expect(subtitle!.parentElement).toBe(main);
+      expect(main!.contains(title)).toBe(true);
+      expect(el.querySelector(".page-header > p.page-header__subtitle")).toBeNull();
+      return;
+    }
+
     expect(subtitle!.parentElement).toBe(title!.parentElement);
     expect(subtitle!.parentElement!.classList.contains("page-header-main")).toBe(true);
     // Never a direct flex item of the row-direction header (nor of

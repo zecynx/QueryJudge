@@ -5,6 +5,19 @@ import { useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
 import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppInput,
+  AppNumberInput,
+  AppSkeleton,
+  AppTextarea,
+  DataTable,
+  SectionHeader,
+} from "../ui";
+import {
   buildSpec,
   needsSizeWarning,
   type WizardState,
@@ -84,6 +97,57 @@ const stepTitles = computed(() => [
   t("page.querySets.wizard.stepSeed"),
   t("page.querySets.wizard.stepConfirm"),
 ]);
+
+const methodOptions = computed(() => [
+  {
+    value: "random" as const,
+    label: t("page.querySets.wizard.methodRandom"),
+    hint: t("page.querySets.wizard.methodRandomHint"),
+  },
+  {
+    value: "stratified" as const,
+    label: t("page.querySets.wizard.methodStratified"),
+    hint: t("page.querySets.wizard.methodStratifiedHint"),
+  },
+  {
+    value: "pps" as const,
+    label: t("page.querySets.wizard.methodPps"),
+    hint: t("page.querySets.wizard.methodPpsHint"),
+  },
+]);
+
+const strataModeOptions = computed(() => [
+  {
+    value: "auto_quantile" as const,
+    label: t("page.querySets.wizard.strataAuto"),
+    hint: t("page.querySets.wizard.strataAutoHint"),
+  },
+  {
+    value: "manual" as const,
+    label: t("page.querySets.wizard.strataManual"),
+    hint: t("page.querySets.wizard.strataManualHint"),
+  },
+]);
+
+const previewColumns = computed(() => [
+  { key: "stratum", label: t("page.querySets.wizard.colStratum"), minWidth: 120 },
+  { key: "population", label: t("page.querySets.wizard.colPopulation"), width: 120 },
+  { key: "quota", label: t("page.querySets.wizard.colQuota"), width: 180 },
+]);
+
+const confirmColumns = computed(() => [
+  { key: "stratum", label: t("page.querySets.wizard.colStratum"), minWidth: 120 },
+  { key: "population", label: t("page.querySets.wizard.colPopulation"), width: 120 },
+  { key: "quota", label: t("page.querySets.wizard.colQuota"), width: 120 },
+]);
+
+const previewRows = computed<Record<string, unknown>[]>(() =>
+  (previewStats.value?.strata ?? []).map((stratum) => ({ ...stratum })),
+);
+
+const confirmRows = computed<Record<string, unknown>[]>(() =>
+  (confirmStats.value?.strata ?? []).map((stratum) => ({ ...stratum })),
+);
 
 function generateSeed(): number {
   return Math.floor(Math.random() * 2 ** 31);
@@ -257,6 +321,11 @@ function onQuotaEdited(): void {
   if (previewStats.value) previewStale.value = true;
 }
 
+function onQuotaUpdate(key: string, value: number | undefined): void {
+  quota[key] = value ?? 0;
+  onQuotaEdited();
+}
+
 function stratumLabel(key: string): string {
   if (key === "unknown") return t("page.querySets.detail.stratumUnknown");
   if (key === "head") return t("page.querySets.detail.stratumHead");
@@ -379,143 +448,191 @@ function goSets(): void {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
     v-model="visible"
     :title="t('page.querySets.wizard.title')"
     width="680px"
     :close-on-click-modal="false"
   >
     <template v-if="phase === 'done'">
-      <el-alert
+      <AppAlert
         type="success"
         :title="t('page.querySets.wizard.success', { name: createdName })"
-        show-icon
         :closable="false"
       />
     </template>
 
     <template v-else>
-      <el-steps :active="step" align-center class="wizard-steps">
-        <el-step v-for="title in stepTitles" :key="title" :title="title" />
-      </el-steps>
+      <ol class="wizard-steps" :aria-label="t('page.querySets.wizard.title')">
+        <li
+          v-for="(title, index) in stepTitles"
+          :key="title"
+          class="wizard-step"
+          :class="{ 'is-active': index === step, 'is-done': index < step }"
+          :aria-current="index === step ? 'step' : undefined"
+        >
+          <span class="wizard-step__index">{{ index + 1 }}</span>
+          <span class="wizard-step__label">{{ title }}</span>
+        </li>
+      </ol>
 
-      <el-alert v-if="stepError" type="error" :title="stepError" class="wizard-error" />
+      <AppAlert
+        v-if="stepError"
+        type="error"
+        :title="stepError"
+        class="wizard-error"
+        :closable="false"
+      />
 
       <!-- Step 0: filters -->
-      <el-form v-if="step === 0" label-position="top">
-        <el-form-item :label="t('page.querySets.wizard.categoryLabel')">
-          <el-input
+      <AppForm v-if="step === 0" :model="filters" label-position="top">
+        <AppFormItem :label="t('page.querySets.wizard.categoryLabel')">
+          <AppInput
             v-model="filters.category"
             :placeholder="t('page.querySets.wizard.categoryPlaceholder')"
           />
-        </el-form-item>
-        <el-form-item :label="t('page.querySets.wizard.queryTypeLabel')">
-          <el-input
+        </AppFormItem>
+        <AppFormItem :label="t('page.querySets.wizard.queryTypeLabel')">
+          <AppInput
             v-model="filters.queryType"
             :placeholder="t('page.querySets.wizard.queryTypePlaceholder')"
           />
-        </el-form-item>
-      </el-form>
+        </AppFormItem>
+      </AppForm>
 
       <!-- Step 1: method (+ stratified mode/boundaries) -->
       <template v-else-if="step === 1">
-        <el-form label-position="top">
-          <el-form-item :label="t('page.querySets.wizard.methodLabel')">
-            <el-radio-group v-model="method">
-              <el-radio value="random">
-                {{ t("page.querySets.wizard.methodRandom") }}
-                <span class="method-hint">{{ t("page.querySets.wizard.methodRandomHint") }}</span>
-              </el-radio>
-              <el-radio value="stratified">
-                {{ t("page.querySets.wizard.methodStratified") }}
-                <span class="method-hint">{{ t("page.querySets.wizard.methodStratifiedHint") }}</span>
-              </el-radio>
-              <el-radio value="pps">
-                {{ t("page.querySets.wizard.methodPps") }}
-                <span class="method-hint">{{ t("page.querySets.wizard.methodPpsHint") }}</span>
-              </el-radio>
-            </el-radio-group>
-          </el-form-item>
-
-          <template v-if="method === 'stratified'">
-            <el-form-item :label="t('page.querySets.wizard.strataModeLabel')">
-              <el-radio-group v-model="strataMode">
-                <el-radio value="auto_quantile">
-                  {{ t("page.querySets.wizard.strataAuto") }}
-                  <span class="method-hint">{{ t("page.querySets.wizard.strataAutoHint") }}</span>
-                </el-radio>
-                <el-radio value="manual">
-                  {{ t("page.querySets.wizard.strataManual") }}
-                  <span class="method-hint">{{ t("page.querySets.wizard.strataManualHint") }}</span>
-                </el-radio>
-              </el-radio-group>
-            </el-form-item>
-
-            <el-form-item
-              v-if="strataMode === 'manual'"
-              :label="t('page.querySets.wizard.boundariesLabel')"
+        <fieldset class="option-group">
+          <legend class="field-label">{{ t("page.querySets.wizard.methodLabel") }}</legend>
+          <div class="option-grid">
+            <label
+              v-for="option in methodOptions"
+              :key="option.value"
+              class="option"
+              :class="{ 'is-selected': method === option.value }"
             >
-              <div class="boundaries">
-                <div
-                  v-for="(boundary, index) in manualBoundaries"
-                  :key="index"
-                  class="boundary-row"
-                >
-                  <el-input
-                    v-model="boundary.key"
-                    :placeholder="t('page.querySets.wizard.boundaryKeyPlaceholder')"
-                    class="boundary-key"
-                  />
-                  <el-input-number
-                    v-model="boundary.minFreq"
-                    :min="0"
-                    :placeholder="t('page.querySets.wizard.boundaryMinFreqPlaceholder')"
-                    class="boundary-freq"
-                  />
-                  <el-button text type="danger" @click="removeBoundary(index)">
-                    {{ t("page.querySets.wizard.removeBoundary") }}
-                  </el-button>
-                </div>
-                <el-button text type="primary" @click="addBoundary">
-                  + {{ t("page.querySets.wizard.addBoundary") }}
-                </el-button>
+              <input
+                v-model="method"
+                class="option__input"
+                type="radio"
+                name="query-set-method"
+                :value="option.value"
+              />
+              <span class="option__marker" aria-hidden="true"></span>
+              <span class="option__body">
+                <span class="option__title">{{ option.label }}</span>
+                <span class="option__hint">{{ option.hint }}</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <template v-if="method === 'stratified'">
+          <fieldset class="option-group">
+            <legend class="field-label">
+              {{ t("page.querySets.wizard.strataModeLabel") }}
+            </legend>
+            <div class="option-grid">
+              <label
+                v-for="option in strataModeOptions"
+                :key="option.value"
+                class="option"
+                :class="{ 'is-selected': strataMode === option.value }"
+              >
+                <input
+                  v-model="strataMode"
+                  class="option__input"
+                  type="radio"
+                  name="query-set-strata-mode"
+                  :value="option.value"
+                />
+                <span class="option__marker" aria-hidden="true"></span>
+                <span class="option__body">
+                  <span class="option__title">{{ option.label }}</span>
+                  <span class="option__hint">{{ option.hint }}</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div v-if="strataMode === 'manual'" class="field">
+            <span class="field-label">{{ t("page.querySets.wizard.boundariesLabel") }}</span>
+            <div class="boundaries">
+              <div
+                v-for="(boundary, index) in manualBoundaries"
+                :key="index"
+                class="boundary-row"
+              >
+                <AppInput
+                  v-model="boundary.key"
+                  :placeholder="t('page.querySets.wizard.boundaryKeyPlaceholder')"
+                  class="boundary-key"
+                />
+                <AppNumberInput
+                  v-model="boundary.minFreq"
+                  :min="0"
+                  :placeholder="t('page.querySets.wizard.boundaryMinFreqPlaceholder')"
+                  class="boundary-freq"
+                />
+                <AppButton variant="ghost" size="sm" @click="removeBoundary(index)">
+                  {{ t("page.querySets.wizard.removeBoundary") }}
+                </AppButton>
               </div>
-            </el-form-item>
-          </template>
-        </el-form>
+              <AppButton variant="ghost" size="sm" @click="addBoundary">
+                + {{ t("page.querySets.wizard.addBoundary") }}
+              </AppButton>
+            </div>
+          </div>
+        </template>
       </template>
 
       <!-- Step 2: size / per-stratum quotas, previewed on entry -->
       <template v-else-if="step === 2">
-        <el-form label-position="top">
-          <el-form-item
-            v-if="method !== 'stratified'"
-            :label="t('page.querySets.wizard.sizeLabel')"
-          >
-            <el-input-number v-model="size" :min="1" :max="50000" :step="1" step-strictly />
-          </el-form-item>
-        </el-form>
+        <AppForm v-if="method !== 'stratified'" :model="{ size: size ?? 0 }" label-position="top">
+          <AppFormItem :label="t('page.querySets.wizard.sizeLabel')">
+            <AppNumberInput
+              v-model="size"
+              :min="1"
+              :max="50000"
+              :step="1"
+              step-strictly
+              class="size-input"
+            />
+          </AppFormItem>
+        </AppForm>
 
-        <el-alert v-if="previewError" type="error" :title="previewError" class="wizard-error" />
-        <div v-else v-loading="previewLoading" class="preview-panel">
-          <template v-if="previewStats">
-            <el-descriptions :column="2" border class="preview-desc">
-              <el-descriptions-item :label="t('page.querySets.wizard.frameSize')">
-                {{ previewStats.frameSize }}
-              </el-descriptions-item>
-              <el-descriptions-item :label="t('page.querySets.wizard.estimatedSize')">
-                {{ estimatedSize }}
-              </el-descriptions-item>
-            </el-descriptions>
-            <el-alert
+        <AppAlert
+          v-if="previewError"
+          type="error"
+          :title="previewError"
+          class="wizard-error"
+          :closable="false"
+        />
+        <div v-else class="preview-panel" :aria-busy="previewLoading">
+          <AppSkeleton v-if="previewLoading" :rows="3" />
+          <template v-else-if="previewStats">
+            <dl class="meta-grid">
+              <div class="meta-item">
+                <dt>{{ t("page.querySets.wizard.frameSize") }}</dt>
+                <dd>{{ previewStats.frameSize }}</dd>
+              </div>
+              <div class="meta-item">
+                <dt>{{ t("page.querySets.wizard.estimatedSize") }}</dt>
+                <dd>{{ estimatedSize }}</dd>
+              </div>
+            </dl>
+            <AppAlert
               v-if="method === 'pps' && previewStats.excludedNullFrequency > 0"
               type="info"
-              :title="t('page.querySets.wizard.excludedNull', { count: previewStats.excludedNullFrequency })"
+              :title="
+                t('page.querySets.wizard.excludedNull', {
+                  count: previewStats.excludedNullFrequency,
+                })
+              "
               class="preview-note"
-              show-icon
               :closable="false"
             />
-            <el-alert
+            <AppAlert
               v-if="
                 method === 'stratified' &&
                 (previewStats.strata.find((s) => s.key === 'unknown')?.population ?? 0) > 0
@@ -527,72 +644,82 @@ function goSets(): void {
                 })
               "
               class="preview-note"
-              show-icon
               :closable="false"
             />
 
             <template v-if="method === 'stratified'">
-              <div class="quota-header">
-                <span class="quota-title">{{ t("page.querySets.wizard.quotaTitle") }}</span>
-                <el-tooltip placement="top" :show-after="100" popper-class="quota-help-popper">
-                  <template #content>
-                    <div class="quota-help">
-                      <div class="quota-help-title">{{ t("page.querySets.wizard.quotaHelpTitle") }}</div>
-                      <div>{{ t("page.querySets.wizard.quotaHelpProportional") }}</div>
-                      <div>{{ t("page.querySets.wizard.quotaHelpDiscovery") }}</div>
-                      <div>{{ t("page.querySets.wizard.quotaHelpFloor") }}</div>
-                    </div>
-                  </template>
-                  <span class="quota-help-trigger" aria-label="help">?</span>
-                </el-tooltip>
-                <el-button size="small" :loading="previewLoading" @click="runPreview">
-                  {{ t("page.querySets.wizard.previewRefresh") }}
-                </el-button>
-              </div>
-              <el-alert
+              <SectionHeader :title="t('page.querySets.wizard.quotaTitle')">
+                <template #actions>
+                  <span class="quota-help">
+                    <button
+                      type="button"
+                      class="quota-help-trigger"
+                      aria-label="help"
+                    >
+                      ?
+                    </button>
+                    <span class="quota-help-popover" role="tooltip">
+                      <span class="quota-help-title">
+                        {{ t("page.querySets.wizard.quotaHelpTitle") }}
+                      </span>
+                      <span>{{ t("page.querySets.wizard.quotaHelpProportional") }}</span>
+                      <span>{{ t("page.querySets.wizard.quotaHelpDiscovery") }}</span>
+                      <span>{{ t("page.querySets.wizard.quotaHelpFloor") }}</span>
+                    </span>
+                  </span>
+                  <AppButton
+                    variant="secondary"
+                    size="sm"
+                    :loading="previewLoading"
+                    @click="runPreview"
+                  >
+                    {{ t("page.querySets.wizard.previewRefresh") }}
+                  </AppButton>
+                </template>
+              </SectionHeader>
+              <AppAlert
                 v-if="previewStale"
                 type="warning"
                 :title="t('page.querySets.wizard.previewStale')"
                 class="preview-note"
-                show-icon
                 :closable="false"
               />
-              <el-table :data="previewStats.strata" size="small">
-                <el-table-column :label="t('page.querySets.wizard.colStratum')" min-width="120">
-                  <template #default="{ row }">{{ stratumLabel(row.key) }}</template>
-                </el-table-column>
-                <el-table-column prop="population" :label="t('page.querySets.wizard.colPopulation')" width="120" />
-                <el-table-column :label="t('page.querySets.wizard.colQuota')" width="180">
-                  <template #default="{ row }">
-                    <el-input-number
-                      v-model="quota[row.key]"
-                      :min="0"
-                      :max="row.population"
-                      :step="1"
-                      step-strictly
-                      size="small"
-                      @change="onQuotaEdited"
-                    />
-                  </template>
-                </el-table-column>
-              </el-table>
+              <DataTable :columns="previewColumns" :rows="previewRows">
+                <template #cell-stratum="{ row }">
+                  {{ stratumLabel(String(row.key)) }}
+                </template>
+                <template #cell-quota="{ row }">
+                  <AppNumberInput
+                    :model-value="quota[String(row.key)] ?? 0"
+                    :min="0"
+                    :max="Number(row.population)"
+                    :step="1"
+                    step-strictly
+                    size="small"
+                    @update:model-value="onQuotaUpdate(String(row.key), $event)"
+                  />
+                </template>
+              </DataTable>
             </template>
           </template>
-          <el-alert
+          <AppAlert
             v-else-if="method !== 'stratified' && !previewLoading"
             type="info"
             :title="t('page.querySets.wizard.previewPending')"
-            show-icon
             :closable="false"
           />
         </div>
       </template>
 
       <!-- Step 3: seed -->
-      <el-form v-else-if="step === 3" label-position="top">
-        <el-form-item :label="t('page.querySets.wizard.seedLabel')">
+      <AppForm
+        v-else-if="step === 3"
+        :model="{ seed: seed ?? 0 }"
+        label-position="top"
+      >
+        <AppFormItem :label="t('page.querySets.wizard.seedLabel')">
           <div class="seed-row">
-            <el-input-number
+            <AppNumberInput
               v-model="seed"
               :min="0"
               :max="2 ** 31 - 1"
@@ -600,197 +727,462 @@ function goSets(): void {
               step-strictly
               class="seed-input"
             />
-            <el-button @click="seed = generateSeed()">
+            <AppButton variant="secondary" @click="seed = generateSeed()">
               {{ t("page.querySets.wizard.regenerate") }}
-            </el-button>
+            </AppButton>
           </div>
           <div class="field-hint">{{ t("page.querySets.wizard.seedHint") }}</div>
-        </el-form-item>
-      </el-form>
+        </AppFormItem>
+      </AppForm>
 
       <!-- Step 4: confirm preview + name -->
       <template v-else>
-        <el-alert v-if="confirmError" type="error" :title="confirmError" class="wizard-error" />
-        <div v-loading="confirmLoading">
-          <template v-if="confirmStats">
-            <el-descriptions :column="2" border class="preview-desc">
-              <el-descriptions-item :label="t('page.querySets.detail.spec.method')">
-                {{ methodLabel(method) }}
-              </el-descriptions-item>
-              <el-descriptions-item :label="t('page.querySets.detail.spec.seed')">
-                {{ seed }}
-              </el-descriptions-item>
-              <el-descriptions-item :label="t('page.querySets.wizard.frameSize')">
-                {{ confirmStats.frameSize }}
-              </el-descriptions-item>
-              <el-descriptions-item :label="t('page.querySets.wizard.estimatedSize')">
-                {{ confirmEstimatedSize }}
-              </el-descriptions-item>
-            </el-descriptions>
-            <el-alert
-              v-if="confirmEstimatedSize !== null && needsSizeWarning(confirmEstimatedSize)"
-              type="warning"
-              :title="t('page.querySets.wizard.largeSetWarning', { count: confirmEstimatedSize })"
-              class="preview-note"
-              show-icon
-              :closable="false"
-            />
-            <el-table
-              v-if="method === 'stratified'"
-              :data="confirmStats.strata"
-              size="small"
-              class="confirm-strata"
-            >
-              <el-table-column :label="t('page.querySets.wizard.colStratum')" min-width="120">
-                <template #default="{ row }">{{ stratumLabel(row.key) }}</template>
-              </el-table-column>
-              <el-table-column prop="population" :label="t('page.querySets.wizard.colPopulation')" width="120" />
-              <el-table-column prop="quota" :label="t('page.querySets.wizard.colQuota')" width="120" />
-            </el-table>
-          </template>
-        </div>
+        <AppAlert
+          v-if="confirmError"
+          type="error"
+          :title="confirmError"
+          class="wizard-error"
+          :closable="false"
+        />
+        <AppSkeleton v-if="confirmLoading" :rows="3" />
+        <template v-else-if="confirmStats">
+          <dl class="meta-grid">
+            <div class="meta-item">
+              <dt>{{ t("page.querySets.detail.spec.method") }}</dt>
+              <dd>{{ methodLabel(method) }}</dd>
+            </div>
+            <div class="meta-item">
+              <dt>{{ t("page.querySets.detail.spec.seed") }}</dt>
+              <dd>{{ seed }}</dd>
+            </div>
+            <div class="meta-item">
+              <dt>{{ t("page.querySets.wizard.frameSize") }}</dt>
+              <dd>{{ confirmStats.frameSize }}</dd>
+            </div>
+            <div class="meta-item">
+              <dt>{{ t("page.querySets.wizard.estimatedSize") }}</dt>
+              <dd>{{ confirmEstimatedSize }}</dd>
+            </div>
+          </dl>
+          <AppAlert
+            v-if="confirmEstimatedSize !== null && needsSizeWarning(confirmEstimatedSize)"
+            type="warning"
+            :title="
+              t('page.querySets.wizard.largeSetWarning', {
+                count: confirmEstimatedSize,
+              })
+            "
+            class="preview-note"
+            :closable="false"
+          />
+          <DataTable
+            v-if="method === 'stratified'"
+            :columns="confirmColumns"
+            :rows="confirmRows"
+            class="confirm-strata"
+          >
+            <template #cell-stratum="{ row }">
+              {{ stratumLabel(String(row.key)) }}
+            </template>
+          </DataTable>
+        </template>
 
-        <el-form label-position="top" class="name-form">
-          <el-form-item :label="t('page.querySets.wizard.nameLabel')" required>
-            <el-input
+        <AppForm
+          :model="{ name, description }"
+          label-position="top"
+          class="name-form"
+        >
+          <AppFormItem :label="t('page.querySets.wizard.nameLabel')" required>
+            <AppInput
               v-model="name"
               :placeholder="t('page.querySets.wizard.namePlaceholder')"
-              maxlength="200"
+              :maxlength="200"
             />
-          </el-form-item>
-          <el-form-item :label="t('page.querySets.wizard.descriptionLabel')">
-            <el-input
+          </AppFormItem>
+          <AppFormItem :label="t('page.querySets.wizard.descriptionLabel')">
+            <AppTextarea
               v-model="description"
-              type="textarea"
               :rows="2"
               :placeholder="t('page.querySets.wizard.descriptionPlaceholder')"
             />
-          </el-form-item>
-        </el-form>
-        <el-alert v-if="submitError" type="error" :title="submitError" class="wizard-error" />
+          </AppFormItem>
+        </AppForm>
+        <AppAlert
+          v-if="submitError"
+          type="error"
+          :title="submitError"
+          class="wizard-error"
+          :closable="false"
+        />
       </template>
     </template>
 
     <template #footer>
       <template v-if="phase === 'done'">
-        <el-button type="primary" @click="goSets">
+        <AppButton variant="primary" @click="goSets">
           {{ t("page.querySets.wizard.viewSets") }}
-        </el-button>
-        <el-button @click="visible = false">{{ t("page.querySets.wizard.close") }}</el-button>
+        </AppButton>
+        <AppButton variant="secondary" @click="visible = false">
+          {{ t("page.querySets.wizard.close") }}
+        </AppButton>
       </template>
       <template v-else-if="step === 0">
-        <el-button @click="visible = false">{{ t("page.querySets.wizard.cancel") }}</el-button>
-        <el-button type="primary" @click="goNext">{{ t("page.querySets.wizard.next") }}</el-button>
+        <AppButton variant="secondary" @click="visible = false">
+          {{ t("page.querySets.wizard.cancel") }}
+        </AppButton>
+        <AppButton variant="primary" @click="goNext">
+          {{ t("page.querySets.wizard.next") }}
+        </AppButton>
       </template>
       <template v-else-if="step < 4">
-        <el-button @click="goBack">{{ t("page.querySets.wizard.back") }}</el-button>
-        <el-button type="primary" @click="goNext">{{ t("page.querySets.wizard.next") }}</el-button>
+        <AppButton variant="secondary" @click="goBack">
+          {{ t("page.querySets.wizard.back") }}
+        </AppButton>
+        <AppButton variant="primary" @click="goNext">
+          {{ t("page.querySets.wizard.next") }}
+        </AppButton>
       </template>
       <template v-else>
-        <el-button :disabled="submitting" @click="goBack">
+        <AppButton variant="secondary" :disabled="submitting" @click="goBack">
           {{ t("page.querySets.wizard.back") }}
-        </el-button>
-        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit">
-          {{ submitting ? t("page.querySets.wizard.submitting") : t("page.querySets.wizard.submit") }}
-        </el-button>
+        </AppButton>
+        <AppButton
+          variant="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit"
+        >
+          {{
+            submitting
+              ? t("page.querySets.wizard.submitting")
+              : t("page.querySets.wizard.submit")
+          }}
+        </AppButton>
       </template>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>
 .wizard-steps {
-  margin-bottom: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  list-style: none;
 }
-.wizard-error {
-  margin-bottom: 16px;
-}
-.method-hint {
-  margin-left: 8px;
+
+.wizard-step {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  gap: var(--space-2);
+  min-width: 96px;
+  padding-bottom: var(--space-2);
+  border-bottom: 2px solid var(--line);
+  color: var(--text-faint);
   font-size: 12px;
-  color: #909399;
+  line-height: 1.4;
 }
+
+.wizard-step.is-active {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.wizard-step.is-done {
+  border-bottom-color: var(--line-strong);
+  color: var(--text-muted);
+}
+
+.wizard-step__index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wizard-error {
+  margin-bottom: var(--space-4);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.field-label {
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.option-group {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+.option-group .field-label {
+  margin-bottom: var(--space-2);
+}
+
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-2);
+}
+
+.option {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color var(--motion),
+    background-color var(--motion);
+}
+
+.option:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.option:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.option__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.option__marker {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+}
+
+.option.is-selected .option__marker {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--surface);
+}
+
+.option__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.option__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.option__hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .boundaries {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   width: 100%;
 }
+
 .boundary-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-2);
+  width: 100%;
 }
+
 .boundary-key {
   flex: 1;
 }
+
 .boundary-freq {
   width: 180px;
 }
+
+.size-input {
+  width: 220px;
+}
+
 .preview-panel {
   min-height: 60px;
 }
-.preview-desc {
-  margin-bottom: 12px;
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--line);
 }
-.preview-note {
-  margin-bottom: 12px;
-}
-.quota-header {
+
+.meta-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 8px 0;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface);
 }
-.quota-title {
-  font-size: 13px;
-  font-weight: 500;
+
+.meta-item dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
 }
+
+.meta-item dd {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.preview-note {
+  margin-bottom: var(--space-3);
+}
+
+.quota-help {
+  position: relative;
+  display: inline-flex;
+}
+
 .quota-help-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  /* quota-header 是 space-between 布局：把按钮顶回右侧，触发器贴着标题 */
-  margin-right: auto;
-  margin-left: 6px;
-  border: 1px solid var(--el-text-color-secondary);
-  border-radius: 50%;
-  color: var(--el-text-color-secondary);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-muted);
   font-size: 11px;
   line-height: 1;
   cursor: help;
 }
+
+.quota-help-trigger:hover,
+.quota-help-trigger:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: none;
+}
+
+.quota-help-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 320px;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--motion),
+    visibility var(--motion);
+}
+
+.quota-help:hover .quota-help-popover,
+.quota-help:focus-within .quota-help-popover {
+  opacity: 1;
+  visibility: visible;
+}
+
+.quota-help-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .seed-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
+
 .seed-input {
   width: 240px;
 }
-.field-hint {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #909399;
-}
-.confirm-strata {
-  margin-bottom: 12px;
-}
-.name-form {
-  margin-top: 16px;
-}
-</style>
 
-<!-- tooltip 内容 teleport 到 body，scoped 样式够不到，popper 样式单独走全局块 -->
-<style>
-.quota-help-popper {
-  max-width: 320px;
+.field-hint {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
-.quota-help-popper .quota-help {
-  line-height: 1.7;
+
+.confirm-strata {
+  margin-bottom: var(--space-3);
 }
-.quota-help-popper .quota-help-title {
-  font-weight: 600;
-  margin-bottom: 2px;
+
+.name-form {
+  margin-top: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .boundary-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .boundary-freq,
+  .seed-input,
+  .size-input {
+    width: 100%;
+  }
 }
 </style>

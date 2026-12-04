@@ -6,9 +6,11 @@ withDefaults(
     modelValue: boolean;
     title: string;
     width?: string;
+    closeOnClickModal?: boolean;
   }>(),
   {
     width: "560px",
+    closeOnClickModal: true,
   },
 );
 
@@ -23,6 +25,7 @@ const emit = defineEmits<{
     :model-value="modelValue"
     :title="title"
     :width="width"
+    :close-on-click-modal="closeOnClickModal"
     @close="emit('update:modelValue', false)"
   >
     <slot />

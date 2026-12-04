@@ -1,10 +1,22 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import {
+  AppButton,
+  AppPagination,
+  AppPopconfirm,
+  AppTag,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FilterBar,
+  PageHeader,
+  SectionHeader,
+  toast,
+} from "../ui";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -63,6 +75,53 @@ function stratumLabel(key: string): string {
   return key;
 }
 
+const setColumns = computed(() => [
+  {
+    key: "name",
+    label: t("page.querySets.colName"),
+    minWidth: 200,
+    overflowTooltip: true,
+  },
+  { key: "method", label: t("page.querySets.colMethod"), width: 120 },
+  { key: "member_count", label: t("page.querySets.colMembers"), width: 100 },
+  {
+    key: "referenced_rounds",
+    label: t("page.querySets.colReferencedRounds"),
+    width: 130,
+  },
+  { key: "created_at", label: t("page.querySets.colCreatedAt"), width: 180 },
+  {
+    key: "actions",
+    label: t("page.querySets.colActions"),
+    width: 100,
+    align: "right" as const,
+    fixed: "right" as const,
+  },
+]);
+
+const setRows = computed<Record<string, unknown>[]>(() =>
+  sets.value.map((set) => ({ ...set })),
+);
+
+const memberColumns = computed(() => [
+  {
+    key: "text",
+    label: t("page.querySets.detail.colQuery"),
+    minWidth: 280,
+    overflowTooltip: true,
+  },
+  { key: "stratum", label: t("page.querySets.detail.colStratum"), width: 140 },
+  {
+    key: "inclusion_prob",
+    label: t("page.querySets.detail.colInclusionProb"),
+    width: 120,
+  },
+]);
+
+const memberRows = computed<Record<string, unknown>[]>(() =>
+  members.value.map((member) => ({ ...member })),
+);
+
 async function load(): Promise<void> {
   loading.value = true;
   loadError.value = "";
@@ -84,13 +143,17 @@ async function onDelete(row: QuerySetRow): Promise<void> {
     await load();
   } catch (err) {
     if (err instanceof ApiError && err.code === "set_in_use") {
-      ElMessage.error(t("page.querySets.deleteInUse", { count: row.referenced_rounds }));
+      toast.error(t("page.querySets.deleteInUse", { count: row.referenced_rounds }));
     } else {
-      ElMessage.error(t("page.querySets.deleteError"));
+      toast.error(t("page.querySets.deleteError"));
     }
   } finally {
     deletingId.value = null;
   }
+}
+
+function onDeleteRow(row: Record<string, unknown>): void {
+  void onDelete(row as unknown as QuerySetRow);
 }
 
 // --- Detail (in-page; the router only owns the list URL) ---
@@ -130,6 +193,10 @@ function openDetail(row: QuerySetRow): void {
   membersTotal.value = 0;
   membersPage.value = 1;
   void loadDetail();
+}
+
+function onSetRowClick(row: Record<string, unknown>): void {
+  openDetail(row as unknown as QuerySetRow);
 }
 
 function closeDetail(): void {
@@ -230,151 +297,183 @@ onMounted(load);
   <div class="query-sets-page">
     <!-- List view -->
     <template v-if="!detailId">
-      <div class="page-header">
-        <div class="page-header-main">
-          <h1 class="page-title">{{ t("page.querySets.title") }}</h1>
-          <p class="page-subtitle">{{ t("page.querySets.subtitle") }}</p>
-        </div>
-      </div>
+      <PageHeader :title="t('page.querySets.title')" :subtitle="t('page.querySets.subtitle')" />
 
-      <el-alert v-if="loadError" type="error" :title="loadError" class="page-error" />
+      <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
-      <el-card>
-        <el-table v-loading="loading" :data="sets" @row-click="openDetail">
-          <el-table-column prop="name" :label="t('page.querySets.colName')" min-width="200" show-overflow-tooltip class-name="clickable-cell" />
-          <el-table-column :label="t('page.querySets.colMethod')" width="120">
-            <template #default="{ row }">{{ methodLabel(row.method) }}</template>
-          </el-table-column>
-          <el-table-column prop="member_count" :label="t('page.querySets.colMembers')" width="100" />
-          <el-table-column prop="referenced_rounds" :label="t('page.querySets.colReferencedRounds')" width="130" />
-          <el-table-column :label="t('page.querySets.colCreatedAt')" width="180">
-            <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.querySets.colActions')" width="100" fixed="right">
-            <template #default="{ row }">
-              <el-popconfirm
-                :title="t('page.querySets.deleteConfirm', { name: row.name })"
-                @confirm="onDelete(row)"
-              >
-                <template #reference>
-                  <el-button
-                    size="small"
-                    text
-                    type="danger"
-                    :loading="deletingId === row.id"
-                    @click.stop
-                  >
-                    {{ t("page.querySets.delete") }}
-                  </el-button>
-                </template>
-              </el-popconfirm>
-            </template>
-          </el-table-column>
-          <template #empty>{{ t("page.querySets.empty") }}</template>
-        </el-table>
-      </el-card>
+      <FilterBar>
+        <span class="total-text">
+          {{ t("page.querySets.count", { count: sets.length }) }}
+        </span>
+      </FilterBar>
+
+      <DataTable
+        v-if="loading || sets.length > 0"
+        :columns="setColumns"
+        :rows="setRows"
+        :loading="loading"
+        :empty-text="t('page.querySets.empty')"
+        row-class-name="query-set-row"
+        @row-click="onSetRowClick"
+      >
+        <template #cell-name="{ row }">
+          <span class="link-text">{{ row.name }}</span>
+        </template>
+        <template #cell-method="{ row }">
+          {{ methodLabel(String(row.method)) }}
+        </template>
+        <template #cell-created_at="{ row }">
+          {{ formatDate(String(row.created_at)) }}
+        </template>
+        <template #cell-actions="{ row }">
+          <AppPopconfirm
+            :title="t('page.querySets.deleteConfirm', { name: String(row.name) })"
+            @confirm="onDeleteRow(row)"
+          >
+            <AppButton
+              variant="danger"
+              size="sm"
+              :loading="deletingId === row.id"
+              @click.stop
+            >
+              {{ t("page.querySets.delete") }}
+            </AppButton>
+          </AppPopconfirm>
+        </template>
+      </DataTable>
+      <EmptyState v-else :title="t('page.querySets.empty')" />
     </template>
 
     <!-- Detail view -->
     <template v-else>
-      <div class="page-header">
-        <div class="page-header-left">
-          <el-button text type="primary" @click="closeDetail">
+      <PageHeader :title="detail?.name ?? ''">
+        <template #meta>
+          <AppTag v-if="detail">{{ methodLabel(detail.method) }}</AppTag>
+        </template>
+        <template #actions>
+          <AppButton variant="ghost" size="sm" @click="closeDetail">
             ← {{ t("page.querySets.detail.back") }}
-          </el-button>
-          <h1 class="page-title">{{ detail?.name ?? "" }}</h1>
-          <el-tag v-if="detail" size="small" effect="light">{{ methodLabel(detail.method) }}</el-tag>
-        </div>
-      </div>
+          </AppButton>
+        </template>
+      </PageHeader>
 
-      <el-alert v-if="detailError" type="error" :title="detailError" class="page-error" />
+      <ErrorState v-if="detailError" :title="detailError" @retry="loadDetail" />
 
-      <el-card v-if="detail" class="spec-card">
-        <div class="card-title">{{ t("page.querySets.detail.specTitle") }}</div>
-        <el-descriptions :column="2" border>
-          <el-descriptions-item
-            v-for="row in specSummary"
-            :key="row.label"
-            :label="row.label"
-          >
-            {{ row.value }}
-          </el-descriptions-item>
-        </el-descriptions>
-      </el-card>
+      <section v-if="detail" class="detail-card">
+        <SectionHeader :title="t('page.querySets.detail.specTitle')" />
+        <dl class="spec-grid">
+          <div v-for="row in specSummary" :key="row.label" class="spec-item">
+            <dt>{{ row.label }}</dt>
+            <dd>{{ row.value }}</dd>
+          </div>
+        </dl>
+      </section>
 
-      <el-card v-loading="detailLoading">
-        <div class="members-header">
-          <span class="card-title">{{ t("page.querySets.detail.membersTitle") }}</span>
-          <span class="total-text">
-            {{ t("page.querySets.detail.membersTotal", { count: membersTotal }) }}
-          </span>
-        </div>
-        <el-table :data="members">
-          <el-table-column prop="text" :label="t('page.querySets.detail.colQuery')" min-width="280" show-overflow-tooltip />
-          <el-table-column :label="t('page.querySets.detail.colStratum')" width="140">
-            <template #default="{ row }">
-              {{ row.stratum ? stratumLabel(row.stratum) : t("page.querySets.detail.spec.noValue") }}
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.querySets.detail.colInclusionProb')" width="120">
-            <template #default="{ row }">{{ formatProb(row.inclusion_prob) }}</template>
-          </el-table-column>
-          <template #empty>{{ t("page.querySets.detail.empty") }}</template>
-        </el-table>
-        <el-pagination
+      <section class="detail-card">
+        <SectionHeader :title="t('page.querySets.detail.membersTitle')">
+          <template #actions>
+            <span class="total-text">
+              {{ t("page.querySets.detail.membersTotal", { count: membersTotal }) }}
+            </span>
+          </template>
+        </SectionHeader>
+        <DataTable
+          :columns="memberColumns"
+          :rows="memberRows"
+          :loading="detailLoading"
+          :empty-text="t('page.querySets.detail.empty')"
+        >
+          <template #cell-stratum="{ row }">
+            {{
+              row.stratum
+                ? stratumLabel(String(row.stratum))
+                : t("page.querySets.detail.spec.noValue")
+            }}
+          </template>
+          <template #cell-inclusion_prob="{ row }">
+            {{ formatProb(Number(row.inclusion_prob)) }}
+          </template>
+        </DataTable>
+        <AppPagination
+          v-if="membersTotal > membersPageSize"
           v-model:current-page="membersPage"
-          :total="membersTotal"
           :page-size="membersPageSize"
-          layout="prev, pager, next"
+          :total="membersTotal"
           class="members-pagination"
         />
-      </el-card>
+      </section>
     </template>
   </div>
 </template>
 
 <style scoped>
-.page-header {
+.query-sets-page {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
+  flex-direction: column;
+  gap: var(--space-4);
 }
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.page-error {
-  margin-bottom: 16px;
-}
-.spec-card {
-  margin-bottom: 16px;
-}
-.card-title {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
-.members-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
+
 .total-text {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--line);
+}
+
+.spec-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface);
+}
+
+.spec-item dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.spec-item dd {
+  margin: 0;
+  color: var(--text);
   font-size: 13px;
-  color: #606266;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
+
+.link-text {
+  color: var(--accent);
+}
+
 .members-pagination {
-  margin-top: 12px;
-  justify-content: flex-end;
+  margin-top: var(--space-1);
 }
-:deep(.clickable-cell) {
+
+:deep(.query-set-row) {
   cursor: pointer;
-  color: var(--el-color-primary);
+}
+
+@media (max-width: 760px) {
+  .spec-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

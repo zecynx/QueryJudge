@@ -5,11 +5,18 @@ defineProps<{
   label?: string;
   prop?: string;
   error?: string;
+  required?: boolean;
 }>();
 </script>
 
 <template>
-  <el-form-item class="app-form-item" :label="label" :prop="prop" :error="error">
+  <el-form-item
+    class="app-form-item"
+    :label="label"
+    :prop="prop"
+    :error="error"
+    :required="required"
+  >
     <slot />
   </el-form-item>
 </template>

@@ -4,6 +4,15 @@ import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api, ApiError } from "../api/client";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppForm,
+  AppFormItem,
+  AppSelect,
+  AppTextarea,
+} from "../ui";
 
 const { t } = useI18n();
 
@@ -40,6 +49,11 @@ const submitting = ref(false);
 const errorMessage = ref("");
 const result = ref<ImportResult | null>(null);
 
+const formatOptions = [
+  { value: "csv", label: "CSV" },
+  { value: "jsonl", label: "JSONL" },
+];
+
 const rules: FormRules = {
   content: [
     {
@@ -70,6 +84,10 @@ function reset(): void {
 watch(visible, (open) => {
   if (open) reset();
 });
+
+function onFormatChange(value: string | string[]): void {
+  form.format = value === "jsonl" ? "jsonl" : "csv";
+}
 
 async function onFileChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
@@ -122,42 +140,53 @@ function onClose(): void {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('page.projectDetail.queryImport.title')" width="560px">
+  <AppDialog v-model="visible" :title="t('page.projectDetail.queryImport.title')" width="560px">
     <template v-if="result">
-      <el-alert type="success" :title="t('page.projectDetail.queryImport.resultTitle')" />
-      <el-descriptions :column="3" border class="result-desc">
-        <el-descriptions-item :label="t('page.projectDetail.queryImport.imported')">
-          {{ result.imported }}
-        </el-descriptions-item>
-        <el-descriptions-item :label="t('page.projectDetail.queryImport.duplicates')">
-          {{ result.duplicates }}
-        </el-descriptions-item>
-        <el-descriptions-item :label="t('page.projectDetail.queryImport.skipped')">
-          {{ result.skipped }}
-        </el-descriptions-item>
-      </el-descriptions>
+      <AppAlert
+        type="success"
+        :title="t('page.projectDetail.queryImport.resultTitle')"
+        :closable="false"
+      />
+      <dl class="result-desc">
+        <div class="result-item">
+          <dt>{{ t("page.projectDetail.queryImport.imported") }}</dt>
+          <dd>{{ result.imported }}</dd>
+        </div>
+        <div class="result-item">
+          <dt>{{ t("page.projectDetail.queryImport.duplicates") }}</dt>
+          <dd>{{ result.duplicates }}</dd>
+        </div>
+        <div class="result-item">
+          <dt>{{ t("page.projectDetail.queryImport.skipped") }}</dt>
+          <dd>{{ result.skipped }}</dd>
+        </div>
+      </dl>
     </template>
     <template v-else>
-      <el-alert v-if="errorMessage" type="error" :title="errorMessage" class="dialog-error" />
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        @submit.prevent="onSubmit"
-      >
-        <el-form-item :label="t('page.projectDetail.queryImport.formatLabel')" prop="format">
-          <el-radio-group v-model="form.format">
-            <el-radio-button value="csv">CSV</el-radio-button>
-            <el-radio-button value="jsonl">JSONL</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="t('page.projectDetail.queryImport.fileLabel')">
+      <AppAlert
+        v-if="errorMessage"
+        type="error"
+        :title="errorMessage"
+        class="dialog-error"
+        :closable="false"
+      />
+      <AppForm ref="formRef" :model="form" :rules="rules" label-position="top">
+        <AppFormItem :label="t('page.projectDetail.queryImport.formatLabel')" prop="format">
+          <AppSelect
+            class="format-select"
+            :model-value="form.format"
+            :options="formatOptions"
+            @update:model-value="onFormatChange"
+          />
+        </AppFormItem>
+        <AppFormItem :label="t('page.projectDetail.queryImport.fileLabel')">
           <div class="file-row">
-            <el-button @click="fileInputRef?.click()">
+            <AppButton variant="secondary" size="sm" @click="fileInputRef?.click()">
               {{ t("page.projectDetail.queryImport.fileButton") }}
-            </el-button>
-            <span class="file-name">{{ fileName || t("page.projectDetail.queryImport.noFile") }}</span>
+            </AppButton>
+            <span class="file-name">
+              {{ fileName || t("page.projectDetail.queryImport.noFile") }}
+            </span>
             <input
               ref="fileInputRef"
               type="file"
@@ -166,58 +195,104 @@ function onClose(): void {
               @change="onFileChange"
             />
           </div>
-        </el-form-item>
-        <el-form-item
+        </AppFormItem>
+        <AppFormItem
           :label="t('page.projectDetail.queryImport.contentLabel')"
           prop="content"
         >
-          <el-input
+          <AppTextarea
             v-model="form.content"
-            type="textarea"
             :rows="8"
             :placeholder="t('page.projectDetail.queryImport.contentPlaceholder')"
           />
-        </el-form-item>
-      </el-form>
+        </AppFormItem>
+      </AppForm>
     </template>
     <template #footer>
       <template v-if="result">
-        <el-button type="primary" @click="onClose">{{ t("page.projectDetail.queryImport.done") }}</el-button>
+        <AppButton variant="primary" @click="onClose">
+          {{ t("page.projectDetail.queryImport.done") }}
+        </AppButton>
       </template>
       <template v-else>
-        <el-button @click="visible = false">{{ t("page.projectDetail.queryImport.cancel") }}</el-button>
-        <el-button
-          type="primary"
-          native-type="submit"
+        <AppButton variant="secondary" @click="visible = false">
+          {{ t("page.projectDetail.queryImport.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
           :loading="submitting"
           :disabled="submitting"
           @click="onSubmit"
         >
-          {{ submitting ? t("page.projectDetail.queryImport.submitting") : t("page.projectDetail.queryImport.submit") }}
-        </el-button>
+          {{
+            submitting
+              ? t("page.projectDetail.queryImport.submitting")
+              : t("page.projectDetail.queryImport.submit")
+          }}
+        </AppButton>
       </template>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>
 .dialog-error {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
+
+.format-select {
+  width: 100%;
+}
+
 .result-desc {
-  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  background: var(--line);
+  border: 1px solid var(--line);
 }
+
+.result-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--surface);
+}
+
+.result-item dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.result-item dd {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
 .file-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   width: 100%;
 }
+
 .file-name {
+  overflow: hidden;
+  color: var(--text-muted);
   font-size: 12px;
-  color: #909399;
-  word-break: break-all;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
 .file-input {
   display: none;
 }

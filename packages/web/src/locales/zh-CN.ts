@@ -525,6 +525,7 @@ export default {
     querySets: {
       title: "查询集",
       subtitle: "从查询库抽样的可复用查询子集，供评测轮次直接取用",
+      count: "共 {count} 个查询集",
       create: "抽样建集",
       loadError: "集合列表加载失败，请稍后重试",
       empty: "暂无查询集，请通过抽样建集创建",

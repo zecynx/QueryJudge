@@ -5,41 +5,70 @@ interface DataColumn {
   key: string;
   label: string;
   width?: string | number;
+  minWidth?: string | number;
   align?: "left" | "right" | "center";
   mono?: boolean;
+  overflowTooltip?: boolean;
+  fixed?: boolean | "left" | "right";
 }
 
-const props = withDefaults(
+type RowClassName =
+  | string
+  | ((data: { row: Record<string, unknown>; rowIndex: number }) => string);
+
+withDefaults(
   defineProps<{
     columns: DataColumn[];
     rows: Record<string, unknown>[];
     loading?: boolean;
     emptyText?: string;
+    rowClassName?: RowClassName;
+    rowKey?: string;
   }>(),
   {
     loading: false,
     emptyText: "暂无数据",
+    rowClassName: "",
+    rowKey: "",
   },
 );
+
+const emit = defineEmits<{
+  rowClick: [row: Record<string, unknown>];
+}>();
 
 function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
+
+function onRowClick(row: Record<string, unknown>): void {
+  emit("rowClick", row);
+}
 </script>
 
 <template>
   <div class="data-table" :class="{ 'data-table--loading': loading }" :aria-busy="loading">
-    <el-table :data="rows" :empty-text="emptyText" class="data-table__table">
+    <el-table
+      :data="rows"
+      :empty-text="emptyText"
+      :row-class-name="rowClassName"
+      :row-key="rowKey || undefined"
+      class="data-table__table"
+      @row-click="onRowClick"
+    >
       <el-table-column
         v-for="column in columns"
         :key="column.key"
         :prop="column.key"
         :label="column.label"
         :width="column.width"
+        :min-width="column.minWidth"
         :align="column.align ?? 'left'"
         :header-align="column.align ?? 'left'"
+        :show-overflow-tooltip="column.overflowTooltip ?? false"
+        :fixed="column.fixed"
       >
         <template #default="{ row, $index }">
           <slot

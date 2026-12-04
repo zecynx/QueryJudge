@@ -8,6 +8,15 @@ import JudgmentDrilldown from "../components/JudgmentDrilldown.vue";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
 import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppButton,
+  AppPagination,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FilterBar,
+  PageHeader,
+} from "../ui";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -59,6 +68,26 @@ function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
 }
 
+const queryColumns = computed(() => [
+  {
+    key: "text",
+    label: t("page.projectDetail.queries.colText"),
+    minWidth: 280,
+    overflowTooltip: true,
+  },
+  { key: "category", label: t("page.projectDetail.queries.colCategory"), width: 140 },
+  { key: "queryType", label: t("page.projectDetail.queries.colQueryType"), width: 140 },
+  { key: "frequency", label: t("page.projectDetail.queries.colFrequency"), width: 100 },
+  { key: "createdAt", label: t("page.projectDetail.queries.colCreatedAt"), width: 180 },
+]);
+
+const queryRows = computed<Record<string, unknown>[]>(() =>
+  queries.value.map((query) => ({
+    ...query,
+    createdAt: formatDate(query.createdAt),
+  })),
+);
+
 async function loadQueries(): Promise<void> {
   queriesLoading.value = true;
   queriesError.value = "";
@@ -96,6 +125,10 @@ function openResults(query: Query): void {
   drill.roundId = latest.id;
 }
 
+function onRowClick(row: Record<string, unknown>): void {
+  openResults(row as unknown as Query);
+}
+
 const drillRoundName = computed(
   () => rounds.value.find((r) => r.id === drill.roundId)?.name ?? "",
 );
@@ -120,54 +153,55 @@ onMounted(() => {
 
 <template>
   <div class="queries-page">
-    <div class="page-header">
-      <div class="page-header-main">
-        <h1 class="page-title">{{ t("page.queries.title") }}</h1>
-        <p class="page-subtitle">{{ t("page.queries.subtitle") }}</p>
-      </div>
-    </div>
+    <PageHeader :title="t('page.queries.title')" :subtitle="t('page.queries.subtitle')" />
 
-    <el-card>
-      <div class="tab-toolbar">
-        <span class="total-text">
-          {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
-        </span>
-        <div class="toolbar-actions">
-          <template v-if="canManage">
-            <el-button @click="goQuerySets">{{ t("page.queries.sets") }}</el-button>
-            <el-button type="primary" @click="wizardVisible = true">
-              {{ t("page.querySets.create") }}
-            </el-button>
-          </template>
-          <el-button type="primary" @click="importDialogVisible = true">
-            {{ t("page.projectDetail.queries.import") }}
-          </el-button>
-        </div>
-      </div>
-      <el-alert v-if="queriesError" type="error" :title="queriesError" class="tab-error" />
-      <el-table
-        v-loading="queriesLoading"
-        :data="queries"
-        :row-class-name="canManage ? 'results-clickable' : ''"
-        @row-click="openResults"
-      >
-        <el-table-column prop="text" :label="t('page.projectDetail.queries.colText')" min-width="280" show-overflow-tooltip />
-        <el-table-column prop="category" :label="t('page.projectDetail.queries.colCategory')" width="140" />
-        <el-table-column prop="queryType" :label="t('page.projectDetail.queries.colQueryType')" width="140" />
-        <el-table-column prop="frequency" :label="t('page.projectDetail.queries.colFrequency')" width="100" />
-        <el-table-column :label="t('page.projectDetail.queries.colCreatedAt')" width="180">
-          <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <template #empty>{{ t("page.projectDetail.queries.empty") }}</template>
-      </el-table>
-      <el-pagination
-        v-model:current-page="queriesPage"
-        :total="queriesTotal"
-        :page-size="queriesPageSize"
-        layout="prev, pager, next"
-        class="tab-pagination"
-      />
-    </el-card>
+    <FilterBar>
+      <span class="total-text">
+        {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
+      </span>
+      <template #actions>
+        <AppButton v-if="canManage" variant="secondary" size="sm" @click="goQuerySets">
+          {{ t("page.queries.sets") }}
+        </AppButton>
+        <AppButton
+          v-if="canManage"
+          variant="secondary"
+          size="sm"
+          @click="wizardVisible = true"
+        >
+          {{ t("page.querySets.create") }}
+        </AppButton>
+        <AppButton variant="primary" size="sm" @click="importDialogVisible = true">
+          {{ t("page.projectDetail.queries.import") }}
+        </AppButton>
+      </template>
+    </FilterBar>
+
+    <ErrorState
+      v-if="queriesError"
+      :title="queriesError"
+      class="tab-error"
+      @retry="loadQueries"
+    />
+
+    <DataTable
+      v-if="queriesLoading || queries.length > 0"
+      :columns="queryColumns"
+      :rows="queryRows"
+      :loading="queriesLoading"
+      :row-class-name="canManage ? 'results-clickable' : ''"
+      :empty-text="t('page.projectDetail.queries.empty')"
+      @row-click="onRowClick"
+    />
+    <EmptyState v-else :title="t('page.projectDetail.queries.empty')" />
+
+    <AppPagination
+      v-if="queriesTotal > queriesPageSize"
+      v-model:current-page="queriesPage"
+      :page-size="queriesPageSize"
+      :total="queriesTotal"
+      class="tab-pagination"
+    />
 
     <QueryImportDialog
       v-model="importDialogVisible"
@@ -188,38 +222,25 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.page-header {
+.queries-page {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.tab-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.toolbar-actions {
-  display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
 .total-text {
-  font-size: 13px;
-  color: #606266;
+  color: var(--text-muted);
+  font-size: 12px;
 }
+
 .tab-error {
-  margin-bottom: 12px;
+  margin: 0;
 }
+
 .tab-pagination {
-  margin-top: 12px;
-  justify-content: flex-end;
+  margin-top: var(--space-1);
 }
+
 :deep(.results-clickable) {
   cursor: pointer;
 }
