@@ -18,6 +18,7 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   memberships,
@@ -69,6 +70,8 @@ let otherPmCookie = "";
 // Ids of the other tenant's rows — none of them may leak into the export.
 let oQueryId = "";
 let oPairId = "";
+let cascadePairId = "";
+let cascadeRoundId = "";
 
 function get(path: string, cookie?: string): Promise<Response> {
   return SELF.fetch(`${BASE}${path}`, {
@@ -260,6 +263,9 @@ beforeAll(async () => {
     projectId,
     name: "round-1",
     status: "rating",
+    config: JSON.stringify({
+      judging: { mode: "llm_cascade", llm_config_ids: [llmConfigId, "secondary"] },
+    }),
   });
   const roundId2 = crypto.randomUUID();
   await db.insert(evalRounds).values({
@@ -297,6 +303,8 @@ beforeAll(async () => {
     snapshotId: snapshotId1,
     rank: 1,
   });
+  cascadePairId = pairId1;
+  cascadeRoundId = roundId1;
   const pairId2 = crypto.randomUUID();
   await db.insert(pairs).values({
     id: pairId2,
@@ -461,6 +469,17 @@ beforeAll(async () => {
     promptTemplate: "grade it",
   });
 
+  await db.insert(llmCascadeRoutings).values({
+    id: crypto.randomUUID(),
+    pairId: pairId1,
+    roundId: roundId1,
+    decision: "finalize_single",
+    triggers: "[]",
+    primaryConfidence: 0.87,
+    secondaryJobId: null,
+    note: null,
+  });
+
   const calibrationRunId = crypto.randomUUID();
   await db.insert(llmCalibrationRuns).values({
     id: calibrationRunId,
@@ -552,6 +571,14 @@ beforeAll(async () => {
     grade: 2,
     judgeId: raterId,
   });
+  await db.insert(llmCascadeRoutings).values({
+    id: crypto.randomUUID(),
+    pairId: oPairId,
+    roundId: oRoundId,
+    decision: "finalize_single",
+    triggers: "[]",
+    primaryConfidence: 0.42,
+  });
   const oGoldenTaskId = crypto.randomUUID();
   await db.insert(goldenTasks).values({
     id: oGoldenTaskId,
@@ -624,8 +651,8 @@ describe("GET /api/projects/:id/export", () => {
 
     const { byName, tarText, entryCount } = await exportEntries();
 
-    // 18 entity files + manifest.json.
-    expect(entryCount).toBe(19);
+    // 19 entity files + manifest.json.
+    expect(entryCount).toBe(20);
     expect([...byName.keys()].sort()).toEqual(
       [
         "jsonl/queries.jsonl",
@@ -643,6 +670,7 @@ describe("GET /api/projects/:id/export", () => {
         "jsonl/resample_records.jsonl",
         "jsonl/fetch_jobs.jsonl",
         "jsonl/llm_jobs.jsonl",
+        "jsonl/llm_cascade_routings.jsonl",
         "jsonl/llm_calibration_runs.jsonl",
         "jsonl/llm_calibration_items.jsonl",
         "jsonl/audit_logs.jsonl",
@@ -666,6 +694,7 @@ describe("GET /api/projects/:id/export", () => {
       resample_records: 1,
       fetch_jobs: 1,
       llm_jobs: 1,
+      llm_cascade_routings: 1,
       llm_calibration_runs: 1,
       llm_calibration_items: 1,
       audit_logs: auditBefore,
@@ -694,6 +723,19 @@ describe("GET /api/projects/:id/export", () => {
         expect(() => JSON.parse(line), `parseable line in ${entity}`).not.toThrow();
       }
     }
+
+    const routing = JSON.parse(
+      byName.get("jsonl/llm_cascade_routings.jsonl")!.trim(),
+    ) as Record<string, unknown>;
+    expect(routing).toMatchObject({
+      pair_id: cascadePairId,
+      round_id: cascadeRoundId,
+      decision: "finalize_single",
+      triggers: "[]",
+      primary_confidence: 0.87,
+      secondary_job_id: null,
+      note: null,
+    });
 
     // The other tenant's rows never leak, in any entity family.
     expect(tarText).not.toContain(otherProjectId);

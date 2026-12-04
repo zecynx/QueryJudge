@@ -12,6 +12,7 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   pairs,
@@ -172,6 +173,12 @@ export async function buildProjectExport(
   const llmJobRows = await chunkedByIds(roundIds, (chunk) =>
     db.select().from(llmJobs).where(inArray(llmJobs.roundId, chunk)),
   );
+  const cascadeRoutingRows = await chunkedByIds(roundIds, (chunk) =>
+    db
+      .select()
+      .from(llmCascadeRoutings)
+      .where(inArray(llmCascadeRoutings.roundId, chunk)),
+  );
 
   const searchSourceRows = await db
     .select()
@@ -220,6 +227,7 @@ export async function buildProjectExport(
     { name: "resample_records", rows: resampleRows },
     { name: "fetch_jobs", rows: fetchJobRows },
     { name: "llm_jobs", rows: llmJobRows },
+    { name: "llm_cascade_routings", rows: cascadeRoutingRows },
     { name: "llm_calibration_runs", rows: calibrationRunRows },
     { name: "llm_calibration_items", rows: calibrationItemRows },
     { name: "audit_logs", rows: auditRows },
