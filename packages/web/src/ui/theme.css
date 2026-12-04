@@ -76,8 +76,8 @@ html.dark {
   --el-box-shadow: none;
 }
 
-html.dark .el-button--primary,
-html.dark .el-button--danger {
+html.dark .el-button--primary:not(.is-text):not(.is-link):not(.is-plain),
+html.dark .el-button--danger:not(.is-text):not(.is-link):not(.is-plain) {
   --el-button-text-color: var(--bg);
   --el-button-hover-text-color: var(--bg);
   --el-button-active-text-color: var(--bg);
