@@ -4,6 +4,29 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-04
+
+### 开放 API token（M9a）
+
+- Bearer 认证：`Authorization: Bearer qj_…` 与浏览器 session 并存（存在 Bearer 头时优先），两条分支汇合于同一身份上下文——token 完全继承所属用户的角色与租户范围，角色门禁、项目 membership、准入考试等既有校验逐条照常生效；用户被禁用后其全部 token 请求即刻 401
+- token 格式 `qj_` + 64 位 hex（共 67 字符），明文只在创建响应出现一次；落库仅 SHA-256 摘要与前缀，最近使用时间按小时节流回写；无固定有效期，吊销即时生效（软吊销、重复吊销幂等）；每用户有效 token 上限 20（超出 409 `token_limit_reached`）
+- 管理端点 `POST/GET /api/tokens`、`DELETE /api/tokens/:id`，**仅 session 认证**——用 token 调管理端点返回 403 `session_required`，泄露的 token 不能自我复制或续命；tenant_admin 可 `?all=1` 查看全租户；创建 / 吊销写审计（detail 只含名称与前缀，不含明文与哈希）；演示实例共享账号不发 token（403 `demo_guarded`）
+- Web：`/settings/tokens` 管理页（创建对话框展示明文一次 + 复制、列表含用途名/前缀/最近使用/状态、吊销二次确认），入口为右上角用户区钥匙图标；i18n 中文词条补齐
+
+### `@queryjudge/mcp`（M9b）
+
+- 新包 `packages/mcp`：stdio MCP server（npm `@queryjudge/mcp`，bin `queryjudge-mcp`，Node >= 20），纯 HTTP 客户端——不含 Worker 业务代码、不直连 D1/KV，一个工具对一个既有 REST 端点
+- 51 个工具：参与测评 8（考试 / 取题 / 判分 / 我的记录 / 盲仲裁）、操作·数据与配置 18（项目 / 查询 / 查询集 / 黄金题库 / 搜索源 / LLM 配置只读与测试）、操作·轮次与评测 16（建轮 / 启动 / 进度 / 结果导入 / 失效处置 / retry·fallback / 重评 / 校准）、分析数据 9（指标 / 对比 / 钻取 / QC / 绩效 / 判定检索 / 标签 CSV / 审计）
+- 配置仅环境变量 `QUERYJUDGE_BASE_URL` 与 `QUERYJUDGE_API_TOKEN`，可选 `QUERYJUDGE_TIMEOUT_MS`（默认 10000ms）；缺配置或非法值启动即失败，stderr 打印 Claude Code / Cursor / Codex 配置示例（token 为占位符）
+- 工具表驱动（name / description / zod schema / handler），角色与前置条件写入 description 供 Agent 自学；错误统一映射为 MCP `isError` 结果（`error: <code> (HTTP <status>)`），stdio 连接不中断、后续调用不受影响
+- 单条结果超过 256KB 按 UTF-8 边界截断并附 `truncated: true`；CSV 端点（标签 / 绩效）以原文返回、绝不 JSON 解析；server instructions 写明三组工具关系与「先考试再取题」等质控前置
+- e2e 冒烟脚本 `scripts/e2e-mcp.mjs`（`pnpm e2e:mcp`）：起真实 worker dev + stdio MCP 客户端，用夹具项目跑通考试 → 取题 → 判分 → 我的记录，以及列表 → 轮次 → 指标两条链路；手动 / 发布前执行，不进 CI
+
+### 文档与发布
+
+- README 新增「开放 MCP」章节（三步接入、Claude Code / Cursor / Codex 配置、三组工具速览、安全注意），并替换 M9a 的「后续版本」预告
+- 新增 `packages/mcp/README.md`：npm 安装、环境变量表、51 工具分组清单与一句话描述、故障排查表（401 / 403 / `session_required` / `qualification: required` / `invalid_params` 等）
+
 ## [1.3.0] - 2026-12-02
 
 ### Demo 主页 · 导航 · 术语

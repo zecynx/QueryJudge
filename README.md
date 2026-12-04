@@ -201,7 +201,7 @@ query,product_id,title,category,image_url,price,rank,attrs
 
 ### API token
 
-开放 API 的 Bearer 认证：给 CI / 脚本 / 后续 MCP server 一个不依赖浏览器 session 的凭证入口。
+开放 API 的 Bearer 认证：给 CI / 脚本 / MCP server 一个不依赖浏览器 session 的凭证入口。
 
 - **创建与查看**：登录后点界面右上角用户区的钥匙图标（直达 `/settings/tokens`，全体登录用户可用）→「创建 token」填用途名（≤64 字符）→ 明文 token（`qj_` + 64 位 hex，共 67 字符）**只在创建时显示一次**，关闭对话框后不可再取，丢了只能吊销重建。列表展示用途名、前缀（前 10 字符）、创建时间、最近使用时间与状态（有效 / 已吊销）；不展示完整明文或哈希
 - **认证**：请求带 `Authorization: Bearer qj_…` 即按 token 所属用户解析身份（存在 Bearer 头时优先于 session cookie）；库里只存明文的 SHA-256 摘要，明文不落库。与 session 走同一条 `users.status='active'` 检查——**用户被禁用，其全部 token 请求即刻返回 401 `unauthorized`**；token 无固定有效期，吊销即时生效（软吊销，重复吊销幂等），最近使用时间按小时节流回写
@@ -214,7 +214,68 @@ query,product_id,title,category,image_url,price,rank,attrs
 curl -H "Authorization: Bearer qj_…" https://<实例>/api/projects
 ```
 
-MCP server 见后续版本（同一套 Bearer token 即其认证底座）。
+要让 Claude Code / Cursor / Codex 等 Agent 直接操作测评，见下节[开放 MCP](#开放-mcp)——同一套 Bearer token 即其认证底座。
+
+### 开放 MCP
+
+`packages/mcp` 提供一个 stdio MCP server（npm 包 `@queryjudge/mcp`），把既有 REST API 包装成 **3 组 51 个工具**，供 Agent 直接操作测评、参与测评与分析数据。它不另写业务逻辑，也不绕过权限：请求统一带 API token，Worker 的角色检查、项目隔离、准入考试、黄金题混入与熔断逐条照常生效。
+
+**三步接入**
+
+1. **建 token**：登录后点右上角用户区的钥匙图标（直达 `/settings/tokens`）→「创建 token」→ 复制明文（`qj_…`，只显示一次）。建议为 Agent 建**专用角色账号**并发 token，不要用 tenant_admin 的 token 跑日常任务。
+2. **配置 Agent**：只需两个环境变量——`QUERYJUDGE_BASE_URL`（实例根地址）与 `QUERYJUDGE_API_TOKEN`（上一步的明文）；可选 `QUERYJUDGE_TIMEOUT_MS`（每请求超时毫秒数，默认 `10000`，大文件导入/导出时调大）。三种客户端示例见下。
+3. **对话驱动**：例如「列出我的项目」→「用 rater 身份参加准入考试并领一道题判分」→「拉第 3 轮的 NDCG@10 与分类明细」。工具描述写清了角色与前置条件，Agent 会自行按需调用考试、取题、提交与仲裁。
+
+**Claude Code**（CLI；也可在 `~/.claude.json` 的 `mcpServers` 下写等价的 `command` / `args` / `env`）：
+
+```bash
+claude mcp add queryjudge \
+  -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com \
+  -e QUERYJUDGE_API_TOKEN=qj_… \
+  -- npx -y @queryjudge/mcp
+```
+
+**Cursor**（`~/.cursor/mcp.json`；项目级 `.cursor/mcp.json` 同构）：
+
+```json
+{
+  "mcpServers": {
+    "queryjudge": {
+      "command": "npx",
+      "args": ["-y", "@queryjudge/mcp"],
+      "env": {
+        "QUERYJUDGE_BASE_URL": "https://queryjudge.example.com",
+        "QUERYJUDGE_API_TOKEN": "qj_…",
+        "QUERYJUDGE_TIMEOUT_MS": "10000"
+      }
+    }
+  }
+}
+```
+
+**Codex**（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.queryjudge]
+command = "npx"
+args = ["-y", "@queryjudge/mcp"]
+env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_TOKEN = "qj_…", QUERYJUDGE_TIMEOUT_MS = "10000" }
+```
+
+**工具速览**（完整清单、参数与故障排查见 [packages/mcp/README.md](packages/mcp/README.md)）：
+
+| 组 | 数量 | 代表工具 | 角色要求 |
+| --- | --- | --- | --- |
+| 参与测评 | 8 | `start_exam`、`next_task`、`submit_task`、`next_arbitration` | rater（须先通过准入考试）/ arbitrator |
+| 操作测评 | 34 | `list_projects`、`import_queries`、`create_round`、`start_round`、`resolve_invalidations`、`retry_llm_annotate` | 写操作为 project_manager / tenant_admin；多数只读工具登录即可 |
+| 分析数据 | 9 | `get_round_metrics`、`compare_rounds`、`get_round_qc`、`get_performance`、`export_labels_csv` | 报表类为 project_manager / tenant_admin；标签 CSV 与项目读取登录即可 |
+
+**安全注意**
+
+- token 等同账号密码：只放 MCP 客户端的环境变量，不写进仓库、不贴聊天、不进 URL；泄露后立即到 `/settings/tokens` 吊销（即时生效）。
+- 按角色建专用账号：Agent 只做标注就给 rater membership，只做仲裁就给 arbitrator，不要把 tenant_admin 的 token 交给 Agent。
+- token 不能管理 token：`/api/tokens` 管理端点仅接受浏览器 session，泄露的 token 无法自我复制或续命。
+- 单条工具结果超过 256KB 会按 UTF-8 边界截断并附 `truncated: true`；需要完整 CSV 时缩小查询范围，或用 curl 以同一 Bearer token 直连。
 
 ## 功能详解
 
