@@ -1,8 +1,9 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
 import {
   assignments,
+  auditLogs,
   evalRounds,
   goldenResults,
   goldenTasks,
@@ -240,6 +241,26 @@ async function deriveAlerts(
   });
 }
 
+function llmBreakerEvent(row: typeof auditLogs.$inferSelect) {
+  let detail: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = row.detail === null ? {} : JSON.parse(row.detail);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      detail = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Malformed historical telemetry does not invalidate the QC report.
+  }
+  return {
+    id: row.id,
+    config_id: row.entityId,
+    action: row.action === "llm_breaker.suspend" ? "suspend" : "alert",
+    at: row.createdAt.toISOString(),
+    overturned: typeof detail.overturned === "number" ? detail.overturned : null,
+    total: typeof detail.total === "number" ? detail.total : null,
+  };
+}
+
 /**
  * Round-level QC report (M4), PM/admin only.
  *
@@ -259,6 +280,7 @@ async function deriveAlerts(
  * - alerts: derived breaker trigger events (see deriveAlerts).
  * - llm: LLM-LLM agreement/κ over pairs holding two source='llm' votes
  *   (null when no pair qualifies); the human metrics above are untouched.
+ * - llmBreakerEvents: latest 20 project alert/suspend audit events.
  * - cascade: single/two-vote pair counts from llm_cascade_routings for an
  *   llm_cascade round (null for every other mode).
  */
@@ -323,6 +345,17 @@ app.get(
       reason: r.suspendReason,
     }));
     const alerts = await deriveAlerts(db, round.projectId, qc.breaker, suspendedRows);
+    const llmBreakerRows = await db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.projectId, round.projectId),
+          inArray(auditLogs.action, ["llm_breaker.alert", "llm_breaker.suspend"]),
+        ),
+      )
+      .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
+      .limit(20);
 
     const llmGradePairsForRound = await llmGradePairs(db, roundId);
     const llm =
@@ -350,6 +383,7 @@ app.get(
       suspendedRaters,
       alerts,
       llm,
+      llmBreakerEvents: llmBreakerRows.map(llmBreakerEvent),
       cascade,
     });
   },

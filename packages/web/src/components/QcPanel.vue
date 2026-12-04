@@ -30,6 +30,14 @@ interface QcReport {
   golden: { served: number; correct: number; accuracy: number | null };
   suspendedRaters: Array<{ user_id: string; name: string; reason: string | null }>;
   alerts: Array<{ user_id: string; reason: string; at: string | null }>;
+  llmBreakerEvents: Array<{
+    id: string;
+    config_id: string | null;
+    action: "alert" | "suspend";
+    at: string;
+    overturned: number | null;
+    total: number | null;
+  }>;
 }
 
 // Panel visibility mirrors the API's requireRole gate; the backend still
@@ -193,6 +201,27 @@ onMounted(() => {
               <el-tag type="warning" size="small">{{ breakerReasonLabel(alert.reason) }}</el-tag>
               <span class="qc-entry-user">{{ alert.user_id }}</span>
               <span v-if="alert.at" class="qc-entry-time">{{ formatDate(alert.at) }}</span>
+            </div>
+          </div>
+        </template>
+
+        <template v-if="report.llmBreakerEvents.length > 0">
+          <span class="qc-section-title qc-alerts-title">{{ t("page.roundDetail.qc.llmBreakerTitle") }}</span>
+          <div class="qc-entry-list">
+            <div v-for="event in report.llmBreakerEvents" :key="event.id" class="qc-entry">
+              <el-tag :type="event.action === 'suspend' ? 'danger' : 'warning'" size="small">
+                {{ t(event.action === "suspend"
+                  ? "page.roundDetail.qc.llmBreakerSuspend"
+                  : "page.roundDetail.qc.llmBreakerAlert") }}
+              </el-tag>
+              <span class="qc-entry-user">{{ event.config_id }}</span>
+              <span v-if="event.overturned !== null && event.total !== null" class="qc-entry-user">
+                {{ t("page.roundDetail.qc.llmBreakerDetail", {
+                  overturned: event.overturned,
+                  total: event.total,
+                }) }}
+              </span>
+              <span class="qc-entry-time">{{ formatDate(event.at) }}</span>
             </div>
           </div>
         </template>

@@ -7,6 +7,7 @@ import { createSession } from "../src/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   assignments,
+  auditLogs,
   evalRounds,
   goldenResults,
   goldenTasks,
@@ -492,6 +493,7 @@ describe("GET /api/rounds/:id/qc", () => {
         "suspendedRaters",
         "alerts",
         "llm",
+        "llmBreakerEvents",
         "cascade",
       ].sort(),
     );
@@ -502,6 +504,7 @@ describe("GET /api/rounds/:id/qc", () => {
     expect(body.kappa as number).toBeCloseTo(0.375, 4);
     expect(body.kappaThresholdBreached).toBe(true);
     expect(body.llm).toBeNull();
+    expect(body.llmBreakerEvents).toEqual([]);
     expect(body.cascade).toBeNull();
 
     expect(body.golden).toEqual({
@@ -554,6 +557,7 @@ describe("GET /api/rounds/:id/qc", () => {
       suspendedRaters: [],
       alerts: [],
       llm: null,
+      llmBreakerEvents: [],
       cascade: null,
     });
   });
@@ -825,11 +829,70 @@ describe("GET /api/rounds/:id/qc — LLM and cascade extensions", () => {
     });
   });
 
+  it("returns the latest 20 project LLM breaker alert and suspend events", async () => {
+    const ctx = await makeProject("qc-llm-breaker-events");
+    const roundId = await makeRound(ctx.projectId, "llm-breaker-events", at(0));
+    for (let i = 0; i < 25; i++) {
+      await db.insert(auditLogs).values({
+        id: `llm-event-${i}`,
+        tenantId,
+        projectId: ctx.projectId,
+        action: i % 2 === 0 ? "llm_breaker.alert" : "llm_breaker.suspend",
+        entity: "llm_config",
+        entityId: `config-${i}`,
+        detail: JSON.stringify({ overturned: i, total: 25 }),
+        createdAt: at(i + 1),
+      });
+    }
+    await db.insert(auditLogs).values({
+      id: "unrelated-action",
+      tenantId,
+      projectId: ctx.projectId,
+      action: "export.project",
+      entity: "project",
+      createdAt: at(100),
+    });
+    const other = await makeProject("qc-llm-breaker-other");
+    await db.insert(auditLogs).values({
+      id: "other-project-event",
+      tenantId,
+      projectId: other.projectId,
+      action: "llm_breaker.alert",
+      entity: "llm_config",
+      entityId: "other-config",
+      createdAt: at(101),
+    });
+
+    const res = await fetchQc(roundId, pmCookie);
+    expect(res.status).toBe(200);
+    const body = await res.json<{
+      llmBreakerEvents: Array<Record<string, unknown>>;
+    }>();
+    expect(body.llmBreakerEvents).toHaveLength(20);
+    expect(body.llmBreakerEvents[0]).toMatchObject({
+      id: "llm-event-24",
+      config_id: "config-24",
+      action: "alert",
+      at: at(25).toISOString(),
+      overturned: 24,
+      total: 25,
+    });
+    expect(body.llmBreakerEvents[19]).toMatchObject({
+      id: "llm-event-5",
+      config_id: "config-5",
+      action: "suspend",
+    });
+    expect(body.llmBreakerEvents.map((event) => event.id)).not.toContain(
+      "other-project-event",
+    );
+  });
+
   it("keeps both new fields null for a human round", async () => {
     const res = await fetchQc(mainRoundId, pmCookie);
     expect(res.status).toBe(200);
     const body = await res.json<Record<string, unknown>>();
     expect(body.llm).toBeNull();
+    expect(body.llmBreakerEvents).toEqual([]);
     expect(body.cascade).toBeNull();
   });
 });
