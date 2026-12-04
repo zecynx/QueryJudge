@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { FormInstance, FormRules } from "element-plus";
-import { ElMessage } from "element-plus";
+import type { FormInstance, FormRules } from "../ui";
+import { toast } from "../ui";
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -277,7 +277,7 @@ async function toggleEnabled(config: LlmConfig, enabled: boolean): Promise<void>
     );
     Object.assign(config, updated);
   } catch {
-    ElMessage.error(t("page.llmConfigs.toggleError"));
+    toast.error(t("page.llmConfigs.toggleError"));
     await load();
   } finally {
     togglingId.value = null;
@@ -295,9 +295,9 @@ async function remove(config: LlmConfig): Promise<void> {
     await load();
   } catch (err) {
     if (err instanceof ApiError && err.code === "config_in_use") {
-      ElMessage.error(t("page.llmConfigs.deleteInUse"));
+      toast.error(t("page.llmConfigs.deleteInUse"));
     } else {
-      ElMessage.error(t("page.llmConfigs.deleteError"));
+      toast.error(t("page.llmConfigs.deleteError"));
     }
   } finally {
     deletingId.value = null;
@@ -427,19 +427,19 @@ async function startCalibration(config: LlmConfig): Promise<void> {
       `/api/projects/${projectId}/llm-configs/${config.id}/calibrations`,
       { method: "POST" },
     );
-    ElMessage.success(t("page.llmConfigs.calibrateStarted", { total: res.total }));
+    toast.success(t("page.llmConfigs.calibrateStarted", { total: res.total }));
     await loadRuns(true);
   } catch (err) {
     if (err instanceof ApiError && err.code === "calibration_running") {
-      ElMessage.warning(t("page.llmConfigs.calibrateRunning"));
+      toast.warning(t("page.llmConfigs.calibrateRunning"));
     } else if (err instanceof ApiError && err.code === "llm_disabled") {
-      ElMessage.warning(t("page.llmConfigs.calibrateDisabled"));
+      toast.warning(t("page.llmConfigs.calibrateDisabled"));
     } else if (err instanceof ApiError && err.code === "no_golden_tasks") {
-      ElMessage.error(t("page.llmConfigs.calibrateNoGolden"));
+      toast.error(t("page.llmConfigs.calibrateNoGolden"));
     } else if (err instanceof ApiError && err.code === "queue_not_configured") {
-      ElMessage.error(t("page.llmConfigs.calibrateQueueMissing"));
+      toast.error(t("page.llmConfigs.calibrateQueueMissing"));
     } else {
-      ElMessage.error(t("page.llmConfigs.calibrateError"));
+      toast.error(t("page.llmConfigs.calibrateError"));
     }
   } finally {
     calibratingId.value = null;
