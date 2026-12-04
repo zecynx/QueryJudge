@@ -143,7 +143,7 @@ describe("cascade schema", () => {
     await expect(insert()).rejects.toThrow();
   });
 
-  it("allows nullable fields on llm_cascade_routings", async () => {
+  it("defaults triggers to an empty JSON array and allows nullable provenance", async () => {
     const { projectId } = await seedScope();
     const { pairId, roundId } = await seedPair(projectId);
 
@@ -160,11 +160,46 @@ describe("cascade schema", () => {
       .from(llmCascadeRoutings)
       .where(eq(llmCascadeRoutings.id, routingId));
     expect(row[0]).toMatchObject({
-      triggers: null,
+      triggers: "[]",
       primaryConfidence: null,
       secondaryJobId: null,
       note: null,
     });
+  });
+
+  it("enforces llm_cascade_routings.pair_id as a foreign key", async () => {
+    const { projectId } = await seedScope();
+    const { roundId } = await seedPair(projectId);
+
+    await expect(
+      db.insert(llmCascadeRoutings).values({
+        id: crypto.randomUUID(),
+        pairId: crypto.randomUUID(),
+        roundId,
+        decision: "escalate",
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("indexes the calibration confidence-gate lookup", async () => {
+    const indexes = await env.DB.prepare(
+      "PRAGMA index_list('llm_calibration_runs')",
+    ).all<{ name: string }>();
+    const gateIndex = indexes.results.find(
+      (row) => row.name === "llm_calibration_runs_gate_lookup_idx",
+    );
+    expect(gateIndex).toBeDefined();
+
+    const columns = await env.DB.prepare(
+      "PRAGMA index_info('llm_calibration_runs_gate_lookup_idx')",
+    ).all<{ name: string; seqno: number }>();
+    expect(columns.results.sort((a, b) => a.seqno - b.seqno).map((row) => row.name)).toEqual([
+      "llm_config_id",
+      "status",
+      "model",
+      "prompt_version",
+      "created_at",
+    ]);
   });
 
   it("writes and reads back judgments.confidence as nullable", async () => {

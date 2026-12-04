@@ -435,14 +435,17 @@ export const llmCascadeRoutings = sqliteTable(
   "llm_cascade_routings",
   {
     id: text("id").primaryKey(),
-    pairId: text("pair_id").notNull().unique(),
+    pairId: text("pair_id")
+      .notNull()
+      .unique()
+      .references(() => pairs.id),
     roundId: text("round_id")
       .notNull()
       .references(() => evalRounds.id),
     decision: text("decision", {
       enum: ["finalize_single", "escalate"],
     }).notNull(),
-    triggers: text("triggers"),
+    triggers: text("triggers").notNull().default("[]"),
     primaryConfidence: real("primary_confidence"),
     secondaryJobId: text("secondary_job_id"),
     note: text("note"),

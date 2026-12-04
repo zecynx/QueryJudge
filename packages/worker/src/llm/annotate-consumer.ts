@@ -355,6 +355,7 @@ async function processPairMessage(
   env: Env,
   db: Db,
   body: LlmPairMessageBody,
+  knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<void> {
   const jobRows = await db
     .select()
@@ -421,7 +422,13 @@ async function processPairMessage(
   // drives an idempotent routing row and any secondary job BEFORE success is
   // marked. Other modes retain the original success-then-resolution ordering.
   if (vote?.cascade) {
-    await routeCascadePrimaryVote(db, env, job, vote.cascade);
+    await routeCascadePrimaryVote(
+      db,
+      env,
+      job,
+      vote.cascade,
+      knownCategoriesCache,
+    );
   }
   // If resolution then fails systemically, redelivery sees a success job and
   // re-attempts only the idempotent resolution — never a second LLM call.
@@ -675,10 +682,16 @@ async function processMessage(
   env: Env,
   db: Db,
   body: LlmMessageBody,
+  knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<void> {
   const kind = (body as { kind?: unknown }).kind;
   if (kind === "pair") {
-    await processPairMessage(env, db, body as LlmPairMessageBody);
+    await processPairMessage(
+      env,
+      db,
+      body as LlmPairMessageBody,
+      knownCategoriesCache,
+    );
     return;
   }
   if (kind === "golden") {
@@ -703,9 +716,12 @@ export async function handleLlmBatch(
   batch: LlmBatch,
 ): Promise<void> {
   const db = createDb(env);
+  // Historical categories are immutable for the duration of this batch. Cache
+  // their in-flight load per (project, round), shared only by these messages.
+  const knownCategoriesCache = new Map<string, Promise<ReadonlySet<string>>>();
   for (const message of batch.messages) {
     try {
-      await processMessage(env, db, message.body);
+      await processMessage(env, db, message.body, knownCategoriesCache);
     } catch (error) {
       // processMessage catches its own business failures; anything reaching
       // this guard is systemic (e.g. D1 unavailable inside markJob or the

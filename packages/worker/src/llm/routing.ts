@@ -128,6 +128,32 @@ async function loadKnownCategories(
   );
 }
 
+async function knownCategoriesForRouting(
+  db: DrizzleDb,
+  projectId: string,
+  roundId: string,
+  routing: CascadeRouting,
+  cache?: Map<string, Promise<ReadonlySet<string>>>,
+): Promise<ReadonlySet<string>> {
+  // Explicit slices do not need historical membership, and a zero new-category
+  // ratio disables the only other consumer of this set.
+  if (routing.new_category_ratio === 0 && routing.slice_categories.length === 0) {
+    return new Set<string>();
+  }
+  if (!cache) return loadKnownCategories(db, projectId, roundId);
+
+  // Cache only for this consumer batch. The round id is part of the key because
+  // history deliberately excludes the current round; no cross-request stale
+  // categories or cross-round membership can leak through this optimization.
+  const key = `${projectId}\0${roundId}`;
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = loadKnownCategories(db, projectId, roundId);
+    cache.set(key, pending);
+  }
+  return pending;
+}
+
 /** Persists and replays the primary vote's durable routing decision. The
  *  stored judgment and routing row win over a redelivery's fresh LLM result.
  *  Secondary job rows precede queue messages and dedup on the existing
@@ -148,6 +174,7 @@ export async function routeCascadePrimaryVote(
     projectId: string;
     category: string | null;
   },
+  knownCategoriesCache?: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<void> {
   const voteRows = await db
     .select({ grade: judgments.grade, confidence: judgments.confidence })
@@ -181,7 +208,13 @@ export async function routeCascadePrimaryVote(
     if (!config) throw new Error("cascade primary config missing after vote");
     const [confidenceGatePassed, knownCategories] = await Promise.all([
       getConfidenceGatePassed(db, config),
-      loadKnownCategories(db, context.projectId, job.roundId),
+      knownCategoriesForRouting(
+        db,
+        context.projectId,
+        job.roundId,
+        context.judging.routing,
+        knownCategoriesCache,
+      ),
     ]);
     const decision = await decideCascadeRouting({
       pairId: job.pairId,

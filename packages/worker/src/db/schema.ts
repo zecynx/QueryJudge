@@ -163,7 +163,15 @@ export const llmCalibrationRuns = sqliteTable("llm_calibration_runs", {
   confidenceGate: integer("confidence_gate"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-});
+}, (t) => [
+  index("llm_calibration_runs_gate_lookup_idx").on(
+    t.llmConfigId,
+    t.status,
+    t.model,
+    t.promptVersion,
+    t.createdAt,
+  ),
+]);
 
 // M7: one item per golden task in a calibration run. attempts counts
 // consumption failures — TS-level semantics like fetch_jobs, no DB

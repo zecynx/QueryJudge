@@ -476,6 +476,21 @@ function dbWithInjectedFailure(shouldFail: (query: string) => boolean): D1Databa
   });
 }
 
+function dbWithQueryLog(log: string[]): D1Database {
+  const target = env.DB;
+  return new Proxy(target, {
+    get(target, prop, receiver) {
+      if (prop === "prepare") {
+        return (query: string) => {
+          log.push(query);
+          return target.prepare(query);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+}
+
 function pairMessage(seed: {
   roundId: string;
   pairId: string;
@@ -1284,6 +1299,61 @@ describe("llm_cascade consumer routing", () => {
       secondaryJobId: null,
       note: "secondary_unavailable",
     });
+  });
+
+  it("skips the historical-category query when category routing is disabled", async () => {
+    const seed = await seedCascadePairJob({
+      routing: {
+        confidence_trigger: false,
+        new_category_ratio: 0,
+        slice_categories: [],
+      },
+    });
+    const { queue } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
+    const queries: string[] = [];
+
+    await handleLlmBatch(
+      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed)]).batch,
+    );
+
+    const categoryQueries = queries.filter(
+      (query) => /^select distinct/i.test(query) && query.includes("product_snapshots"),
+    );
+    expect(categoryQueries).toEqual([]);
+    expect(await pairStatus(seed.pairId)).toBe("finalized");
+  });
+
+  it("loads historical categories once per consumer batch and round", async () => {
+    const seed = await seedCascadePairJob({
+      routing: { new_category_ratio: 1, slice_categories: [] },
+    });
+    await seedPassingConfidenceGate(seed);
+    const second = await addPairJob(seed);
+    await db
+      .update(pairs)
+      .set({ humanVotesRequired: 0 })
+      .where(eq(pairs.id, second.pairId));
+    const { queue } = capturingQueue();
+    stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
+    const queries: string[] = [];
+    const secondMessage = pairMessage({
+      roundId: seed.roundId,
+      pairId: second.pairId,
+      configId: seed.configId,
+      jobId: second.jobId,
+    });
+
+    await handleLlmBatch(
+      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      mockBatch([pairMessage(seed), secondMessage]).batch,
+    );
+
+    const categoryQueries = queries.filter(
+      (query) => /^select distinct/i.test(query) && query.includes("product_snapshots"),
+    );
+    expect(categoryQueries).toHaveLength(1);
   });
 
   it("replays pre-success crashes from the stored vote without duplicate routings, jobs, votes, or messages", async () => {
