@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { reasonRequired } from "../stores/rating";
+import { AppButton, GradeScale, QueryProductCard } from "../ui";
 
 /** Product snapshot shown next to the query. `null` means the snapshot is
  * missing (possible for golden/exam tasks); a placeholder is shown. */
@@ -14,7 +15,7 @@ export interface GradingProduct {
   attrs: Record<string, unknown> | null;
 }
 
-const { t, te } = useI18n();
+const { t } = useI18n();
 
 const props = defineProps<{
   /** Identity of the graded item (e.g. assignment id); changing it resets
@@ -41,10 +42,6 @@ const emit = defineEmits<{
 /** Grade chosen for the current item; reset whenever taskKey changes. */
 const selectedGrade = ref<number | null>(null);
 const reason = ref("");
-const imageFailed = ref(false);
-
-const gradeOptions = computed(() => Array.from({ length: props.levels }, (_, i) => i));
-const attrs = computed(() => Object.entries(props.product?.attrs ?? {}));
 
 /** Highest selectable grade for the keyboard hint; falls back to the
  *  conventional 4-level scale when a caller has no levels data. */
@@ -62,14 +59,6 @@ const reasonMissing = computed(
 const canSubmit = computed(
   () => selectedGrade.value !== null && !reasonMissing.value && !props.submitting,
 );
-
-/** Grade copy lives in the rating namespace (page.rating.grade*) so every
- * grading surface shares one wording; non-4-level scales fall back to a
- * generic label. */
-function gradeLabel(grade: number): string {
-  const key = `page.rating.grade${grade}`;
-  return te(key) ? t(key) : t("page.rating.gradeFallback", { n: grade });
-}
 
 function selectGrade(grade: number): void {
   if (props.submitting) return;
@@ -107,13 +96,12 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
-// A fresh item resets the grading form and the image fallback.
+// A fresh item resets the grading form.
 watch(
   () => props.taskKey,
   () => {
     selectedGrade.value = null;
     reason.value = "";
-    imageFailed.value = false;
   },
 );
 
@@ -126,51 +114,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-card class="grading-panel query-panel">
-    <div class="query-label">{{ t("page.rating.queryLabel") }}</div>
-    <div class="query-text">{{ queryText }}</div>
-  </el-card>
+  <QueryProductCard :query-text="queryText" :product="product" />
 
-  <el-card class="grading-panel product-panel">
-    <div v-if="product" class="product-layout">
-      <div class="product-image-wrap">
-        <img
-          v-if="product.image_url && !imageFailed"
-          class="product-image"
-          :src="product.image_url"
-          :alt="product.title || t('page.rating.product.imageAlt')"
-          @error="imageFailed = true"
-        />
-        <div v-else class="product-image product-image-fallback">
-          {{ t("page.rating.product.imageFailed") }}
-        </div>
-      </div>
-      <div class="product-info">
-        <div class="product-title">{{ product.title }}</div>
-        <div class="product-row">
-          <span class="product-label">{{ t("page.rating.product.category") }}</span>
-          <span>{{ product.category ?? "—" }}</span>
-        </div>
-        <div class="product-row">
-          <span class="product-label">{{ t("page.rating.product.price") }}</span>
-          <span class="product-price">
-            <template v-if="product.price !== null">¥{{ product.price }}</template>
-            <template v-else>{{ t("page.rating.product.noPrice") }}</template>
-          </span>
-        </div>
-        <div v-if="attrs.length > 0" class="product-attrs">
-          <div class="product-label">{{ t("page.rating.product.attrs") }}</div>
-          <div v-for="[key, value] in attrs" :key="key" class="product-row">
-            <span class="product-label">{{ key }}</span>
-            <span>{{ String(value) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div v-else class="product-missing">{{ t("page.rating.product.missing") }}</div>
-  </el-card>
-
-  <el-card class="grading-panel">
+  <section class="grading-panel">
     <el-alert
       v-if="errorText"
       type="error"
@@ -179,23 +125,20 @@ onBeforeUnmount(() => {
       show-icon
       :closable="false"
     />
-    <div class="grade-buttons">
-      <el-button
-        v-for="grade in gradeOptions"
-        :key="grade"
-        size="large"
-        class="grade-button"
-        :class="[`grade-button--${grade}`, { 'is-selected': selectedGrade === grade }]"
-        @click="selectGrade(grade)"
-      >
-        {{ gradeLabel(grade) }}
-      </el-button>
+
+    <div class="grade-grid">
+      <GradeScale
+        v-model="selectedGrade"
+        :levels="levels"
+        :disabled="submitting"
+      />
     </div>
     <div class="grade-hint">{{ t("page.rating.gradeHint", { max: gradeHintMax }) }}</div>
 
     <template v-if="selectedGrade !== null && reasonRequired(selectedGrade)">
-      <div class="reason-label">{{ reasonLabel }}</div>
+      <label class="reason-label" for="grading-reason">{{ reasonLabel }}</label>
       <el-input
+        id="grading-reason"
         v-model="reason"
         type="textarea"
         :rows="3"
@@ -207,164 +150,67 @@ onBeforeUnmount(() => {
     </template>
 
     <div class="submit-row">
-      <el-button
-        type="primary"
-        size="large"
+      <AppButton
+        class="submit-button"
+        variant="primary"
         :disabled="!canSubmit"
         :loading="submitting"
-        class="submit-button"
         @click="onSubmit"
       >
         {{ submitting ? submittingLabel : submitLabel }}
-      </el-button>
+      </AppButton>
     </div>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
 .grading-panel {
-  margin-bottom: 16px;
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
-.query-label,
-.product-label,
-.reason-label {
-  font-size: 13px;
-  color: #909399;
+
+.grading-panel .grade-grid :deep(.grade-scale) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.query-label {
-  margin-bottom: 4px;
-}
-.query-text {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.5;
-  word-break: break-all;
-}
-.product-layout {
-  display: flex;
-  gap: 20px;
-}
-.product-image-wrap {
-  flex: 0 0 200px;
-}
-.product-image {
-  width: 200px;
-  height: 200px;
-  object-fit: contain;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  background: #fafafa;
-}
-.product-image-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #c0c4cc;
-  font-size: 13px;
-}
-.product-info {
-  flex: 1;
-  min-width: 0;
-}
-.product-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 12px;
-  word-break: break-all;
-}
-.product-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 14px;
-  word-break: break-all;
-}
-.product-label {
-  flex: 0 0 auto;
-  min-width: 36px;
-}
-.product-price {
-  font-weight: 600;
-}
-.product-attrs {
-  margin-top: 8px;
-}
-.product-missing {
-  padding: 24px 0;
-  text-align: center;
-  color: #909399;
-  font-size: 14px;
-}
+
 .grading-error {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
-.grade-buttons {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.grade-button {
-  flex: 1;
-  min-width: 120px;
-}
-/* Grade scale colors: the only saturated elements on the desk — color
- * always encodes relevance. Unselected = grade-tinted outline; selected =
- * solid grade fill. */
-.grade-button--0 {
-  border-color: color-mix(in srgb, var(--grade-0) 55%, #fff);
-}
-.grade-button--1 {
-  border-color: color-mix(in srgb, var(--grade-1) 55%, #fff);
-}
-.grade-button--2 {
-  border-color: color-mix(in srgb, var(--grade-2) 55%, #fff);
-}
-.grade-button--3 {
-  border-color: color-mix(in srgb, var(--grade-3) 55%, #fff);
-}
-.grade-button--0.is-selected {
-  background: var(--grade-0);
-  border-color: var(--grade-0);
-  color: #fff;
-}
-.grade-button--1.is-selected {
-  background: var(--grade-1);
-  border-color: var(--grade-1);
-  color: #fff;
-}
-.grade-button--2.is-selected {
-  background: var(--grade-2);
-  border-color: var(--grade-2);
-  color: #fff;
-}
-.grade-button--3.is-selected {
-  background: var(--grade-3);
-  border-color: var(--grade-3);
-  color: #fff;
-}
-.grade-button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
+
 .grade-hint {
-  margin-top: 8px;
+  margin-top: var(--space-2);
+  color: var(--text-faint);
   font-size: 12px;
-  color: #909399;
 }
+
 .reason-label {
-  margin: 16px 0 6px;
+  display: block;
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: 13px;
 }
+
 .reason-error {
-  margin-top: 4px;
+  margin-top: var(--space-1);
+  color: var(--danger);
   font-size: 12px;
-  color: #f56c6c;
 }
+
 .submit-row {
-  margin-top: 20px;
   display: flex;
   justify-content: flex-end;
+  margin-top: var(--space-6);
 }
+
 .submit-button {
   min-width: 160px;
+}
+
+@media (max-width: 720px) {
+  .grading-panel .grade-grid :deep(.grade-scale) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

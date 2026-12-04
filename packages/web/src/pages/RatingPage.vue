@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import GradingPanel from "../components/GradingPanel.vue";
 import { useRatingStore } from "../stores/rating";
+import { AppButton, AppSkeleton, EmptyState, ErrorState, TaskShell } from "../ui";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -14,15 +15,40 @@ const store = useRatingStore();
 const task = computed(() => store.task);
 const projectId = computed(() => route.params.id as string);
 
+/** Session-local completed count; it only grows while this page is mounted. */
+const sessionCount = ref(0);
+const justSubmitted = ref(false);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
 onMounted(() => {
   void store.start(projectId.value);
 });
 watch(projectId, (id) => {
   if (id) void store.start(id);
 });
+onBeforeUnmount(() => {
+  if (toastTimer) clearTimeout(toastTimer);
+});
+
+function showSubmitted(): void {
+  justSubmitted.value = true;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    justSubmitted.value = false;
+    toastTimer = null;
+  }, 2400);
+}
 
 async function onSubmit(grade: number, reason: string): Promise<void> {
   await store.submit(grade, reason);
+  if (store.error === null) {
+    sessionCount.value += 1;
+    showSubmitted();
+  }
+}
+
+function retry(): void {
+  void store.start(projectId.value);
 }
 
 /** Map the store's error code onto its locale key. */
@@ -52,69 +78,62 @@ function goExam(): void {
 
 <template>
   <div class="rating-page">
-    <div class="rating-header">
-      <h2 class="rating-title">{{ t("page.rating.title") }}</h2>
-    </div>
+    <TaskShell kind="rating" :completed="sessionCount">
+      <template #header>
+        <span v-if="justSubmitted" class="task-toast" role="status">
+          {{ t("page.rating.submitted") }}
+        </span>
+      </template>
 
-    <el-card v-if="store.loading" class="rating-panel">
-      <el-skeleton :rows="6" animated />
-    </el-card>
+      <AppSkeleton v-if="store.loading" :rows="6" />
 
-    <template v-else-if="store.error === 'load_error'">
-      <el-result icon="error" :title="t('page.rating.loadError')">
-        <template #extra>
-          <el-button type="primary" @click="store.start(projectId)">{{ t("page.rating.retry") }}</el-button>
-        </template>
-      </el-result>
-    </template>
+      <ErrorState
+        v-else-if="store.error === 'load_error'"
+        :title="t('page.rating.loadError')"
+        :retry-label="t('page.rating.retry')"
+        @retry="retry"
+      />
 
-    <el-card v-else-if="store.qualification === 'required'" class="rating-panel">
-      <el-result icon="warning" :title="t('page.rating.qualification.requiredTitle')">
-        <template #sub-title>
-          <p class="qualification-hint">{{ t("page.rating.qualification.requiredHint") }}</p>
-        </template>
-        <template #extra>
-          <el-button type="primary" @click="goExam">
+      <EmptyState
+        v-else-if="store.qualification === 'required'"
+        :title="t('page.rating.qualification.requiredTitle')"
+        :description="t('page.rating.qualification.requiredHint')"
+      >
+        <template #actions>
+          <AppButton variant="primary" @click="goExam">
             {{ t("page.rating.qualification.goExam") }}
-          </el-button>
+          </AppButton>
         </template>
-      </el-result>
-    </el-card>
+      </EmptyState>
 
-    <el-card v-else-if="store.qualification === 'suspended'" class="rating-panel">
-      <el-result icon="error" :title="t('page.rating.qualification.suspendedTitle')">
-        <template #sub-title>
-          <p class="qualification-hint">{{ t("page.rating.qualification.suspendedHint") }}</p>
-        </template>
-      </el-result>
-    </el-card>
+      <EmptyState
+        v-else-if="store.qualification === 'suspended'"
+        :title="t('page.rating.qualification.suspendedTitle')"
+        :description="t('page.rating.qualification.suspendedHint')"
+      />
 
-    <el-card v-else-if="!task" class="rating-panel">
-      <el-empty>
-        <template #description>
-          <div class="rating-empty">
-            <p class="rating-empty-title">{{ t("page.rating.empty") }}</p>
-            <p class="rating-empty-hint">{{ t("page.rating.emptyHint") }}</p>
-          </div>
-        </template>
-      </el-empty>
-    </el-card>
+      <EmptyState
+        v-else-if="!task"
+        :title="t('page.rating.empty')"
+        :description="t('page.rating.emptyHint')"
+      />
 
-    <GradingPanel
-      v-else
-      :task-key="task.assignment_id"
-      :query-text="task.query.text"
-      :product="task.product"
-      :levels="task.grading.levels"
-      :submitting="store.submitting"
-      require-reason
-      :error-text="errorText"
-      :submit-label="t('page.rating.submit')"
-      :submitting-label="t('page.rating.submitting')"
-      :reason-label="t('page.rating.reasonLabel')"
-      :reason-placeholder="t('page.rating.reasonPlaceholder')"
-      @submit="onSubmit"
-    />
+      <GradingPanel
+        v-else
+        :task-key="task.assignment_id"
+        :query-text="task.query.text"
+        :product="task.product"
+        :levels="task.grading.levels"
+        :submitting="store.submitting"
+        require-reason
+        :error-text="errorText"
+        :submit-label="t('page.rating.submit')"
+        :submitting-label="t('page.rating.submitting')"
+        :reason-label="t('page.rating.reasonLabel')"
+        :reason-placeholder="t('page.rating.reasonPlaceholder')"
+        @submit="onSubmit"
+      />
+    </TaskShell>
   </div>
 </template>
 
@@ -123,29 +142,12 @@ function goExam(): void {
   max-width: 860px;
   margin: 0 auto;
 }
-.rating-header {
-  margin-bottom: 12px;
-}
-.rating-title {
-  margin: 0;
-  font-size: 20px;
-}
-.rating-panel {
-  margin-bottom: 16px;
-}
-.qualification-hint {
-  margin: 0;
-  font-size: 14px;
-  color: #909399;
-}
-.rating-empty-title {
-  margin: 0;
-  font-size: 16px;
-  color: #606266;
-}
-.rating-empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #909399;
+
+.task-toast {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 12px;
 }
 </style>

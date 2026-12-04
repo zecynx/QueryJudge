@@ -4,24 +4,37 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 
 import { useArbitrationStore } from "../stores/arbitration";
+import {
+  AppButton,
+  AppSkeleton,
+  EmptyState,
+  ErrorState,
+  GradeBadge,
+  GradeScale,
+  QueryProductCard,
+  SectionHeader,
+  TaskShell,
+} from "../ui";
 
-const { t, te } = useI18n();
+const { t } = useI18n();
 const route = useRoute();
 const store = useArbitrationStore();
 
 /** Grade chosen for the current case; reset whenever a new case arrives. */
 const selectedGrade = ref<number | null>(null);
 const reason = ref("");
-const imageFailed = ref(false);
+
+/** Session-local completed count; it only grows while this page is mounted. */
+const sessionCount = ref(0);
+const justSubmitted = ref(false);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const currentCase = computed(() => store.case);
 const projectId = computed(() => route.params.id as string);
 const levels = computed(() => currentCase.value?.grading.levels ?? 0);
-const gradeOptions = computed(() => Array.from({ length: levels.value }, (_, i) => i));
-/** Highest selectable grade for the keyboard hint; falls back to the
- *  conventional 4-level scale when the case carries no levels data. */
+/** Highest selectable grade for the keyboard hint and ballot badges; falls
+ *  back to the conventional 4-level scale when the case carries no data. */
 const gradeHintMax = computed(() => Math.max((levels.value || 4) - 1, 0));
-const attrs = computed(() => Object.entries(currentCase.value?.product.attrs ?? {}));
 const judgments = computed(() => currentCase.value?.judgments ?? []);
 
 /** Arbitration overrides are always auditable: the reason is mandatory for
@@ -37,13 +50,6 @@ const canSubmit = computed(
     !store.submitting,
 );
 
-/** Grade copy reuses the rating workbench's locale keys so both pages can
- * never drift apart. Non-4-level scales fall back to a generic label. */
-function gradeLabel(grade: number): string {
-  const key = `page.rating.grade${grade}`;
-  return te(key) ? t(key) : t("page.rating.gradeFallback", { n: grade });
-}
-
 function selectGrade(grade: number): void {
   if (store.submitting) return;
   selectedGrade.value = grade;
@@ -53,6 +59,23 @@ function selectGrade(grade: number): void {
 async function onSubmit(): Promise<void> {
   if (!canSubmit.value || selectedGrade.value === null) return;
   await store.submit(selectedGrade.value, reason.value);
+  if (store.error === null) {
+    sessionCount.value += 1;
+    showSubmitted();
+  }
+}
+
+function showSubmitted(): void {
+  justSubmitted.value = true;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    justSubmitted.value = false;
+    toastTimer = null;
+  }, 2400);
+}
+
+function retry(): void {
+  void store.start(projectId.value);
 }
 
 /** Map the store's error code onto its locale key. */
@@ -101,11 +124,10 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
-// A fresh case resets the verdict form and the image fallback.
+// A fresh case resets the verdict form.
 watch(currentCase, () => {
   selectedGrade.value = null;
   reason.value = "";
-  imageFailed.value = false;
 });
 
 onMounted(() => {
@@ -114,6 +136,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
+  if (toastTimer) clearTimeout(toastTimer);
 });
 watch(projectId, (id) => {
   if (id) void store.start(id);
@@ -122,146 +145,107 @@ watch(projectId, (id) => {
 
 <template>
   <div class="arbitration-page">
-    <div class="arbitration-header">
-      <h2 class="arbitration-title">{{ t("page.arbitration.title") }}</h2>
-      <el-tag type="info" effect="plain">{{ t("page.arbitration.blindTag") }}</el-tag>
-    </div>
+    <TaskShell kind="arbitration" :completed="sessionCount">
+      <template #header>
+        <span v-if="justSubmitted" class="task-toast" role="status">
+          {{ t("page.arbitration.submitted") }}
+        </span>
+      </template>
 
-    <el-card v-if="store.loading" class="arbitration-panel">
-      <el-skeleton :rows="6" animated />
-    </el-card>
+      <AppSkeleton v-if="store.loading" :rows="6" />
 
-    <template v-else-if="store.error === 'load_error'">
-      <el-result icon="error" :title="t('page.arbitration.loadError')">
-        <template #extra>
-          <el-button type="primary" @click="store.start(projectId)">{{ t("page.arbitration.retry") }}</el-button>
-        </template>
-      </el-result>
-    </template>
+      <ErrorState
+        v-else-if="store.error === 'load_error'"
+        :title="t('page.arbitration.loadError')"
+        :retry-label="t('page.arbitration.retry')"
+        @retry="retry"
+      />
 
-    <el-card v-else-if="!currentCase" class="arbitration-panel">
-      <el-empty>
-        <template #description>
-          <div class="arbitration-empty">
-            <p class="arbitration-empty-title">{{ t("page.arbitration.empty") }}</p>
-            <p class="arbitration-empty-hint">{{ t("page.arbitration.emptyHint") }}</p>
-          </div>
-        </template>
-      </el-empty>
-    </el-card>
+      <EmptyState
+        v-else-if="!currentCase"
+        :title="t('page.arbitration.empty')"
+        :description="t('page.arbitration.emptyHint')"
+      />
 
-    <template v-else>
-      <el-card class="arbitration-panel query-panel">
-        <div class="query-label">{{ t("page.arbitration.queryLabel") }}</div>
-        <div class="query-text">{{ currentCase.query.text }}</div>
-      </el-card>
-
-      <el-card class="arbitration-panel product-panel">
-        <div class="product-layout">
-          <div class="product-image-wrap">
-            <img
-              v-if="currentCase.product.image_url && !imageFailed"
-              class="product-image"
-              :src="currentCase.product.image_url"
-              :alt="currentCase.product.title || t('page.rating.product.imageAlt')"
-              @error="imageFailed = true"
-            />
-            <div v-else class="product-image product-image-fallback">
-              {{ t("page.rating.product.imageFailed") }}
-            </div>
-          </div>
-          <div class="product-info">
-            <div class="product-title">{{ currentCase.product.title }}</div>
-            <div class="product-row">
-              <span class="product-label">{{ t("page.rating.product.category") }}</span>
-              <span>{{ currentCase.product.category ?? "—" }}</span>
-            </div>
-            <div class="product-row">
-              <span class="product-label">{{ t("page.rating.product.price") }}</span>
-              <span class="product-price">
-                <template v-if="currentCase.product.price !== null">¥{{ currentCase.product.price }}</template>
-                <template v-else>{{ t("page.rating.product.noPrice") }}</template>
-              </span>
-            </div>
-            <div v-if="attrs.length > 0" class="product-attrs">
-              <div class="product-label">{{ t("page.rating.product.attrs") }}</div>
-              <div v-for="[key, value] in attrs" :key="key" class="product-row">
-                <span class="product-label">{{ key }}</span>
-                <span>{{ String(value) }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </el-card>
-
-      <div class="judgments-title">{{ t("page.arbitration.judgmentsTitle") }}</div>
-      <div class="judgments-grid">
-        <el-card v-for="judgment in judgments" :key="judgment.label" class="judgment-card">
-          <div class="judgment-head">
-            <span class="judgment-label">{{ judgment.label }}</span>
-            <el-tag :type="judgment.grade >= 2 ? 'success' : 'danger'" effect="light">
-              {{ gradeLabel(judgment.grade) }}
-            </el-tag>
-          </div>
-          <div class="judgment-reason">
-            <template v-if="judgment.reason">{{ judgment.reason }}</template>
-            <template v-else>
-              <span class="judgment-no-reason">{{ t("page.arbitration.noReason") }}</span>
-            </template>
-          </div>
-        </el-card>
-      </div>
-
-      <el-card class="arbitration-panel">
-        <el-alert
-          v-if="store.error && store.error !== 'load_error'"
-          type="error"
-          :title="errorText"
-          class="arbitration-error"
-          show-icon
-          :closable="false"
+      <template v-else>
+        <QueryProductCard
+          :query-text="currentCase.query.text"
+          :product="currentCase.product"
         />
-        <div class="grade-buttons">
-          <el-button
-            v-for="grade in gradeOptions"
-            :key="grade"
-            size="large"
-            :type="selectedGrade === grade ? 'primary' : 'default'"
-            class="grade-button"
-            @click="selectGrade(grade)"
-          >
-            {{ gradeLabel(grade) }}
-          </el-button>
-        </div>
-        <div class="grade-hint">{{ t("page.arbitration.gradeHint", { max: gradeHintMax }) }}</div>
 
-        <template v-if="selectedGrade !== null">
-          <div class="reason-label">{{ t("page.arbitration.reasonLabel") }}</div>
-          <el-input
-            v-model="reason"
-            type="textarea"
-            :rows="3"
-            :placeholder="t('page.arbitration.reasonPlaceholder')"
-          />
-          <div v-if="reasonMissing || store.error === 'reason_required'" class="reason-error">
-            {{ t("page.arbitration.reasonRequired") }}
+        <section class="ballot-section">
+          <SectionHeader :title="t('page.arbitration.judgmentsTitle')" />
+          <div class="judgments-grid">
+            <article
+              v-for="judgment in judgments"
+              :key="judgment.label"
+              class="judgment-card"
+            >
+              <div class="judgment-head">
+                <span class="judgment-label">{{ judgment.label }}</span>
+                <GradeBadge :grade="judgment.grade" :max="gradeHintMax" />
+              </div>
+              <p class="judgment-reason">
+                <template v-if="judgment.reason">{{ judgment.reason }}</template>
+                <template v-else>
+                  <span class="judgment-no-reason">{{ t("page.arbitration.noReason") }}</span>
+                </template>
+              </p>
+            </article>
           </div>
-        </template>
+        </section>
 
-        <div class="submit-row">
-          <el-button
-            type="primary"
-            size="large"
-            :disabled="!canSubmit"
-            :loading="store.submitting"
-            class="submit-button"
-            @click="onSubmit"
+        <section class="verdict-section">
+          <SectionHeader :title="t('page.arbitration.finalTitle')" />
+
+          <div
+            v-if="store.error && store.error !== 'load_error'"
+            class="arbitration-error"
+            role="alert"
           >
-            {{ store.submitting ? t("page.arbitration.submitting") : t("page.arbitration.submit") }}
-          </el-button>
-        </div>
-      </el-card>
-    </template>
+            {{ errorText }}
+          </div>
+
+          <div class="grade-grid">
+            <GradeScale
+              :model-value="selectedGrade"
+              :levels="levels"
+              :disabled="store.submitting"
+              @update:model-value="selectGrade"
+            />
+          </div>
+          <div class="grade-hint">{{ t("page.arbitration.gradeHint", { max: gradeHintMax }) }}</div>
+
+          <template v-if="selectedGrade !== null">
+            <label class="reason-label" for="arbitration-reason">
+              {{ t("page.arbitration.reasonLabel") }}
+            </label>
+            <el-input
+              id="arbitration-reason"
+              v-model="reason"
+              type="textarea"
+              :rows="3"
+              :placeholder="t('page.arbitration.reasonPlaceholder')"
+            />
+            <div v-if="reasonMissing || store.error === 'reason_required'" class="reason-error">
+              {{ t("page.arbitration.reasonRequired") }}
+            </div>
+          </template>
+
+          <div class="submit-row">
+            <AppButton
+              class="submit-button"
+              variant="primary"
+              :disabled="!canSubmit"
+              :loading="store.submitting"
+              @click="onSubmit"
+            >
+              {{ store.submitting ? t("page.arbitration.submitting") : t("page.arbitration.submit") }}
+            </AppButton>
+          </div>
+        </section>
+      </template>
+    </TaskShell>
   </div>
 </template>
 
@@ -270,165 +254,118 @@ watch(projectId, (id) => {
   max-width: 860px;
   margin: 0 auto;
 }
-.arbitration-header {
+
+.task-toast {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ballot-section,
+.verdict-section {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
-.arbitration-title {
-  margin: 0;
-  font-size: 20px;
-}
-.arbitration-panel {
-  margin-bottom: 16px;
-}
-.query-label,
-.product-label,
-.reason-label {
-  font-size: 13px;
-  color: #909399;
-}
-.query-label {
-  margin-bottom: 4px;
-}
-.query-text {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.5;
-  word-break: break-all;
-}
-.product-layout {
-  display: flex;
-  gap: 20px;
-}
-.product-image-wrap {
-  flex: 0 0 200px;
-}
-.product-image {
-  width: 200px;
-  height: 200px;
-  object-fit: contain;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  background: #fafafa;
-}
-.product-image-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #c0c4cc;
-  font-size: 13px;
-}
-.product-info {
-  flex: 1;
-  min-width: 0;
-}
-.product-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 12px;
-  word-break: break-all;
-}
-.product-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 14px;
-  word-break: break-all;
-}
-.product-label {
-  flex: 0 0 auto;
-  min-width: 36px;
-}
-.product-price {
-  font-weight: 600;
-}
-.product-attrs {
-  margin-top: 8px;
-}
-.judgments-title {
-  margin: 4px 0 10px;
-  font-size: 14px;
-  font-weight: 600;
-  color: #606266;
-}
+
 .judgments-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
 }
-.judgment-card :deep(.el-card__body) {
-  padding: 16px;
+
+.judgment-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
 }
+
 .judgment-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: var(--space-2);
 }
+
 .judgment-label {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
-  background: var(--el-color-primary-light-8);
-  color: var(--el-color-primary);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
   font-weight: 600;
 }
+
 .judgment-reason {
+  margin: 0;
+  color: var(--text);
   font-size: 14px;
   line-height: 1.6;
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: break-word;
 }
+
 .judgment-no-reason {
-  color: #909399;
+  color: var(--text-faint);
 }
+
 .arbitration-error {
-  margin-bottom: 12px;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--danger);
+  background: var(--surface-raised);
+  color: var(--danger);
+  font-size: 13px;
 }
-.grade-buttons {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
+
+.verdict-section .grade-grid :deep(.grade-scale) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.grade-button {
-  flex: 1;
-  min-width: 120px;
-}
+
 .grade-hint {
-  margin-top: 8px;
+  color: var(--text-faint);
   font-size: 12px;
-  color: #909399;
 }
+
 .reason-label {
-  margin: 16px 0 6px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
+
 .reason-error {
-  margin-top: 4px;
+  margin-top: var(--space-1);
+  color: var(--danger);
   font-size: 12px;
-  color: #f56c6c;
 }
+
 .submit-row {
-  margin-top: 20px;
   display: flex;
   justify-content: flex-end;
+  margin-top: var(--space-3);
 }
+
 .submit-button {
   min-width: 160px;
 }
-.arbitration-empty-title {
-  margin: 0;
-  font-size: 16px;
-  color: #606266;
-}
-.arbitration-empty-hint {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: #909399;
+
+@media (max-width: 720px) {
+  .verdict-section .grade-grid :deep(.grade-scale) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .judgments-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -1097,6 +1097,7 @@ export default {
       reasonRequired: "低分（0-1）判定必须填写理由",
       submit: "提交",
       submitting: "提交中…",
+      submitted: "已提交",
       error: {
         submit: "提交失败，请稍后重试",
         invalidGrade: "判分无效，请重新选择",
@@ -1279,6 +1280,7 @@ export default {
       emptyHint: "当前没有分歧的比对对，请稍后再来。",
       queryLabel: "查询",
       judgmentsTitle: "双方判定（匿名 A/B）",
+      finalTitle: "终裁",
       noReason: "（未填写理由）",
       gradeHint: "按键 0-{max} 快速选择",
       reasonLabel: "裁决理由（必填）",
@@ -1286,6 +1288,7 @@ export default {
       reasonRequired: "仲裁必须填写理由",
       submit: "提交裁决",
       submitting: "提交中…",
+      submitted: "已提交",
       error: {
         submit: "提交失败，请稍后重试",
         invalidGrade: "判分无效，请重新选择",
