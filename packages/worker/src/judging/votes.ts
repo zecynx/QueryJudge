@@ -1,13 +1,15 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { judgments, pairs } from "../db/schema";
+import { evalRounds, judgments, llmCascadeRoutings, pairs } from "../db/schema";
+import { parseRoundJudging } from "../llm/enqueue";
 import { finalizePair } from "./finalize";
 
 export type PairVoteResolution = "waiting" | "agreed" | "to_arbitration";
 
 /**
- * Resolves the two ballots that decide a pair. Human and LLM judgments are
- * votes; arbitration, reuse, and resample records are not.
+ * Resolves the ballots that decide a pair. Human and LLM judgments are votes;
+ * arbitration, reuse, and resample records are not. Cascade routing may make
+ * one LLM ballot terminal; all other modes retain the two-vote rules.
  *
  * Resolved pairs return their existing resolution so a late submission
  * preserves the submit response contract. Finalized pairs with agreeing votes
@@ -44,6 +46,29 @@ export async function resolvePairVotes(
     .limit(2);
 
   if (votes.length < 2) {
+    if (votes.length === 1) {
+      const roundRows = await db
+        .select({ config: evalRounds.config })
+        .from(evalRounds)
+        .innerJoin(pairs, eq(evalRounds.id, pairs.roundId))
+        .where(eq(pairs.id, pairId))
+        .limit(1);
+      const judging =
+        roundRows[0] === undefined
+          ? null
+          : parseRoundJudging(roundRows[0].config);
+      if (judging?.mode === "llm_cascade") {
+        const routingRows = await db
+          .select({ decision: llmCascadeRoutings.decision })
+          .from(llmCascadeRoutings)
+          .where(eq(llmCascadeRoutings.pairId, pairId))
+          .limit(1);
+        if (routingRows[0]?.decision === "finalize_single") {
+          await finalizePair(db, pairId, votes[0].grade, "llm");
+          return "agreed";
+        }
+      }
+    }
     if (wasFinalized) return "agreed";
     if (pair.status === "pending") {
       await db

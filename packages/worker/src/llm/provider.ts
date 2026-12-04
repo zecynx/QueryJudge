@@ -185,7 +185,7 @@ export async function annotateWithOpenAI(
   prompt: string,
   maxGrade: number,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   const url = `${cfg.endpoint.replace(/\/+$/, "")}/chat/completions`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -270,7 +270,7 @@ export async function annotateWithWorkersAI(
   model: string,
   prompt: string,
   maxGrade: number,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   if (ai === undefined) {
     throw new LlmError(
       "not_configured",

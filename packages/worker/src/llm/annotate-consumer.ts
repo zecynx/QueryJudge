@@ -22,9 +22,10 @@
 //      are handed back to the queue via message.retry().
 //   4. On success the vote is written with a conditional INSERT … SELECT
 //      (only while the pair is still pending/rating and no llm vote from
-//      this config exists), the job is marked success, and the shared
-//      resolvePairVotes + syncRoundStatus run — the same convergence the
-//      human submit path uses.
+//      this config exists). A cascade primary then writes its durable routing
+//      and any secondary job BEFORE success is marked; other modes keep the
+//      original ordering. Finally resolvePairVotes + syncRoundStatus run —
+//      the same convergence the human submit path uses.
 //
 // Golden messages `{ kind: 'golden', run_id, golden_task_id }` (Task 8)
 // score one calibration item: the golden task's query text plus the
@@ -64,15 +65,31 @@ import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
 import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
-import type { LlmPairMessageBody } from "./enqueue";
+import {
+  parseRoundJudging,
+  type LlmPairMessageBody,
+  type RoundJudging,
+} from "./enqueue";
 import {
   annotateWithOpenAI,
   annotateWithWorkersAI,
   LlmError,
 } from "./provider";
 import { buildAnnotateVars, renderPrompt } from "./prompt";
+import { routeCascadePrimaryVote } from "./routing";
 
 type Db = ReturnType<typeof createDb>;
+
+interface PairAnnotationResult {
+  grade: number;
+  reason: string;
+  confidence: number | null;
+  cascade: {
+    judging: RoundJudging;
+    projectId: string;
+    category: string | null;
+  } | null;
+}
 
 /** Schema-level retry policy (see llm_jobs in db/schema-judging.ts): a job
  *  whose attempts reach the cap is permanently failed — the consumer refuses
@@ -186,7 +203,7 @@ async function callProvider(
   prompt: string,
   maxGrade: number,
   model = config.model,
-): Promise<{ grade: number; reason: string }> {
+): Promise<{ grade: number; reason: string; confidence: number | null }> {
   // model/prompt come from the job/run snapshot. endpoint/api_key/provider
   // deliberately remain live: credentials are never copied into queued work.
   if (config.provider === "workers_ai") {
@@ -222,7 +239,7 @@ async function annotatePair(
   db: Db,
   env: Env,
   job: typeof llmJobs.$inferSelect,
-): Promise<{ grade: number; reason: string } | null> {
+): Promise<PairAnnotationResult | null> {
   const configRows = await db
     .select()
     .from(llmConfigs)
@@ -241,6 +258,7 @@ async function annotatePair(
       snapshot: productSnapshots,
       query: queries,
       project: projects,
+      roundConfig: evalRounds.config,
     })
     .from(pairs)
     .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
@@ -296,11 +314,10 @@ async function annotatePair(
   // The guard observes the same pre-transition state as the insert.
   // Column list is explicit (id, pair_id, assignment_id, source, grade,
   // reason, confidence, judge_id, llm_config_id, created_at) — llm votes
-  // carry no assignment/judge. Confidence stays NULL in Task 1; the M9
-  // routing task will populate it from result.confidence.
+  // carry no assignment/judge. Missing model confidence remains NULL.
   await db.run(sql`
     INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, confidence, judge_id, llm_config_id, created_at)
-    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, NULL, NULL, ${job.llmConfigId}, unixepoch()
+    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, ${result.confidence}, NULL, ${job.llmConfigId}, unixepoch()
     FROM "pairs"
     WHERE id = ${job.pairId} AND status IN ('pending', 'rating')
       AND NOT EXISTS (
@@ -314,7 +331,20 @@ async function annotatePair(
           AND status = 'pending' AND attempts = ${job.attempts}
       )
   `);
-  return result;
+  const judging = parseRoundJudging(ctx.roundConfig);
+  const isCascadePrimary =
+    judging.mode === "llm_cascade" &&
+    job.llmConfigId === judging.llm_config_ids[0];
+  return {
+    ...result,
+    cascade: isCascadePrimary
+      ? {
+          judging,
+          projectId: ctx.project.id,
+          category: ctx.snapshot.category,
+        }
+      : null,
+  };
 }
 
 async function processPairMessage(
@@ -361,7 +391,7 @@ async function processPairMessage(
 
   // Phase 1: the annotation work. Business failures (LLM call errors,
   // disabled config, missing data) are caught and recorded on the job row.
-  let vote: { grade: number; reason: string } | null = null;
+  let vote: PairAnnotationResult | null = null;
   let failure: string | null = null;
   try {
     vote = await annotatePair(db, env, job);
@@ -383,9 +413,14 @@ async function processPairMessage(
     await markJob(db, job.id, "failed", attempts, failure, job.attempts);
     return;
   }
-  // The job is marked success BEFORE the resolution runs: if the resolution
-  // then fails systemically, redelivery sees a success job and re-attempts
-  // only the (idempotent) resolution — never a second LLM call.
+  // Cascade primary routing is part of the success commit: the stored vote
+  // drives an idempotent routing row and any secondary job BEFORE success is
+  // marked. Other modes retain the original success-then-resolution ordering.
+  if (vote?.cascade) {
+    await routeCascadePrimaryVote(db, env, job, vote.cascade);
+  }
+  // If resolution then fails systemically, redelivery sees a success job and
+  // re-attempts only the idempotent resolution — never a second LLM call.
   await markJob(db, job.id, "success", attempts, null, job.attempts);
   if (vote === null) return; // pair already resolved — nothing to converge
   const resolution = await resolvePairVotes(db, job.pairId);
