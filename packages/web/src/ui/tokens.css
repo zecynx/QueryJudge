@@ -1,0 +1,79 @@
+/* QueryJudge UI tokens.
+ *
+ * Light values stay on :root for the public Landing page until P3.
+ * The authenticated app mounts with `html.dark`, which swaps the whole
+ * surface and keeps relevance as the only saturated data color.
+ */
+:root {
+  --paper: #fbfbf9;
+  --ink: #1a1d21;
+  --ink-soft: #5c6470;
+  --line: #e3e4de;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --grade-0: #9aa3ae;
+  --grade-1: #c98f2e;
+  --grade-2: #2f8f83;
+  --grade-3: #1e7a4c;
+}
+
+html.dark {
+  /* surface */
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-raised: #18181b;
+  --surface-hover: #1f1f23;
+  --overlay: rgba(9, 9, 11, 0.72);
+
+  /* line */
+  --line: #27272a;
+  --line-strong: #3f3f46;
+
+  /* text */
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-faint: #71717a;
+
+  /* accent: interaction + AI only */
+  --accent: #818cf8;
+  --accent-strong: #6366f1;
+  --accent-soft: rgba(129, 140, 248, 0.12);
+  --focus: rgba(129, 140, 248, 0.45);
+
+  /* status */
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --danger: #fb7185;
+  --info: #a1a1aa;
+
+  /* relevance heat scale (0-3) */
+  --grade-0: #71717a;
+  --grade-1: #fb923c;
+  --grade-2: #facc15;
+  --grade-3: #4ade80;
+
+  /* legacy aliases used by un-migrated pages */
+  --paper: var(--bg);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+
+  /* type */
+  --font-sans: "Inter", system-ui, -apple-system, "PingFang SC", sans-serif;
+
+  /* space / radius / motion */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius: 0px;
+  --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+html.dark body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+}

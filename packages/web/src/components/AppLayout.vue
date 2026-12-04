@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Key } from "@element-plus/icons-vue";
-import { computed, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -20,9 +20,15 @@ const roles = computed(() => auth.user?.roles ?? []);
 const sections = computed(() => buildNavSections(roles.value, currentProject.currentId));
 
 onMounted(() => {
+  // The authenticated app is dark; Landing keeps the light tokens until P3.
+  document.documentElement.classList.add("dark");
   // Routes without a project id (members, settings) never trigger the
   // router's project guard, so the layout makes sure the list is loaded.
   void currentProject.ensureLoaded();
+});
+
+onBeforeUnmount(() => {
+  document.documentElement.classList.remove("dark");
 });
 
 async function onSelectProject(id: string): Promise<void> {
