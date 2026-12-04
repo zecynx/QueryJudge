@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError } from "../src/client.js";
 import { loadConfig } from "../src/config.js";
+import { toErrorResult } from "../src/result.js";
+
+const validToken = `qj_${"a".repeat(64)}`;
 
 const baseConfig = {
   baseUrl: "https://queryjudge.example.com",
@@ -115,18 +118,20 @@ describe("ApiClient", () => {
 
 describe("loadConfig", () => {
   it("requires base URL and token, validates timeout, and applies defaults", () => {
-    expect(() => loadConfig({ QUERYJUDGE_API_TOKEN: "tok" })).toThrow(/QUERYJUDGE_BASE_URL/);
+    expect(() => loadConfig({ QUERYJUDGE_API_TOKEN: validToken })).toThrow(
+      /QUERYJUDGE_BASE_URL/,
+    );
     expect(() => loadConfig({ QUERYJUDGE_BASE_URL: "https://queryjudge.example.com" })).toThrow(
       /QUERYJUDGE_API_TOKEN/,
     );
 
     const valid = {
       QUERYJUDGE_BASE_URL: "https://queryjudge.example.com",
-      QUERYJUDGE_API_TOKEN: "tok",
+      QUERYJUDGE_API_TOKEN: validToken,
     };
     expect(loadConfig(valid)).toEqual({
       baseUrl: "https://queryjudge.example.com",
-      token: "tok",
+      token: validToken,
       timeoutMs: 10_000,
     });
 
@@ -144,7 +149,7 @@ describe("loadConfig", () => {
       }),
     ).toEqual({
       baseUrl: "https://queryjudge.example.com",
-      token: "tok",
+      token: validToken,
       timeoutMs: 2500,
     });
 
@@ -158,5 +163,60 @@ describe("loadConfig", () => {
       expect(message).toContain("Codex");
       expect(message).toContain("<your-token>");
     }
+  });
+
+  it("rejects malformed tokens without echoing their value", () => {
+    const base = { QUERYJUDGE_BASE_URL: "https://queryjudge.example.com" };
+    const malformed = [
+      `qj_${"a".repeat(63)}`,
+      `qj_${"g".repeat(64)}`,
+      `qj_${"a".repeat(64)}\nInjected: true`,
+      `not-a-queryjudge-token-${"z".repeat(20)}`,
+    ];
+
+    for (const token of malformed) {
+      try {
+        loadConfig({ ...base, QUERYJUDGE_API_TOKEN: token });
+        expect.unreachable("loadConfig should reject a malformed token");
+      } catch (err) {
+        const message = (err as Error).message;
+        expect(message).toContain("QUERYJUDGE_API_TOKEN");
+        expect(message).toMatch(/qj_.*64 hex/i);
+        expect(message).not.toContain(token);
+      }
+    }
+  });
+
+  it("shows a Codex TOML example with the correct filename and section", () => {
+    let message = "";
+    try {
+      loadConfig({});
+    } catch (err) {
+      message = (err as Error).message;
+    }
+
+    expect(message).toContain("~/.codex/config.toml");
+    expect(message).toContain("[mcp_servers.queryjudge]");
+    expect(message).not.toContain("~/.codex/config.json");
+  });
+});
+
+describe("transport error redaction", () => {
+  it("never exposes the configured token in a mapped transport error", async () => {
+    const token = `qj_${"a".repeat(64)}`;
+    const failure = new Error(
+      `failed to construct request: authorization: Bearer ${token}`,
+    );
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(failure));
+
+    const client = new ApiClient({ ...baseConfig, token });
+    const error = await client
+      .request("GET", "/v1/projects")
+      .catch((err: unknown) => err);
+    const result = toErrorResult(error);
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("network_error");
+    expect(result.content[0].text).not.toContain(token);
   });
 });

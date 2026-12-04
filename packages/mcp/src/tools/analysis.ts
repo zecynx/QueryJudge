@@ -38,6 +38,43 @@ const queryId = z.string().min(1).describe("Query id.");
  * epoch 0. */
 const lenientQueryValue = z.union([z.string(), z.number()]);
 
+/** Strict non-negative integer, matching the worker's `/^\d+$/` parsers.
+ * Values are never coerced: "" and "1e1" are rejected instead of becoming
+ * 0 and 10. Numbers are accepted for clients that send JSON numbers. */
+const nonNegativeIntegerQuery = z.union([
+  z.number().int().min(0),
+  z.string().regex(/^\d+$/, "A non-negative integer."),
+]);
+
+/** `k` list matching the worker's `parseKs`: a number or a comma-separated
+ * list of digit strings with optional whitespace, where every entry is a
+ * positive integer (0 is rejected). Values are forwarded verbatim. */
+const kListQuery = z.union([
+  z.number().int().min(1),
+  z.string().superRefine((value, ctx) => {
+    for (const part of value.split(",")) {
+      const trimmed = part.trim();
+      if (!/^\d+$/.test(trimmed) || Number(trimmed) === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Comma-separated positive integers.",
+        });
+        return;
+      }
+    }
+  }),
+]);
+
+/** Single `k` matching the worker's `parseSingleK`: one positive integer,
+ * optionally surrounded by whitespace. Values are forwarded verbatim. */
+const singleKQuery = z.union([
+  z.number().int().min(1),
+  z
+    .string()
+    .regex(/^\s*\d+\s*$/, "A single positive integer.")
+    .refine((value) => Number(value.trim()) > 0, "A single positive integer."),
+]);
+
 // Shared by both performance endpoints (same filter semantics).
 const performanceQuery = {
   from: lenientQueryValue
@@ -92,9 +129,7 @@ export const analysisTools: ToolDef[] = [
       "Fetch a round's evaluation metrics (NDCG/Precision/MRR at each k, overall plus by_category and by_query_type, with coverage and pair counts). Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Default basis: k=5,10,20, gain=exp, weight=frequency, relevance_threshold=max(1, levels-2). Optional overrides: k is a comma-separated list of positive integers, gain is exp|linear, weight is frequency|none, and relevance_threshold is a non-negative integer below the project's grading levels. Cross-tenant rounds are 404. Returns { round_id, status, graded_pairs, total_pairs, ks, gain, weight, relevance_threshold, overall, by_category, by_query_type, coverage }.",
     schema: {
       round_id: roundId,
-      k: z
-        .string()
-        .regex(/^\s*\d+(\s*,\s*\d+)*\s*$/, "Comma-separated positive integers.")
+      k: kListQuery
         .optional()
         .describe("Comma-separated k values; default 5,10,20."),
       gain: z
@@ -105,10 +140,7 @@ export const analysisTools: ToolDef[] = [
         .enum(["frequency", "none"])
         .optional()
         .describe("Aggregation weighting; default frequency."),
-      relevance_threshold: z.coerce
-        .number()
-        .int()
-        .min(0)
+      relevance_threshold: nonNegativeIntegerQuery
         .optional()
         .describe(
           "Precision/MRR relevance line; must be below the grading levels; default max(1, levels-2).",
@@ -132,10 +164,7 @@ export const analysisTools: ToolDef[] = [
     schema: {
       round_a: roundId.describe("Baseline round id."),
       round_b: roundId.describe("Round id compared against the baseline."),
-      k: z.coerce
-        .number()
-        .int()
-        .min(1)
+      k: singleKQuery
         .optional()
         .describe("Single NDCG cut-off; default 10."),
     },

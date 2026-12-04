@@ -296,6 +296,26 @@ describe("analysisTools schemas", () => {
     },
     {
       name: "get_round_metrics",
+      args: { round_id: "r1", k: "" },
+      key: "k",
+    },
+    {
+      name: "get_round_metrics",
+      args: { round_id: "r1", k: "5,0" },
+      key: "k",
+    },
+    {
+      name: "get_round_metrics",
+      args: { round_id: "r1", relevance_threshold: "" },
+      key: "relevance_threshold",
+    },
+    {
+      name: "get_round_metrics",
+      args: { round_id: "r1", relevance_threshold: "1e1" },
+      key: "relevance_threshold",
+    },
+    {
+      name: "get_round_metrics",
       args: { round_id: "r1", gain: "sqrt" },
       key: "gain",
     },
@@ -313,6 +333,16 @@ describe("analysisTools schemas", () => {
     {
       name: "compare_rounds",
       args: { round_a: "r1", round_b: "r2", k: 0 },
+      key: "k",
+    },
+    {
+      name: "compare_rounds",
+      args: { round_a: "r1", round_b: "r2", k: "" },
+      key: "k",
+    },
+    {
+      name: "compare_rounds",
+      args: { round_a: "r1", round_b: "r2", k: "1e1" },
       key: "k",
     },
     {
@@ -390,6 +420,25 @@ describe("analysisTools schemas", () => {
         .safeParse({ project_id: "p1", action: "export.labels", page: 3 })
         .success,
     ).toBe(true);
+  });
+
+  it("does not normalize empty or exponent metric values into valid requests", () => {
+    const metrics = z.object(findTool("get_round_metrics").schema);
+    for (const value of ["", "1e1"]) {
+      expect(
+        metrics.safeParse({ round_id: "r1", relevance_threshold: value }).success,
+      ).toBe(false);
+      expect(metrics.safeParse({ round_id: "r1", k: value }).success).toBe(
+        false,
+      );
+    }
+
+    const compare = z.object(findTool("compare_rounds").schema);
+    for (const value of ["", "1e1"]) {
+      expect(
+        compare.safeParse({ round_a: "r1", round_b: "r2", k: value }).success,
+      ).toBe(false);
+    }
   });
 
   it("performance tools accept the worker's lenient from/to domain", () => {
@@ -515,6 +564,50 @@ describe("analysisTools parse-then-handler pass-through", () => {
     }).query;
     // Not parseInt'd to 2 on the MCP side.
     expect(query.page).toBe("2abc");
+  });
+
+  it("get_round_metrics forwards numeric strings verbatim instead of coercing", async () => {
+    const parsed = z.object(findTool("get_round_metrics").schema).parse({
+      round_id: "r1",
+      k: "5,10",
+      relevance_threshold: "2",
+    });
+    const { client, request } = mockClient();
+
+    await findTool("get_round_metrics").handler(client, parsed);
+
+    expect(request).toHaveBeenCalledWith("GET", "/api/rounds/r1/metrics", {
+      query: { k: "5,10", relevance_threshold: "2" },
+      body: undefined,
+    });
+    const query = (request.mock.calls[0][2] as {
+      query: Record<string, unknown>;
+    }).query;
+    expect(query.k).toBe("5,10");
+    expect(query.relevance_threshold).toBe("2");
+    expect(query.relevance_threshold).not.toBe(2);
+  });
+
+  it("compare_rounds forwards a numeric-string k verbatim instead of coercing", async () => {
+    const parsed = z.object(findTool("compare_rounds").schema).parse({
+      round_a: "r1",
+      round_b: "r2",
+      k: "10",
+    });
+    const { client, request } = mockClient();
+
+    await findTool("compare_rounds").handler(client, parsed);
+
+    expect(request).toHaveBeenCalledWith(
+      "GET",
+      "/api/rounds/r1/compare/r2",
+      { query: { k: "10" }, body: undefined },
+    );
+    const query = (request.mock.calls[0][2] as {
+      query: Record<string, unknown>;
+    }).query;
+    expect(query.k).toBe("10");
+    expect(query.k).not.toBe(10);
   });
 });
 

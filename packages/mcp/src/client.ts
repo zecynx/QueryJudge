@@ -28,7 +28,8 @@ export class ApiError extends Error {
  *
  * It only serializes requests and maps the worker error envelope
  * ({ error: string, issues?: unknown }) into ApiError. Transport failures
- * (network errors, timeouts) are rethrown unchanged for result mapping.
+ * (network errors, timeouts) are rethrown for result mapping with the
+ * configured token redacted from their message.
  */
 export class ApiClient {
   private readonly cfg: McpConfig;
@@ -89,12 +90,36 @@ export class ApiClient {
       init.body = JSON.stringify(opts.body);
     }
 
-    const response = await fetch(this.buildUrl(path, opts?.query), init);
+    let response: Response;
+    try {
+      response = await fetch(this.buildUrl(path, opts?.query), init);
+    } catch (error) {
+      // Native fetch may include header values in validation errors; the
+      // token must never reach a tool result or agent transcript.
+      throw redactToken(error, this.cfg.token);
+    }
     if (!response.ok) {
       throw await toApiError(response);
     }
     return response;
   }
+}
+
+/** Removes the configured token from a transport error before it is mapped. */
+function redactToken(error: unknown, token: string): unknown {
+  if (!token) {
+    return error;
+  }
+  if (error instanceof Error) {
+    if (error.message.includes(token)) {
+      error.message = error.message.split(token).join("<redacted>");
+    }
+    return error;
+  }
+  if (typeof error === "string") {
+    return error.split(token).join("<redacted>");
+  }
+  return error;
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
