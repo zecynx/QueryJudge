@@ -196,7 +196,7 @@ async function enterAs(role: DemoRole): Promise<void> {
         <span class="wordmark">QueryJudge</span>
         <nav class="nav-links" :aria-label="t('page.landing.navAria')">
           <a class="nav-link" href="#modes">{{ t("page.landing.navModes") }}</a>
-          <a class="nav-link" href="#report">{{ t("page.landing.navRuns") }}</a>
+          <a class="nav-link" href="#run">{{ t("page.landing.navRuns") }}</a>
           <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
         </nav>
         <div class="nav-actions">
@@ -296,7 +296,7 @@ async function enterAs(role: DemoRole): Promise<void> {
         </ol>
       </section>
 
-      <section id="report" class="section">
+      <section class="section">
         <header class="section-head">
           <span class="section-index" aria-hidden="true">02</span>
           <div class="section-head-main">
@@ -592,6 +592,12 @@ main {
 .section {
   padding: 56px 0;
   border-top: 1px solid var(--line);
+}
+
+/* Keep an anchored section's kicker, title, and first row clear of the
+ * sticky nav at every responsive nav height. */
+section[id] {
+  scroll-margin-top: 80px;
 }
 
 .section-head {
@@ -1029,6 +1035,10 @@ main {
     border-top: 1px solid var(--line);
   }
 
+  section[id] {
+    scroll-margin-top: 112px;
+  }
+
   .hero {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
@@ -1098,6 +1108,10 @@ main {
     justify-content: flex-start;
     padding-top: 12px;
     border-top: 1px solid var(--line);
+  }
+
+  section[id] {
+    scroll-margin-top: 160px;
   }
 
   main {
