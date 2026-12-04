@@ -55,6 +55,7 @@ const columns = computed(() => [
     key: "query_text",
     label: t("page.myRecords.colQuery"),
     minWidth: 220,
+    fixed: "left" as const,
     overflowTooltip: true,
   },
   {

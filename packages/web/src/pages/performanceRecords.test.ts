@@ -178,6 +178,12 @@ describe("performance page", () => {
     expect(judgments.textContent).toContain("第一轮");
     expect(judgments.textContent).toContain("人工");
     expect(judgments.textContent).toContain("—");
+    expect(judgments.querySelector("th.el-table-fixed-column--left")?.textContent).toContain(
+      "查询",
+    );
+    expect(judgments.querySelector("td.el-table-fixed-column--left")?.textContent).toContain(
+      "无线耳机",
+    );
     expect(el.querySelector(".app-pagination")).not.toBeNull();
   });
 
@@ -283,6 +289,8 @@ describe("my records page", () => {
     );
 
     expect(el.querySelector(".data-table")).not.toBeNull();
+    expect(el.querySelector("th.el-table-fixed-column--left")?.textContent).toContain("查询");
+    expect(el.querySelector("td.el-table-fixed-column--left")?.textContent).toContain("无线耳机");
     expect(el.textContent).toContain("已提交");
     expect(el.textContent).toContain("蓝牙耳机");
     expect(el.textContent).toContain("2 部分满足");

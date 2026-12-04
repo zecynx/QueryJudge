@@ -22,6 +22,7 @@ import { i18n } from "../i18n";
 import QueryImportDialog from "../components/QueryImportDialog.vue";
 import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import { useAuthStore } from "../stores/auth";
+import { buildSpec } from "../utils/querySetWizard";
 import QueriesPage from "./QueriesPage.vue";
 import QuerySetsPage from "./QuerySetsPage.vue";
 
@@ -72,6 +73,24 @@ async function mountPage(component: Component, props: Record<string, unknown> = 
   app.mount(el);
   mounted.push(app);
   return el;
+}
+
+function typeInto(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function wizardButton(text: string): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll<HTMLButtonElement>(".app-dialog .app-button")].find(
+    (button) => button.textContent?.trim() === text,
+  );
+}
+
+function clickWizardButton(text: string): void {
+  const button = wizardButton(text);
+  expect(button, `wizard button ${text}`).toBeDefined();
+  button!.click();
 }
 
 beforeEach(() => {
@@ -215,5 +234,135 @@ describe("query library and query sets dark shell", () => {
       expect(document.querySelectorAll(".wizard-step")).toHaveLength(5),
     );
     expect(document.querySelector(".app-dialog")).not.toBeNull();
+  });
+
+  it("walks the stratified/manual wizard and posts the buildSpec payload", async () => {
+    let previewCalls = 0;
+    apiMock.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/projects/p1/query-sets/preview") {
+        previewCalls += 1;
+        return Promise.resolve({
+          stats: {
+            frameSize: 100,
+            excludedNullFrequency: 0,
+            strata: [
+              { key: "head", population: 60, quota: 0 },
+              { key: "tail", population: 40, quota: 0 },
+            ],
+          },
+          estimated_size: 15,
+        });
+      }
+      if (path === "/api/projects/p1/query-sets" && options.method === "POST") {
+        return Promise.resolve({ set: { id: "s1", name: "分层测试集" } });
+      }
+      return Promise.resolve({});
+    });
+
+    await mountPage(QuerySetWizardDialog, { modelValue: true, projectId: "p1" });
+    await vi.waitFor(() => expect(document.querySelector(".wizard-steps")).not.toBeNull());
+
+    // Step 0: filters.
+    const filterInputs = document.querySelectorAll<HTMLInputElement>(
+      ".app-dialog .app-form .app-input input",
+    );
+    expect(filterInputs).toHaveLength(2);
+    typeInto(filterInputs[0], "数码");
+    typeInto(filterInputs[1], "navigational");
+    clickWizardButton("下一步");
+
+    // Step 1: custom method radios -> stratified/manual + one boundary.
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector<HTMLInputElement>(
+          'input[name="query-set-method"][value="stratified"]',
+        ),
+      ).not.toBeNull(),
+    );
+    document
+      .querySelector<HTMLInputElement>(
+        'input[name="query-set-method"][value="stratified"]',
+      )!
+      .click();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector<HTMLInputElement>(
+          'input[name="query-set-strata-mode"][value="manual"]',
+        ),
+      ).not.toBeNull(),
+    );
+    document
+      .querySelector<HTMLInputElement>(
+        'input[name="query-set-strata-mode"][value="manual"]',
+      )!
+      .click();
+    await vi.waitFor(() => expect(document.querySelector(".boundary-row")).toBeNull());
+    clickWizardButton("+ 添加分段");
+    await vi.waitFor(() => expect(document.querySelector(".boundary-row")).not.toBeNull());
+    typeInto(
+      document.querySelector<HTMLInputElement>(".boundary-key input")!,
+      "低频",
+    );
+    typeInto(
+      document.querySelector<HTMLInputElement>(".boundary-row .app-number-input input")!,
+      "0",
+    );
+    clickWizardButton("下一步");
+
+    // Step 2: quota preview comes from the mocked preview endpoint, then the
+    // custom AppNumberInput cells update the per-stratum quota.
+    await vi.waitFor(() => expect(previewCalls).toBe(1));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll(".preview-panel .data-table")).toHaveLength(1),
+    );
+    const quotaInputs = document.querySelectorAll<HTMLInputElement>(
+      ".preview-panel .data-table .el-table__body .app-number-input input",
+    );
+    expect(quotaInputs).toHaveLength(2);
+    typeInto(quotaInputs[0], "10");
+    typeInto(quotaInputs[1], "5");
+    await vi.waitFor(() =>
+      expect(document.querySelector(".preview-panel .app-alert--warning")).not.toBeNull(),
+    );
+    clickWizardButton("下一步");
+
+    // Step 3: seed, then the final preview and name form.
+    await vi.waitFor(() =>
+      expect(document.querySelector(".seed-input input")).not.toBeNull(),
+    );
+    typeInto(document.querySelector<HTMLInputElement>(".seed-input input")!, "42");
+    clickWizardButton("下一步");
+
+    await vi.waitFor(() => expect(document.querySelector(".name-form")).not.toBeNull());
+    await vi.waitFor(() => expect(previewCalls).toBe(2));
+    typeInto(
+      document.querySelector<HTMLInputElement>(".name-form .app-input input")!,
+      "分层测试集",
+    );
+    clickWizardButton("确认建集");
+
+    const expected = buildSpec({
+      method: "stratified",
+      category: "数码",
+      queryType: "navigational",
+      strataMode: "manual",
+      manualBoundaries: [{ key: "低频", minFreq: 0 }],
+      quota: { head: 10, tail: 5 },
+      seed: 42,
+    });
+    expect(expected.ok).toBe(true);
+
+    await vi.waitFor(() => {
+      const call = apiMock.mock.calls.find(
+        ([path, options]) =>
+          path === "/api/projects/p1/query-sets" &&
+          (options as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String((call![1] as RequestInit).body))).toEqual({
+        name: "分层测试集",
+        spec: expected.ok ? expected.spec : undefined,
+      });
+    });
   });
 });

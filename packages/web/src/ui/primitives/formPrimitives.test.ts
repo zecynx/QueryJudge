@@ -17,7 +17,9 @@ import {
   AppForm,
   AppFormItem,
   AppInput,
+  AppNumberInput,
   AppPagination,
+  AppPopconfirm,
   AppSelect,
   AppSwitch,
   AppTextarea,
@@ -280,6 +282,72 @@ describe("AppPagination", () => {
     option?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
     await vi.waitFor(() => expect(onUpdate).toHaveBeenCalledWith(20));
+  });
+});
+
+describe("AppNumberInput", () => {
+  it("emits model updates and clamps typed values to min/max", async () => {
+    const onUpdate = vi.fn();
+    const el = mount(AppNumberInput, {
+      modelValue: 2,
+      min: 1,
+      max: 4,
+      step: 1,
+      stepStrictly: true,
+      "onUpdate:modelValue": onUpdate,
+    });
+    await nextTick();
+
+    const input = el.querySelector<HTMLInputElement>(".app-number-input input");
+    expect(input).not.toBeNull();
+    input!.value = "3";
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(onUpdate).toHaveBeenCalledWith(3));
+
+    onUpdate.mockClear();
+    input!.value = "9";
+    input!.dispatchEvent(new Event("input", { bubbles: true }));
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => expect(onUpdate).toHaveBeenLastCalledWith(4));
+  });
+});
+
+describe("AppPopconfirm", () => {
+  it("emits confirm and cancel from the popover actions", async () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const el = mount(
+      AppPopconfirm,
+      { title: "确认删除", onConfirm, onCancel },
+      { default: () => h("button", { class: "trigger" }, "删除") },
+    );
+    await nextTick();
+
+    el.querySelector<HTMLElement>(".trigger")?.click();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector(".el-popconfirm__action .el-button--primary"),
+      ).not.toBeNull(),
+    );
+    document
+      .querySelector<HTMLElement>(".el-popconfirm__action .el-button--primary")
+      ?.click();
+    await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+
+    el.querySelector<HTMLElement>(".trigger")?.click();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector(".el-popconfirm__action .el-button:not(.el-button--primary)"),
+      ).not.toBeNull(),
+    );
+    document
+      .querySelector<HTMLElement>(
+        ".el-popconfirm__action .el-button:not(.el-button--primary)",
+      )
+      ?.click();
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
   });
 });
 

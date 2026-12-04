@@ -187,6 +187,9 @@ describe("golden bank page", () => {
     const el = mountPage(GoldenBankPage);
     await vi.waitFor(() => expect(el.textContent).toContain("无线耳机"));
 
+    expect(el.querySelector("th.el-table-fixed-column--left")?.textContent).toContain("查询");
+    expect(el.querySelector("td.el-table-fixed-column--left")?.textContent).toContain("无线耳机");
+
     bodyButton(el, "下架")!.click();
     await vi.waitFor(() =>
       expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/golden-tasks/g1", {

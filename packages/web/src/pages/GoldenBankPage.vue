@@ -73,6 +73,7 @@ const columns = computed(() => [
     key: "query_text",
     label: t("page.goldenBank.colQuery"),
     minWidth: 200,
+    fixed: "left" as const,
     overflowTooltip: true,
   },
   {

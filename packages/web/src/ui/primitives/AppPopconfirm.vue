@@ -19,10 +19,15 @@ withDefaults(
 
 const emit = defineEmits<{
   confirm: [];
+  cancel: [];
 }>();
 
 function onConfirm(): void {
   emit("confirm");
+}
+
+function onCancel(): void {
+  emit("cancel");
 }
 </script>
 
@@ -35,6 +40,7 @@ function onConfirm(): void {
     :width="width"
     :disabled="disabled"
     @confirm="onConfirm"
+    @cancel="onCancel"
   >
     <template #reference>
       <slot />
