@@ -42,7 +42,12 @@ async function onSelectProject(id: string): Promise<void> {
     await router.replace({ params: { ...route.params, id }, query: route.query });
     return;
   }
-  await router.push(roles.value.includes("rater") ? `/projects/${id}/tasks` : `/projects/${id}/rounds`);
+  await router.push(`/projects/${id}`);
+}
+
+function onCreateEvaluation(): void {
+  if (!currentProject.currentId) return;
+  void router.push(`/projects/${currentProject.currentId}/rounds`);
 }
 
 async function onLogout(): Promise<void> {
@@ -73,6 +78,14 @@ async function onLogout(): Promise<void> {
         <span v-else class="no-project">{{ t("layout.noProject") }}</span>
       </div>
       <div class="header-user">
+        <el-button
+          v-if="currentProject.currentId"
+          type="primary"
+          class="header-create-button"
+          @click="onCreateEvaluation"
+        >
+          {{ t("layout.newEvaluation") }}
+        </el-button>
         <el-tooltip :content="t('apiTokens.headerTooltip')" placement="bottom">
           <el-button
             class="header-token-button"

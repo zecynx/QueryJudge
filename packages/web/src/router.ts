@@ -7,6 +7,7 @@ import AppLayout from "./components/AppLayout.vue";
 import { i18n } from "./i18n";
 import ApiTokensPage from "./pages/ApiTokensPage.vue";
 import ArbitrationPage from "./pages/ArbitrationPage.vue";
+import DashboardPage from "./pages/DashboardPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
 import LandingPage from "./pages/LandingPage.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
@@ -81,7 +82,8 @@ export const projectContextGuard: NavigationGuard = async (to) => {
 };
 
 /** Entry-point resolution for URLs that carry no project id: sends the user
- * to their current project (or the empty state when the tenant has none). */
+ * to their current project (or the empty state when the tenant has none).
+ * Every role lands on the run dashboard; the dashboard branches by role. */
 async function resolveProjectHome(section: "tasks" | "arbitration" | "home") {
   const cp = useCurrentProjectStore();
   await cp.ensureLoaded();
@@ -91,10 +93,7 @@ async function resolveProjectHome(section: "tasks" | "arbitration" | "home") {
   if (section !== "home") {
     return `/projects/${cp.currentId}/${section}`;
   }
-  const roles = useAuthStore().user?.roles ?? [];
-  return roles.includes("rater")
-    ? `/projects/${cp.currentId}/tasks`
-    : `/projects/${cp.currentId}/rounds`;
+  return `/projects/${cp.currentId}`;
 }
 
 export const router = createRouter({
@@ -110,7 +109,7 @@ export const router = createRouter({
         // Renders ProjectEmptyPage only when the tenant has no projects;
         // otherwise beforeEnter redirects into the current project.
         { path: "projects", component: ProjectEmptyPage, beforeEnter: () => resolveProjectHome("home") },
-        { path: "projects/:id", redirect: (to) => `/projects/${to.params.id}/rounds` },
+        { path: "projects/:id", component: DashboardPage },
         { path: "projects/:id/tasks", component: RatingPage },
         { path: "projects/:id/arbitration", component: ArbitrationPage },
         { path: "projects/:id/my", component: MyRecordsPage },

@@ -12,6 +12,7 @@ vi.mock("element-plus", async (importOriginal) => {
 
 import { ElMessage } from "element-plus";
 import { api } from "./api/client";
+import DashboardPage from "./pages/DashboardPage.vue";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
 import QuerySetsPage from "./pages/QuerySetsPage.vue";
 import { projectContextGuard, requireAuthGuard, resolveRoundPath, router } from "./router";
@@ -145,12 +146,13 @@ describe("requireAuthGuard", () => {
 });
 
 describe("project-scoped routes", () => {
-  it("redirects /projects/:id to its rounds tab", async () => {
+  it("renders the dashboard at /projects/:id instead of redirecting to rounds", async () => {
     mockSessionApi({});
 
     await router.push("/projects/p1");
 
-    expect(router.currentRoute.value.path).toBe("/projects/p1/rounds");
+    expect(router.currentRoute.value.path).toBe("/projects/p1");
+    expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(DashboardPage);
   });
 
   it("has project-scoped queries, rounds, and round detail routes", () => {
@@ -266,20 +268,20 @@ describe("projectContextGuard", () => {
     expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(ProjectEmptyPage);
   });
 
-  it("redirects /projects to the rating desk for raters", async () => {
+  it("redirects /projects to the dashboard for raters", async () => {
     mockSessionApi({ roles: ["rater"] });
 
     await router.push("/projects");
 
-    expect(router.currentRoute.value.path).toBe("/projects/p1/tasks");
+    expect(router.currentRoute.value.path).toBe("/projects/p1");
   });
 
-  it("redirects /projects to the rounds list for non-raters", async () => {
+  it("redirects /projects to the dashboard for non-raters", async () => {
     mockSessionApi({ roles: ["project_manager"] });
 
     await router.push("/projects");
 
-    expect(router.currentRoute.value.path).toBe("/projects/p1/rounds");
+    expect(router.currentRoute.value.path).toBe("/projects/p1");
   });
 });
 

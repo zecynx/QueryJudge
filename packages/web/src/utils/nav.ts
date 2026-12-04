@@ -5,7 +5,7 @@ export interface NavItem {
 }
 
 export interface NavSection {
-  key: "work" | "data" | "admin" | "settings";
+  key: "work" | "data" | "ai" | "settings";
   labelKey: string;
   items: NavItem[];
 }
@@ -18,7 +18,7 @@ const EXAM_TAKERS = ["rater", "tenant_admin", "project_manager"];
  * Builds the sidebar's grouped navigation for a role set and the current
  * project. Visibility mirrors the API's role gates (UX only — the API still
  * enforces 403). Without a current project the project-scoped groups
- * (work/data/admin) disappear; tenant-level settings entries stay.
+ * (work/data/ai) disappear; tenant-level settings entries stay.
  */
 export function buildNavSections(roles: string[], projectId: string | null): NavSection[] {
   const has = (...allowed: string[]) => allowed.some((role) => roles.includes(role));
@@ -27,7 +27,9 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
   if (projectId) {
     const p = `/projects/${projectId}`;
 
-    const work: NavItem[] = [];
+    const work: NavItem[] = [
+      { key: "dashboard", path: p, labelKey: "layout.navDashboard" },
+    ];
     if (roles.includes("rater")) {
       work.push({ key: "rating", path: `${p}/tasks`, labelKey: "layout.navRating" });
     }
@@ -41,9 +43,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
     if (has(...EXAM_TAKERS)) {
       work.push({ key: "exam", path: `${p}/exam`, labelKey: "layout.navExam" });
     }
-    if (work.length > 0) {
-      sections.push({ key: "work", labelKey: "layout.navWork", items: work });
-    }
+    sections.push({ key: "work", labelKey: "layout.navWork", items: work });
 
     const data: NavItem[] = [];
     // 查询集与查询库并列展示，但沿用 API 的 PM/admin 门禁（评分员不可见）。
@@ -51,23 +51,33 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       data.push({ key: "querySets", path: `${p}/query-sets`, labelKey: "layout.navQuerySets" });
     }
     data.push({ key: "queries", path: `${p}/queries`, labelKey: "layout.navQueries" });
+    if (has(...PM_ADMIN)) {
+      data.push({ key: "golden", path: `${p}/golden`, labelKey: "layout.navGolden" });
+      data.push({
+        key: "searchSources",
+        path: `${p}/search-sources`,
+        labelKey: "layout.navSearchSources",
+      });
+    }
     sections.push({ key: "data", labelKey: "layout.navData", items: data });
 
     if (has(...PM_ADMIN)) {
       sections.push({
-        key: "admin",
-        labelKey: "layout.navAdmin",
-        items: [
-          { key: "performance", path: `${p}/performance`, labelKey: "layout.navPerformance" },
-          { key: "golden", path: `${p}/golden`, labelKey: "layout.navGolden" },
-          { key: "searchSources", path: `${p}/search-sources`, labelKey: "layout.navSearchSources" },
-          { key: "llm", path: `${p}/llm-configs`, labelKey: "layout.navLlm" },
-        ],
+        key: "ai",
+        labelKey: "layout.navAi",
+        items: [{ key: "llm", path: `${p}/llm-configs`, labelKey: "layout.navLlm" }],
       });
     }
   }
 
   const settings: NavItem[] = [];
+  if (has(...PM_ADMIN) && projectId) {
+    settings.push({
+      key: "performance",
+      path: `/projects/${projectId}/performance`,
+      labelKey: "layout.navPerformance",
+    });
+  }
   if (has(...PM_ADMIN)) {
     settings.push({ key: "projectManage", path: "/settings/projects", labelKey: "layout.navProjectManage" });
   }

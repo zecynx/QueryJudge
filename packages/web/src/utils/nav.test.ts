@@ -6,6 +6,11 @@ function itemKeys(roles: string[], projectId: string | null): string[] {
   return buildNavSections(roles, projectId).flatMap((s) => s.items.map((i) => i.key));
 }
 
+function sectionKeys(roles: string[], projectId: string | null, key: string): string[] {
+  const section = buildNavSections(roles, projectId).find((s) => s.key === key);
+  return section?.items.map((i) => i.key) ?? [];
+}
+
 describe("buildNavSections", () => {
   it("hides project sections when there is no project", () => {
     expect(buildNavSections(["rater"], null)).toEqual([]);
@@ -15,10 +20,17 @@ describe("buildNavSections", () => {
     expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage"]);
   });
 
-  it("groups: rater sees 标注台/评测轮次/我的记录/准入考试/查询库, no admin items", () => {
+  it("gives raters the dashboard, rating desk, rounds, records, exam, and query library", () => {
     const sections = buildNavSections(["rater"], "p1");
     expect(sections.map((s) => s.key)).toEqual(["work", "data"]);
-    expect(itemKeys(["rater"], "p1")).toEqual(["rating", "rounds", "myRecords", "exam", "queries"]);
+    expect(itemKeys(["rater"], "p1")).toEqual([
+      "dashboard",
+      "rating",
+      "rounds",
+      "myRecords",
+      "exam",
+      "queries",
+    ]);
   });
 
   it("shows the arbitration desk to arbitrator, PM, and admin but not rater", () => {
@@ -28,8 +40,41 @@ describe("buildNavSections", () => {
     expect(itemKeys(["rater"], "p1")).not.toContain("arbitration");
   });
 
-  it("arbitrator sees exactly the arbitration desk, rounds, and query library", () => {
-    expect(itemKeys(["arbitrator"], "p1")).toEqual(["arbitration", "rounds", "queries"]);
+  it("arbitrator sees exactly the dashboard, arbitration desk, rounds, and query library", () => {
+    expect(itemKeys(["arbitrator"], "p1")).toEqual([
+      "dashboard",
+      "arbitration",
+      "rounds",
+      "queries",
+    ]);
+  });
+
+  it("PM sees the full workbench matrix with a dedicated AI section", () => {
+    const keys = itemKeys(["project_manager"], "p1");
+    for (const key of [
+      "dashboard",
+      "arbitration",
+      "rounds",
+      "exam",
+      "querySets",
+      "queries",
+      "golden",
+      "searchSources",
+      "llm",
+      "performance",
+      "projectManage",
+    ]) {
+      expect(keys).toContain(key);
+    }
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm"]);
+  });
+
+  it("puts the dashboard first with the project home path", () => {
+    const items = buildNavSections(["rater"], "p1").flatMap((s) => s.items);
+    expect(items[0].key).toBe("dashboard");
+    const dashboard = items.find((i) => i.key === "dashboard");
+    expect(dashboard?.path).toBe("/projects/p1");
+    expect(dashboard?.labelKey).toBe("layout.navDashboard");
   });
 
   it("tenant_admin sees members; PM does not", () => {
@@ -39,6 +84,7 @@ describe("buildNavSections", () => {
 
   it("paths are built with the given project id", () => {
     const items = buildNavSections(["rater"], "p1").flatMap((s) => s.items);
+    expect(items.find((i) => i.key === "dashboard")?.path).toBe("/projects/p1");
     expect(items.find((i) => i.key === "rating")?.path).toBe("/projects/p1/tasks");
     expect(items.find((i) => i.key === "queries")?.path).toBe("/projects/p1/queries");
     expect(items.find((i) => i.key === "rounds")?.path).toBe("/projects/p1/rounds");
@@ -46,15 +92,16 @@ describe("buildNavSections", () => {
 
   it("PM+arbitrator sees the full management matrix without the rating desk", () => {
     expect(itemKeys(["project_manager", "arbitrator"], "p1")).toEqual([
+      "dashboard",
       "arbitration",
       "rounds",
       "exam",
       "querySets",
       "queries",
-      "performance",
       "golden",
       "searchSources",
       "llm",
+      "performance",
       "projectManage",
     ]);
   });
@@ -69,12 +116,15 @@ describe("query sets nav item", () => {
 
     const pmSections = buildNavSections(["project_manager"], "p1");
     const dataSection = pmSections.find((s) => s.key === "data");
-    expect(dataSection?.items.map((i) => i.key)).toEqual(["querySets", "queries"]);
+    expect(dataSection?.items.map((i) => i.key)).toEqual([
+      "querySets",
+      "queries",
+      "golden",
+      "searchSources",
+    ]);
     const workSection = pmSections.find((s) => s.key === "work");
     expect(workSection?.items.map((i) => i.key)).toContain("rounds");
     expect(dataSection?.items.map((i) => i.key)).not.toContain("rounds");
-    const adminSection = pmSections.find((s) => s.key === "admin");
-    expect(adminSection?.items.map((i) => i.key)).not.toContain("querySets");
   });
 
   it("builds the query-sets path with the project id", () => {
