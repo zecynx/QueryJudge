@@ -8,11 +8,16 @@ withDefaults(
     type?: "text" | "password";
     disabled?: boolean;
     maxlength?: number;
+    clearable?: boolean;
+    showPassword?: boolean;
+    autocomplete?: string;
   }>(),
   {
     placeholder: "",
     type: "text",
     disabled: false,
+    clearable: false,
+    showPassword: false,
   },
 );
 
@@ -34,6 +39,9 @@ function onUpdate(value: string | number | null | undefined): void {
     :type="type"
     :disabled="disabled"
     :maxlength="maxlength"
+    :clearable="clearable"
+    :show-password="showPassword"
+    :autocomplete="autocomplete"
     @update:model-value="onUpdate"
   />
 </template>

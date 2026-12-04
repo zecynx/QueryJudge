@@ -1,11 +1,19 @@
+export { default as AppAlert } from "./primitives/AppAlert.vue";
 export { default as AppButton } from "./primitives/AppButton.vue";
+export { default as AppCheckbox } from "./primitives/AppCheckbox.vue";
+export { default as AppDatePicker } from "./primitives/AppDatePicker.vue";
 export { default as AppDialog } from "./primitives/AppDialog.vue";
+export { default as AppForm } from "./primitives/AppForm.vue";
+export { default as AppFormItem } from "./primitives/AppFormItem.vue";
 export { default as AppInput } from "./primitives/AppInput.vue";
+export { default as AppPagination } from "./primitives/AppPagination.vue";
 export { default as AppProgress } from "./primitives/AppProgress.vue";
-export { default as AppSkeleton } from "./primitives/AppSkeleton.vue";
 export { default as AppSelect } from "./primitives/AppSelect.vue";
+export { default as AppSkeleton } from "./primitives/AppSkeleton.vue";
+export { default as AppSwitch } from "./primitives/AppSwitch.vue";
 export { default as AppTabs } from "./primitives/AppTabs.vue";
 export { default as AppTag } from "./primitives/AppTag.vue";
+export { default as AppTextarea } from "./primitives/AppTextarea.vue";
 
 export type { FormInstance, FormRules } from "./form";
 export { toast } from "./feedback";
@@ -15,6 +23,7 @@ export { default as CoverageBar, coveragePercent } from "./patterns/CoverageBar.
 export { default as DataTable } from "./patterns/DataTable.vue";
 export { default as EmptyState } from "./patterns/EmptyState.vue";
 export { default as ErrorState } from "./patterns/ErrorState.vue";
+export { default as FilterBar } from "./patterns/FilterBar.vue";
 export { default as GradeBadge } from "./patterns/GradeBadge.vue";
 export { default as GradeScale } from "./patterns/GradeScale.vue";
 export { default as MetricTile } from "./patterns/MetricTile.vue";

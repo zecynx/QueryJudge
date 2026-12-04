@@ -14,11 +14,17 @@ withDefaults(
     placeholder?: string;
     multiple?: boolean;
     disabled?: boolean;
+    filterable?: boolean;
+    allowCreate?: boolean;
+    clearable?: boolean;
   }>(),
   {
     placeholder: "",
     multiple: false,
     disabled: false,
+    filterable: false,
+    allowCreate: false,
+    clearable: false,
   },
 );
 
@@ -46,6 +52,9 @@ function onUpdate(value: unknown): void {
     :placeholder="placeholder"
     :multiple="multiple"
     :disabled="disabled"
+    :filterable="filterable"
+    :allow-create="allowCreate"
+    :clearable="clearable"
     @update:model-value="onUpdate"
   >
     <el-option
