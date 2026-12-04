@@ -331,29 +331,37 @@ app.post(
     if (overturnedLlmConfigIds.length > 0) {
       const config = parseQcConfig(ctx.qcConfig).llmBreaker;
       for (const llmConfigId of overturnedLlmConfigIds) {
-        const verdict = await checkLlmBreaker(db, ctx.projectId, llmConfigId, config);
-        if (!verdict.triggered) continue;
-        if (config.action === "suspend") {
-          await db
-            .update(llmConfigs)
-            .set({ enabled: 0, updatedAt: new Date() })
-            .where(and(eq(llmConfigs.id, llmConfigId), eq(llmConfigs.projectId, ctx.projectId)));
+        try {
+          const verdict = await checkLlmBreaker(db, ctx.projectId, llmConfigId, config);
+          if (!verdict.triggered) continue;
+          if (config.action === "suspend") {
+            await db
+              .update(llmConfigs)
+              .set({ enabled: 0, updatedAt: new Date() })
+              .where(
+                and(eq(llmConfigs.id, llmConfigId), eq(llmConfigs.projectId, ctx.projectId)),
+              );
+          }
+          await auditLog(db, {
+            tenantId,
+            projectId: ctx.projectId,
+            userId,
+            action: `llm_breaker.${config.action}`,
+            entity: "llm_config",
+            entityId: llmConfigId,
+            detail: {
+              pair_id: pairId,
+              overturned: verdict.overturned,
+              total: verdict.total,
+              window_size: config.windowSize,
+              max_overturn_rate: config.maxOverturnRate,
+            },
+          });
+        } catch (error) {
+          // The ruling is already committed. Breaker telemetry/enforcement is
+          // best-effort per config: log the failure and still process the rest.
+          console.error(`llm breaker processing failed (config=${llmConfigId}):`, error);
         }
-        await auditLog(db, {
-          tenantId,
-          projectId: ctx.projectId,
-          userId,
-          action: `llm_breaker.${config.action}`,
-          entity: "llm_config",
-          entityId: llmConfigId,
-          detail: {
-            pair_id: pairId,
-            overturned: verdict.overturned,
-            total: verdict.total,
-            window_size: config.windowSize,
-            max_overturn_rate: config.maxOverturnRate,
-          },
-        });
       }
     }
     return c.json({ result: "arbitrated" });

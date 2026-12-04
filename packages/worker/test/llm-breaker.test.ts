@@ -2,7 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
@@ -337,5 +337,84 @@ describe("arbitration LLM breaker integration", () => {
       entityId: scenario.primaryId,
       userId: scenario.arbitrator.userId,
     });
+  });
+
+  it("keeps the committed ruling successful and continues after one config fails", async () => {
+    const scenario = await makeOverturnScenario("Failure Integration", "suspend");
+    // Make the ruling overturn both configs; the primary vote is oldest and
+    // therefore its breaker processing runs first.
+    await db
+      .update(judgments)
+      .set({ grade: 0 })
+      .where(
+        and(
+          eq(judgments.pairId, scenario.pairId),
+          eq(judgments.llmConfigId, scenario.secondaryId),
+        ),
+      );
+    const triggerName = `fail_breaker_${scenario.primaryId.replaceAll("-", "")}`;
+    await env.DB.prepare(`
+      CREATE TRIGGER "${triggerName}"
+      BEFORE UPDATE OF "enabled" ON "llm_configs"
+      WHEN "old"."id" = '${scenario.primaryId}' AND "new"."enabled" = 0
+      BEGIN
+        SELECT RAISE(ABORT, 'forced breaker suspend failure');
+      END
+    `).run();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const response = await arbitrate(
+        scenario.arbitrator.cookie,
+        scenario.pairId,
+        2,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ result: "arbitrated" });
+
+      const pair = await db
+        .select({ status: pairs.status })
+        .from(pairs)
+        .where(eq(pairs.id, scenario.pairId));
+      expect(pair[0].status).toBe("finalized");
+      const ruling = await db
+        .select({ id: judgments.id })
+        .from(judgments)
+        .where(
+          and(
+            eq(judgments.pairId, scenario.pairId),
+            eq(judgments.source, "arbitration"),
+            eq(judgments.grade, 2),
+          ),
+        );
+      expect(ruling).toHaveLength(1);
+
+      const primary = await db
+        .select({ enabled: llmConfigs.enabled })
+        .from(llmConfigs)
+        .where(eq(llmConfigs.id, scenario.primaryId));
+      expect(primary[0].enabled).toBe(1);
+      const secondary = await db
+        .select({ enabled: llmConfigs.enabled })
+        .from(llmConfigs)
+        .where(eq(llmConfigs.id, scenario.secondaryId));
+      expect(secondary[0].enabled).toBe(0);
+
+      const audits = await db
+        .select()
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.projectId, scenario.ctx.projectId),
+            eq(auditLogs.action, "llm_breaker.suspend"),
+          ),
+        );
+      expect(audits).toHaveLength(1);
+      expect(audits[0].entityId).toBe(scenario.secondaryId);
+      expect(error).toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+      await env.DB.prepare(`DROP TRIGGER IF EXISTS "${triggerName}"`).run();
+    }
   });
 });
