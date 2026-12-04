@@ -136,7 +136,9 @@ function clickTab(label: string): void {
   tab?.click();
 }
 
-async function mountPage(roles: string[]): Promise<HTMLElement> {
+async function mountPage(
+  roles: string[],
+): Promise<{ el: HTMLElement; app: ReturnType<typeof createApp> }> {
   const pinia = createPinia();
   setActivePinia(pinia);
   useAuthStore().user = {
@@ -152,7 +154,18 @@ async function mountPage(roles: string[]): Promise<HTMLElement> {
   app.use(i18n);
   app.use(ElementPlus);
   app.mount(el);
-  return el;
+  return { el, app };
+}
+
+/** Captures the polling interval registered while a round is collecting,
+ *  so tests can advance one tick without waiting three real seconds. */
+function pollTick(spy: { mock: { calls: unknown[][] } }): () => void {
+  const calls = spy.mock.calls as unknown[][];
+  const handler = calls[0]?.[0];
+  if (typeof handler !== "function") {
+    throw new Error("polling interval was not registered");
+  }
+  return handler as () => void;
 }
 
 beforeEach(() => {
@@ -205,5 +218,85 @@ describe("round detail workbench", () => {
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/qc");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/routing-report");
     expect(apiMock).not.toHaveBeenCalledWith("/api/projects/p1/rounds");
+  });
+
+  it("reloads metrics and routing when a manager's round status changes", async () => {
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+    let status = "collecting";
+    let metricsCalls = 0;
+    let routingCalls = 0;
+
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/rounds/r1/progress") {
+        const done = status === "rating";
+        return Promise.resolve({
+          ...PROGRESS,
+          status,
+          percent: done ? 60 : 0,
+          finalized: done ? 6 : 0,
+        });
+      }
+      if (path === "/api/rounds/r1/metrics") {
+        metricsCalls += 1;
+        return Promise.resolve(METRICS);
+      }
+      if (path === "/api/rounds/r1/routing-report") {
+        routingCalls += 1;
+        return Promise.resolve(ROUTING);
+      }
+      if (path === "/api/projects/p1/rounds") {
+        return Promise.resolve({ rounds: ROUNDS });
+      }
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+
+    const { app } = await mountPage(["project_manager"]);
+    try {
+      await vi.waitFor(() => expect(document.body.textContent).toContain("抓取中"));
+      expect(metricsCalls).toBe(1);
+      expect(routingCalls).toBe(1);
+
+      status = "rating";
+      pollTick(intervalSpy)();
+
+      await vi.waitFor(() => expect(metricsCalls).toBe(2));
+      expect(routingCalls).toBe(2);
+      await vi.waitFor(() => expect(document.body.textContent).toContain("评定中"));
+    } finally {
+      app.unmount();
+      intervalSpy.mockRestore();
+    }
+  });
+
+  it("does not reload management sections for a rater on a status change", async () => {
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+    let status = "collecting";
+
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/rounds/r1/progress") {
+        return Promise.resolve({
+          ...PROGRESS,
+          status,
+          percent: status === "rating" ? 60 : 0,
+          finalized: status === "rating" ? 6 : 0,
+        });
+      }
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+
+    const { app } = await mountPage(["rater"]);
+    try {
+      await vi.waitFor(() => expect(document.body.textContent).toContain("抓取中"));
+
+      status = "rating";
+      pollTick(intervalSpy)();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("评定中"));
+
+      expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/metrics");
+      expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/routing-report");
+    } finally {
+      app.unmount();
+      intervalSpy.mockRestore();
+    }
   });
 });

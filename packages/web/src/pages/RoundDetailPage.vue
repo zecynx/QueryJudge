@@ -337,6 +337,10 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 const MAX_POLL_FAILURES = 3;
 let pollFailures = 0;
 const pollingStopped = ref(false);
+/** Last status seen by loadProgress. A lifecycle transition (collecting →
+ *  rating, draft → rating, rating → done) invalidates the once-fetched
+ *  management sections, so managers reload them on the transition. */
+let lastKnownStatus: string | null = null;
 
 function stopPolling(): void {
   if (pollTimer !== null) {
@@ -371,6 +375,19 @@ async function loadProgress(quiet = false): Promise<boolean> {
   loadError.value = "";
   try {
     progress.value = await api<RoundProgress>(`/api/rounds/${roundId}/progress`);
+    const nextStatus = progress.value.status;
+    // Metrics/routing are empty while a round is still collecting. Reload
+    // them whenever the lifecycle advances so the KPI row and funnel do not
+    // freeze at their mount-time values. Non-managers never fetch them.
+    if (
+      canManageRound.value &&
+      lastKnownStatus !== null &&
+      lastKnownStatus !== nextStatus
+    ) {
+      void loadMetrics();
+      void loadRouting();
+    }
+    lastKnownStatus = nextStatus;
     pollFailures = 0;
     pollingStopped.value = false;
     syncPolling();
