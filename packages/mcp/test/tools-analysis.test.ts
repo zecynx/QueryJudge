@@ -322,17 +322,7 @@ describe("analysisTools schemas", () => {
     },
     { name: "get_round_qc", args: {}, key: "round_id" },
     { name: "get_performance", args: {}, key: "project_id" },
-    {
-      name: "get_performance",
-      args: { project_id: "p1", from: -1 },
-      key: "from",
-    },
     { name: "get_performance_csv", args: {}, key: "project_id" },
-    {
-      name: "get_performance_csv",
-      args: { project_id: "p1", to: 1.5 },
-      key: "to",
-    },
     {
       name: "search_judgments",
       args: { project_id: "p1", limit: 0 },
@@ -350,16 +340,6 @@ describe("analysisTools schemas", () => {
     },
     { name: "export_labels_csv", args: {}, key: "project_id" },
     { name: "list_audit_logs", args: {}, key: "project_id" },
-    {
-      name: "list_audit_logs",
-      args: { project_id: "p1", from: -1 },
-      key: "from",
-    },
-    {
-      name: "list_audit_logs",
-      args: { project_id: "p1", page: 0 },
-      key: "page",
-    },
   ];
 
   it.each(rejected)("$name rejects invalid $key", ({ name, args, key }) => {
@@ -410,6 +390,131 @@ describe("analysisTools schemas", () => {
         .safeParse({ project_id: "p1", action: "export.labels", page: 3 })
         .success,
     ).toBe(true);
+  });
+
+  it("performance tools accept the worker's lenient from/to domain", () => {
+    for (const name of ["get_performance", "get_performance_csv"]) {
+      const schema = z.object(findTool(name).schema);
+      for (const filters of [
+        { from: "abc" },
+        { from: "" },
+        { to: "" },
+        { from: -1, to: 1.5 },
+        { from: "1e3", to: "123abc" },
+      ]) {
+        const parsed = schema.safeParse({ project_id: "p1", ...filters });
+        expect(parsed.success).toBe(true);
+        if (parsed.success) {
+          // The schema must neither reject nor coerce a value the endpoint
+          // accepts; the worker alone decides whether to disable the filter.
+          expect(parsed.data).toMatchObject(filters);
+        }
+      }
+    }
+  });
+
+  it("list_audit_logs accepts lenient timestamps and invalid pages", () => {
+    const schema = z.object(findTool("list_audit_logs").schema);
+    for (const filters of [
+      { from: "123abc" },
+      { to: "-5" },
+      { from: "" },
+      { from: "1e3" },
+      { page: 0 },
+      { page: -1 },
+      { page: "2abc" },
+      { page: 1.5 },
+    ]) {
+      const parsed = schema.safeParse({ project_id: "p1", ...filters });
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data).toMatchObject(filters);
+      }
+    }
+  });
+});
+
+describe("analysisTools parse-then-handler pass-through", () => {
+  it("get_performance forwards lenient from/to verbatim (empty stays empty)", async () => {
+    const parsed = z
+      .object(findTool("get_performance").schema)
+      .parse({ project_id: "p1", from: "abc", to: "", round_id: "r1" });
+    const { client, request } = mockClient();
+
+    await findTool("get_performance").handler(client, parsed);
+
+    expect(request).toHaveBeenCalledWith(
+      "GET",
+      "/api/projects/p1/performance",
+      {
+        query: { from: "abc", to: "", round_id: "r1" },
+        body: undefined,
+      },
+    );
+    const query = (request.mock.calls[0][2] as {
+      query: Record<string, unknown>;
+    }).query;
+    expect(query.to).toBe("");
+    expect(query.to).not.toBe(0);
+  });
+
+  it("get_performance_csv forwards lenient from/to verbatim", async () => {
+    const parsed = z
+      .object(findTool("get_performance_csv").schema)
+      .parse({ project_id: "p1", from: "123abc", to: -1 });
+    const { client, request, requestText } = mockClient();
+
+    await findTool("get_performance_csv").handler(client, parsed);
+
+    expect(requestText).toHaveBeenCalledWith(
+      "GET",
+      "/api/projects/p1/performance.csv",
+      { query: { from: "123abc", to: -1 } },
+    );
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("list_audit_logs forwards lenient timestamps and page verbatim", async () => {
+    const parsed = z
+      .object(findTool("list_audit_logs").schema)
+      .parse({ project_id: "p1", from: "1e3", to: "-5", page: 0 });
+    const { client, request } = mockClient();
+
+    await findTool("list_audit_logs").handler(client, parsed);
+
+    expect(request).toHaveBeenCalledWith(
+      "GET",
+      "/api/projects/p1/audit-logs",
+      {
+        query: { from: "1e3", to: "-5", page: 0 },
+        body: undefined,
+      },
+    );
+    const query = (request.mock.calls[0][2] as {
+      query: Record<string, unknown>;
+    }).query;
+    // The worker, not the MCP schema, falls back to page 1.
+    expect(query.page).toBe(0);
+  });
+
+  it("list_audit_logs forwards a numeric-prefix page unchanged", async () => {
+    const parsed = z
+      .object(findTool("list_audit_logs").schema)
+      .parse({ project_id: "p1", page: "2abc" });
+    const { client, request } = mockClient();
+
+    await findTool("list_audit_logs").handler(client, parsed);
+
+    expect(request).toHaveBeenCalledWith(
+      "GET",
+      "/api/projects/p1/audit-logs",
+      { query: { page: "2abc" }, body: undefined },
+    );
+    const query = (request.mock.calls[0][2] as {
+      query: Record<string, unknown>;
+    }).query;
+    // Not parseInt'd to 2 on the MCP side.
+    expect(query.page).toBe("2abc");
   });
 });
 

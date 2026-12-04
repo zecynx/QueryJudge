@@ -31,20 +31,25 @@ const projectId = z.string().min(1).describe("Project id.");
 const roundId = z.string().min(1).describe("Evaluation round id.");
 const queryId = z.string().min(1).describe("Query id.");
 
+/** The worker parses these filters leniently and disables a filter it cannot
+ * read (empty/malformed values), so the schema must not reject or coerce a
+ * value the endpoint would otherwise accept. Keeping strings verbatim also
+ * preserves "filter disabled" for an empty string instead of coercing it to
+ * epoch 0. */
+const lenientQueryValue = z.union([z.string(), z.number()]);
+
 // Shared by both performance endpoints (same filter semantics).
 const performanceQuery = {
-  from: z.coerce
-    .number()
-    .int()
-    .min(0)
+  from: lenientQueryValue
     .optional()
-    .describe("Inclusive lower bound as unix seconds."),
-  to: z.coerce
-    .number()
-    .int()
-    .min(0)
+    .describe(
+      "Inclusive lower bound as unix seconds; empty or malformed values are ignored by the worker.",
+    ),
+  to: lenientQueryValue
     .optional()
-    .describe("Inclusive upper bound as unix seconds."),
+    .describe(
+      "Inclusive upper bound as unix seconds; empty or malformed values are ignored by the worker.",
+    ),
   round_id: z
     .string()
     .optional()
@@ -63,24 +68,21 @@ const searchJudgmentsQuery = {
 const auditLogsQuery = {
   action: z.string().optional().describe("Exact audit action filter."),
   entity: z.string().optional().describe("Exact audited entity filter."),
-  from: z.coerce
-    .number()
-    .int()
-    .min(0)
+  from: lenientQueryValue
     .optional()
-    .describe("Inclusive lower bound as unix seconds."),
-  to: z.coerce
-    .number()
-    .int()
-    .min(0)
+    .describe(
+      "Inclusive lower bound as unix seconds; the worker parses it leniently and ignores unreadable values.",
+    ),
+  to: lenientQueryValue
     .optional()
-    .describe("Inclusive upper bound as unix seconds."),
-  page: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .default(1)
-    .describe("1-based page; the worker returns 50 rows per page."),
+    .describe(
+      "Inclusive upper bound as unix seconds; the worker parses it leniently and ignores unreadable values.",
+    ),
+  page: lenientQueryValue
+    .optional()
+    .describe(
+      "1-based page; the worker returns 50 rows per page and falls back to page 1 for invalid or out-of-range values.",
+    ),
 };
 
 export const analysisTools: ToolDef[] = [
@@ -176,7 +178,7 @@ export const analysisTools: ToolDef[] = [
   {
     name: "get_performance",
     description:
-      "Fetch a project's real-time performance report across raters, arbitrators, and LLM judges. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: from/to (unix seconds) and round_id (a round of this project). Cross-tenant projects and foreign rounds are 404. Rates are null when their denominator is zero. Returns { raters, arbitrators, llm_judges } (plus the applied window metadata).",
+      "Fetch a project's real-time performance report across raters, arbitrators, and LLM judges. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: from/to (unix seconds; empty or malformed values are accepted and ignored by the worker) and round_id (a round of this project). Cross-tenant projects and foreign rounds are 404. Rates are null when their denominator is zero. Returns { raters, arbitrators, llm_judges } (plus the applied window metadata).",
     schema: {
       project_id: projectId,
       ...performanceQuery,
@@ -194,7 +196,7 @@ export const analysisTools: ToolDef[] = [
   {
     name: "get_performance_csv",
     description:
-      "Export the same project performance report as raw CSV text. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: from/to (unix seconds) and round_id (a round of this project); cross-tenant projects and foreign rounds are 404. Returns the worker's CSV bytes verbatim (UTF-8 with BOM, three RATERS/ARBITRATORS/LLM_JUDGES sections) — it is raw CSV text, not JSON, so do not parse it as JSON.",
+      "Export the same project performance report as raw CSV text. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: from/to (unix seconds; empty or malformed values are accepted and ignored by the worker) and round_id (a round of this project); cross-tenant projects and foreign rounds are 404. Returns the worker's CSV bytes verbatim (UTF-8 with BOM, three RATERS/ARBITRATORS/LLM_JUDGES sections) — it is raw CSV text, not JSON, so do not parse it as JSON.",
     schema: {
       project_id: projectId,
       ...performanceQuery,
@@ -239,7 +241,7 @@ export const analysisTools: ToolDef[] = [
   {
     name: "list_audit_logs",
     description:
-      "List a project's audit trail, newest first, 50 rows per page. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: action and entity (exact matches), from/to (unix seconds, inclusive), and page (1-based, default 1); a page beyond the end returns an empty logs array. Cross-tenant projects are 404. Returns { logs, total, page, pages }.",
+      "List a project's audit trail, newest first, 50 rows per page. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Optional filters: action and entity (exact matches), from/to (unix seconds, inclusive; parsed leniently with integer-prefix semantics and ignored when unreadable), and page (1-based; the worker falls back to 1 for invalid or out-of-range values). A page beyond the end returns an empty logs array. Cross-tenant projects are 404. Returns { logs, total, page, pages }.",
     schema: {
       project_id: projectId,
       ...auditLogsQuery,
