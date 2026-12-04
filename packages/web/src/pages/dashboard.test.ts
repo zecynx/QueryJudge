@@ -159,6 +159,8 @@ describe("dashboard page", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
     expect(document.body.textContent).toContain("第 2 轮");
     expect(document.body.textContent).toContain("AI 级联");
+    expect(document.body.textContent).toContain("项目当前运行状态");
+    expect(document.body.textContent).toContain("新建评测轮次");
     expect(document.body.textContent).toContain("Token 节省");
     expect(document.body.textContent).toContain("40.0%");
   });
@@ -169,6 +171,8 @@ describe("dashboard page", () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("去标注"));
     expect(document.body.textContent).toContain("第 2 轮");
+    expect(document.body.textContent).toContain("焦点轮次、最近轮次与待办入口");
+    expect(document.body.textContent).not.toContain("新建评测");
     expect(document.body.textContent).not.toContain("AI 独立定稿");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/metrics");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/qc");

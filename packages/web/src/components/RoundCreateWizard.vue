@@ -897,7 +897,12 @@ async function copySample(text: string, index: number): Promise<void> {
           :label="t('page.projectDetail.roundWizard.querySetLabel')"
         >
           <div class="query-set-field">
-            <el-select v-model="querySetId" :loading="querySetsLoading" class="source-select">
+            <el-select
+              v-model="querySetId"
+              :placeholder="t('page.projectDetail.roundWizard.querySetPlaceholder')"
+              :loading="querySetsLoading"
+              class="source-select"
+            >
               <el-option value="" :label="t('page.projectDetail.roundWizard.querySetAll')" />
               <el-option
                 v-for="set in querySets"

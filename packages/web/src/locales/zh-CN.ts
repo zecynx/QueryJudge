@@ -68,6 +68,7 @@ export default {
     dashboard: {
       title: "运行台",
       subtitle: "项目当前运行状态：焦点轮次、最近轮次与质量信号",
+      subtitleRater: "焦点轮次、最近轮次与待办入口",
       viewAllRounds: "全部轮次",
       createRound: "新建评测轮次",
       empty: {
@@ -779,6 +780,7 @@ export default {
         sourceManageLink: "前往搜索源管理",
         topNLabel: "每条查询抓取结果数（top_n）",
         querySetLabel: "查询集",
+        querySetPlaceholder: "请选择查询集",
         querySetAll: "全库（默认）",
         querySetOption: "{name}（{count} 条）",
         querySetLoadError: "查询集列表加载失败，请稍后重试",

@@ -15,6 +15,16 @@
   --grade-1: #c98f2e;
   --grade-2: #2f8f83;
   --grade-3: #1e7a4c;
+
+  --accent: #818cf8;
+  --accent-strong: #6366f1;
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: #a5b4fc;
+  --el-color-primary-light-5: #c7d2fe;
+  --el-color-primary-light-7: #e0e7ff;
+  --el-color-primary-light-8: #eef2ff;
+  --el-color-primary-light-9: #f5f3ff;
+  --el-color-primary-dark-2: var(--accent-strong);
 }
 
 html.dark {

@@ -279,6 +279,11 @@ describe("round create wizard query set binding", () => {
     await vi.waitFor(() => expect(formLabels()).toContain("搜索源"));
 
     expect(formLabels()).toContain(i18n.global.t("page.projectDetail.roundWizard.querySetLabel"));
+
+    const placeholder = dlg().querySelector(".query-set-field .el-select__placeholder");
+    expect(placeholder?.textContent).toContain(
+      i18n.global.t("page.projectDetail.roundWizard.querySetPlaceholder"),
+    );
   });
 
   it("hints in file mode that query set binding requires search mode", async () => {

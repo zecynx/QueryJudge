@@ -109,6 +109,11 @@ const canRate = computed(() => roles.value.includes("rater"));
 const canArbitrate = computed(() =>
   roles.value.some((role) => ["arbitrator", "tenant_admin", "project_manager"].includes(role)),
 );
+const subtitle = computed(() =>
+  canManage.value
+    ? t("page.dashboard.subtitle")
+    : t("page.dashboard.subtitleRater"),
+);
 
 const focusRound = computed(() => pickFocusRound(rounds.value));
 const recentRounds = computed(() => {
@@ -560,13 +565,18 @@ onMounted(load);
   <div class="dashboard-page">
     <PageHeader
       :title="t('page.dashboard.title')"
-      :subtitle="t('page.dashboard.subtitle')"
+      :subtitle="subtitle"
     >
       <template #actions>
         <AppButton variant="secondary" size="sm" @click="go(projectPath('/rounds'))">
           {{ t("page.dashboard.viewAllRounds") }}
         </AppButton>
-        <AppButton variant="primary" size="sm" @click="go(projectPath('/rounds'))">
+        <AppButton
+          v-if="canManage"
+          variant="primary"
+          size="sm"
+          @click="go(projectPath('/rounds'))"
+        >
           {{ t("page.dashboard.createRound") }}
         </AppButton>
       </template>
@@ -591,7 +601,12 @@ onMounted(load);
       :description="t('page.dashboard.empty.description')"
     >
       <template #actions>
-        <AppButton variant="primary" size="md" @click="go(projectPath('/rounds'))">
+        <AppButton
+          v-if="canManage"
+          variant="primary"
+          size="md"
+          @click="go(projectPath('/rounds'))"
+        >
           {{ t("page.dashboard.empty.action") }}
         </AppButton>
       </template>

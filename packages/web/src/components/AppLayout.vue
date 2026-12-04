@@ -17,6 +17,9 @@ const currentProject = useCurrentProjectStore();
 const { demo: isDemoInstance } = useDemoStatus();
 
 const roles = computed(() => auth.user?.roles ?? []);
+const canManage = computed(() =>
+  roles.value.some((role) => ["tenant_admin", "project_manager"].includes(role)),
+);
 const sections = computed(() => buildNavSections(roles.value, currentProject.currentId));
 
 onMounted(() => {
@@ -79,7 +82,7 @@ async function onLogout(): Promise<void> {
       </div>
       <div class="header-user">
         <el-button
-          v-if="currentProject.currentId"
+          v-if="canManage && currentProject.currentId"
           type="primary"
           class="header-create-button"
           @click="onCreateEvaluation"
@@ -132,13 +135,13 @@ async function onLogout(): Promise<void> {
   align-items: center;
   gap: 24px;
   border-bottom: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
 }
 .app-brand {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: var(--ink);
+  color: var(--text);
 }
 .header-project {
   flex: 1;
@@ -150,7 +153,7 @@ async function onLogout(): Promise<void> {
 }
 .no-project {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .header-user {
   display: flex;
@@ -166,7 +169,7 @@ async function onLogout(): Promise<void> {
 }
 .app-user-email {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .app-body {
   flex: 1;
@@ -175,21 +178,21 @@ async function onLogout(): Promise<void> {
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface);
 }
 .app-menu {
   flex: 1;
   border-right: none;
 }
 .app-main {
-  background: var(--paper);
+  background: var(--bg);
 }
 .demo-banner {
   margin: -20px -20px 16px;
   padding: 8px 20px;
-  background: var(--el-color-primary-light-9);
-  border-bottom: 1px solid var(--el-color-primary-light-7);
-  color: var(--grade-3);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+  color: var(--accent);
   font-size: 13px;
 }
 </style>
