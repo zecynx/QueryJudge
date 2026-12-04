@@ -50,7 +50,12 @@ const statusOptions = computed(() =>
 );
 
 const columns = computed(() => [
-  { key: "status", label: t("page.myRecords.colStatus"), width: 100 },
+  {
+    key: "status",
+    label: t("page.myRecords.colStatus"),
+    width: 100,
+    fixed: "left" as const,
+  },
   {
     key: "query_text",
     label: t("page.myRecords.colQuery"),

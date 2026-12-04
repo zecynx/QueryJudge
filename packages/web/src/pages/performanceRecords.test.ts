@@ -289,8 +289,15 @@ describe("my records page", () => {
     );
 
     expect(el.querySelector(".data-table")).not.toBeNull();
-    expect(el.querySelector("th.el-table-fixed-column--left")?.textContent).toContain("查询");
-    expect(el.querySelector("td.el-table-fixed-column--left")?.textContent).toContain("无线耳机");
+    const fixedHeaders = [
+      ...el.querySelectorAll("th.el-table-fixed-column--left"),
+    ].map((header) => header.textContent?.trim());
+    expect(fixedHeaders).toEqual(expect.arrayContaining(["状态", "查询"]));
+    const fixedCells = [...el.querySelectorAll("td.el-table-fixed-column--left")].map((cell) =>
+      cell.textContent?.trim(),
+    );
+    expect(fixedCells.some((text) => text?.includes("已提交"))).toBe(true);
+    expect(fixedCells.some((text) => text?.includes("无线耳机"))).toBe(true);
     expect(el.textContent).toContain("已提交");
     expect(el.textContent).toContain("蓝牙耳机");
     expect(el.textContent).toContain("2 部分满足");
