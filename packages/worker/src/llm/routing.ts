@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import {
   evalRounds,
@@ -136,9 +136,12 @@ export async function routeCascadePrimaryVote(
   db: DrizzleDb,
   env: Env,
   job: {
+    id: string;
     pairId: string;
     roundId: string;
     llmConfigId: string;
+    status: "pending" | "success" | "failed";
+    attempts: number;
   },
   context: {
     judging: RoundJudging;
@@ -231,7 +234,7 @@ export async function routeCascadePrimaryVote(
         )
         .limit(1)
     : [];
-  const existingJob = existingJobs[0];
+  let existingJob = existingJobs[0];
 
   const sendSecondaryMessage = async (secondaryJob: {
     id: string;
@@ -256,6 +259,16 @@ export async function routeCascadePrimaryVote(
     ]);
   };
 
+  // A recorded id is a durable reference, not a hint to regenerate work.
+  // Fallback deliberately deletes that job; a later primary replay must leave
+  // the pair human-owned instead of resurrecting the deleted secondary job.
+  if (
+    routingRow.secondaryJobId !== null &&
+    existingJob?.id !== routingRow.secondaryJobId
+  ) {
+    return;
+  }
+
   if (existingJob) {
     // secondary_job_id is also the durable "queue send completed" marker. A
     // crash before that write replays the message, never the job insert.
@@ -270,6 +283,28 @@ export async function routeCascadePrimaryVote(
     }
     return;
   }
+
+  // A routing row with a NULL marker is ambiguous until ownership is checked:
+  // it may be a pre-secondary-insert crash (recoverable) or fallback's deleted
+  // jobs (terminal). Only the original pending generation on an LLM-owned pair
+  // may create work. The INSERT below repeats these guards atomically.
+  const livePrimary = await db
+    .select({ id: llmJobs.id })
+    .from(llmJobs)
+    .innerJoin(pairs, eq(llmJobs.pairId, pairs.id))
+    .where(
+      and(
+        eq(llmJobs.id, job.id),
+        eq(llmJobs.roundId, job.roundId),
+        eq(llmJobs.llmConfigId, job.llmConfigId),
+        eq(llmJobs.status, "pending"),
+        eq(llmJobs.attempts, job.attempts),
+        eq(pairs.id, job.pairId),
+        eq(pairs.humanVotesRequired, 0),
+      ),
+    )
+    .limit(1);
+  if (livePrimary.length === 0) return;
 
   // With no secondary work yet, retirement of the secondary config is a
   // durable single-vote downgrade.
@@ -299,10 +334,43 @@ export async function routeCascadePrimaryVote(
     model: secondaryConfig.model,
     promptTemplate: secondaryConfig.promptTemplate,
   };
-  await db.insert(llmJobs).values(secondaryJob);
-  await sendSecondaryMessage(secondaryJob);
+  await db.run(sql`
+    INSERT INTO "llm_jobs" (id, round_id, pair_id, llm_config_id, prompt_version, model, prompt_template)
+    SELECT ${secondaryJob.id}, ${secondaryJob.roundId}, ${secondaryJob.pairId},
+      ${secondaryJob.llmConfigId}, ${secondaryJob.promptVersion},
+      ${secondaryJob.model}, ${secondaryJob.promptTemplate}
+    WHERE EXISTS (
+      SELECT 1 FROM "llm_jobs" AS "primary_job"
+      INNER JOIN "pairs" ON "pairs"."id" = "primary_job"."pair_id"
+      WHERE "primary_job"."id" = ${job.id}
+        AND "primary_job"."round_id" = ${job.roundId}
+        AND "primary_job"."llm_config_id" = ${job.llmConfigId}
+        AND "primary_job"."status" = 'pending'
+        AND "primary_job"."attempts" = ${job.attempts}
+        AND "pairs"."id" = ${job.pairId}
+        AND "pairs"."human_votes_required" = 0
+    )
+    ON CONFLICT DO NOTHING
+  `);
+  const convergedJobs = await db
+    .select()
+    .from(llmJobs)
+    .where(
+      and(
+        eq(llmJobs.roundId, job.roundId),
+        eq(llmJobs.pairId, job.pairId),
+        eq(llmJobs.llmConfigId, secondaryConfig.id),
+      ),
+    )
+    .limit(1);
+  existingJob = convergedJobs[0];
+  // Fallback may have won between the ownership read and conditional INSERT.
+  if (!existingJob) return;
+  if (existingJob.status === "pending") {
+    await sendSecondaryMessage(existingJob);
+  }
   await db
     .update(llmCascadeRoutings)
-    .set({ secondaryJobId: secondaryJob.id })
+    .set({ secondaryJobId: existingJob.id })
     .where(eq(llmCascadeRoutings.pairId, job.pairId));
 }
