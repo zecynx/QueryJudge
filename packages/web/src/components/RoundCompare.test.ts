@@ -44,6 +44,9 @@ function mockApi() {
     if (path === "/api/rounds/r1/compare/r2?k=10") {
       return Promise.resolve(COMPARE);
     }
+    if (path === "/api/rounds/r1/compare/r2?k=5") {
+      return Promise.resolve({ ...COMPARE, k: 5 });
+    }
     return Promise.reject(new Error(`unexpected api call: ${path}`));
   });
 }
@@ -63,6 +66,22 @@ async function mountCompare() {
   app.use(ElementPlus);
   app.mount(el);
   return el;
+}
+
+async function chooseOption(wrapperSelector: string, label: string): Promise<void> {
+  document
+    .querySelector<HTMLElement>(wrapperSelector)
+    ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await vi.waitFor(() => {
+    const option = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")].find(
+      (item) => item.textContent?.trim() === label,
+    );
+    expect(option, `option "${label}" should render`).toBeDefined();
+  });
+  const option = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")].find(
+    (item) => item.textContent?.trim() === label,
+  );
+  option!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 }
 
 beforeEach(() => {
@@ -98,5 +117,99 @@ describe("round compare panel", () => {
       expect(overall!.textContent).toContain("0.9000");
       expect(overall!.textContent).toContain("0.8000");
     });
+  });
+
+  it("shows the empty state when the project has no sibling rounds", async () => {
+    apiMock.mockResolvedValue({
+      rounds: [{ id: "r1", name: "第 1 轮", status: "done" }],
+    });
+    await mountCompare();
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("本项目暂无其他轮次可对比"),
+    );
+    expect(document.querySelector(".empty-state")).not.toBeNull();
+  });
+
+  it("shows the sibling-round load error and retries", async () => {
+    let calls = 0;
+    apiMock.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("offline"));
+      return Promise.resolve({
+        rounds: [
+          { id: "r1", name: "第 1 轮", status: "done" },
+          { id: "r2", name: "第 2 轮", status: "done" },
+        ],
+      });
+    });
+    await mountCompare();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("轮次列表加载失败"));
+
+    const retry = document.body.querySelector<HTMLButtonElement>(".error-state button");
+    expect(retry, "error state should offer retry").not.toBeNull();
+    retry!.click();
+
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(document.querySelector(".compare-select")).not.toBeNull());
+    expect(document.body.textContent).not.toContain("轮次列表加载失败");
+  });
+
+  it("reloads the comparison when the k selector changes", async () => {
+    mockApi();
+    await mountCompare();
+
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/rounds"));
+    await chooseOption(".compare-select .el-select__wrapper", "第 2 轮 · 已完成");
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1/compare/r2?k=10"),
+    );
+
+    await chooseOption(".compare-k-select .el-select__wrapper", "5");
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1/compare/r2?k=5"),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("NDCG@5"));
+  });
+
+  it("opens the judgment drilldown from a comparison row", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/p1/rounds") {
+        return Promise.resolve({
+          rounds: [
+            { id: "r1", name: "第 1 轮", status: "done" },
+            { id: "r2", name: "第 2 轮", status: "done" },
+          ],
+        });
+      }
+      if (path === "/api/rounds/r1/compare/r2?k=10") return Promise.resolve(COMPARE);
+      if (path === "/api/rounds/r1/queries/q1/judgments") {
+        return Promise.resolve({
+          query: { id: "q1", text: "咖啡机", category: null, query_type: null, frequency: null },
+          pairs: [],
+        });
+      }
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    await mountCompare();
+
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/rounds"));
+    await chooseOption(".compare-select .el-select__wrapper", "第 2 轮 · 已完成");
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1/compare/r2?k=10"),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("咖啡机"));
+
+    const drill = [...document.querySelectorAll<HTMLButtonElement>(".data-table .el-table__row button")].find(
+      (button) => button.textContent?.trim() === "A 轮明细",
+    );
+    expect(drill, "row drill action should render").not.toBeNull();
+    drill!.click();
+
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1/queries/q1/judgments"),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("判定钻取"));
   });
 });

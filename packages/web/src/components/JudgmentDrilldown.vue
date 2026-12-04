@@ -3,6 +3,7 @@ import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
+import { AppSelect, AppTag, ErrorState } from "../ui";
 
 const { t, te } = useI18n();
 
@@ -82,10 +83,10 @@ function finalSourceLabel(source: DrillPair["final_source"]): string {
   return t("page.roundDetail.drill.finalSource.reused");
 }
 
-function finalSourceType(source: DrillPair["final_source"]): "success" | "warning" | "info" {
+function finalSourceTone(source: DrillPair["final_source"]): "success" | "warning" | "neutral" {
   if (source === "human_agreed") return "success";
   if (source === "arbitration") return "warning";
-  return "info";
+  return "neutral";
 }
 
 function judgmentSourceLabel(source: string): string {
@@ -137,29 +138,22 @@ watch(
   >
     <template #header>
       <span class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
-      <el-select
+      <AppSelect
         v-if="rounds && rounds.length > 0"
         :model-value="roundId"
+        :options="rounds.map((round) => ({ value: round.id, label: round.name }))"
         class="drill-round-switch"
-        @change="(id: string) => emit('switchRound', id)"
-      >
-        <el-option v-for="round in rounds" :key="round.id" :label="round.name" :value="round.id" />
-      </el-select>
+        @update:model-value="(id) => emit('switchRound', String(id))"
+      />
       <span v-else class="drill-round-name">{{ roundName }}</span>
     </template>
 
     <div v-loading="loading" class="drill-body">
-      <el-alert
+      <ErrorState
         v-if="loadError"
-        type="error"
         :title="loadError"
-        show-icon
-        :closable="false"
-      >
-        <template #extra>
-          <el-button size="small" @click="load">{{ t("page.roundDetail.drill.retry") }}</el-button>
-        </template>
-      </el-alert>
+        @retry="load"
+      />
 
       <template v-if="!loadError && data">
         <div class="drill-query-head">
@@ -208,16 +202,16 @@ watch(
                       })
                     }}
                   </span>
-                  <el-tag
-                    :type="row.resample.overturned ? 'warning' : 'info'"
-                    size="small"
+                  <AppTag
+                    :tone="row.resample.overturned ? 'warning' : 'neutral'"
+                    size="sm"
                   >
                     {{
                       row.resample.overturned
                         ? t("page.roundDetail.drill.overturned")
                         : t("page.roundDetail.drill.notOverturned")
                     }}
-                  </el-tag>
+                  </AppTag>
                 </div>
               </div>
             </template>
@@ -240,13 +234,13 @@ watch(
             <template #default="{ row }">
               <template v-if="row.final_grade !== null">
                 <span class="final-grade">{{ gradeLabel(row.final_grade) }}</span>
-                <el-tag :type="finalSourceType(row.final_source)" size="small" class="final-tag">
+                <AppTag :tone="finalSourceTone(row.final_source)" size="sm" class="final-tag">
                   {{ finalSourceLabel(row.final_source) }}
-                </el-tag>
+                </AppTag>
               </template>
-              <el-tag v-else type="info" size="small">
+              <AppTag v-else tone="neutral" size="sm">
                 {{ t("page.roundDetail.drill.notFinalized") }}
-              </el-tag>
+              </AppTag>
             </template>
           </el-table-column>
           <template #empty>{{ t("page.roundDetail.drill.empty") }}</template>
@@ -264,7 +258,7 @@ watch(
 }
 .drill-round-name {
   font-size: 13px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .drill-round-switch {
   width: 200px;
@@ -285,7 +279,7 @@ watch(
   gap: 16px;
   flex-wrap: wrap;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .pair-detail {
   padding: 8px 12px;
@@ -293,7 +287,7 @@ watch(
 .pair-detail-title {
   display: block;
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
   margin-bottom: 8px;
 }
 .judgments-table {
@@ -320,7 +314,7 @@ watch(
 }
 .product-meta {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-faint);
 }
 .final-grade {
   margin-right: 8px;

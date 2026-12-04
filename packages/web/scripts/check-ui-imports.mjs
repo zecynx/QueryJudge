@@ -15,17 +15,16 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Files the plan permits to keep direct Element Plus usage until P2/P3. */
+/** Files the plan permits to keep direct Element Plus usage until P2/P3.
+ * P2-7 closed the embedded panels except the two tables that still need
+ * Element Plus internals: InvalidationQueue (selection + expandable snapshot
+ * diff) and JudgmentDrilldown (expandable judgment rows). */
 const STAGED_ALLOWLIST = new Set([
   "src/components/AppLayout.vue",
   "src/components/GradingPanel.vue",
   "src/components/InvalidationQueue.vue",
   "src/components/JudgmentDrilldown.vue",
-  "src/components/QcPanel.vue",
-  "src/components/RoundCompare.vue",
   "src/components/RoundCreateWizard.vue",
-  "src/components/RoundReport.vue",
-  "src/components/RoutingReportCard.vue",
   "src/pages/ArbitrationPage.vue",
   "src/pages/ForbiddenPage.vue",
   "src/pages/LandingPage.vue",

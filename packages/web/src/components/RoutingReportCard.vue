@@ -4,6 +4,14 @@ import { useI18n } from "vue-i18n";
 
 import { ApiError, api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppAlert,
+  AppButton,
+  AppSkeleton,
+  ErrorState,
+  MetricTile,
+  SectionHeader,
+} from "../ui";
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -102,69 +110,52 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card v-if="canManage && !hidden" v-loading="loading" class="routing-card">
-    <div class="routing-header">
-      <h2 class="routing-title">{{ t("page.roundDetail.routing.title") }}</h2>
-      <el-button size="small" text type="primary" :loading="loading" @click="load">
-        {{ t("page.roundDetail.routing.refresh") }}
-      </el-button>
-    </div>
-
-    <el-alert
-      v-if="loadError"
-      type="error"
-      :title="loadError"
-      class="routing-error"
-      show-icon
-      :closable="false"
-    >
-      <template #extra>
-        <el-button size="small" @click="load">{{ t("page.roundDetail.routing.retry") }}</el-button>
+  <section v-if="canManage && !hidden" class="routing-card">
+    <SectionHeader :title="t('page.roundDetail.routing.title')">
+      <template #actions>
+        <AppButton variant="ghost" size="sm" :loading="loading" @click="load">
+          {{ t("page.roundDetail.routing.refresh") }}
+        </AppButton>
       </template>
-    </el-alert>
+    </SectionHeader>
 
-    <template v-if="!loadError && report">
+    <AppSkeleton v-if="loading && !report" :rows="3" />
+    <ErrorState v-else-if="loadError" :title="loadError" @retry="load" />
+
+    <template v-else-if="report">
       <div class="routing-metrics">
-        <div class="routing-metric">
-          <span class="routing-metric-label">{{ t("page.roundDetail.routing.triggerRate") }}</span>
-          <span class="routing-metric-value">{{ formatPercent(triggerRate) }}</span>
-          <span class="routing-metric-sub">
-            {{
-              t("page.roundDetail.routing.triggerRateDetail", {
-                escalated: report.escalated,
-                total: report.total_pairs,
-              })
-            }}
-          </span>
-        </div>
-        <div class="routing-metric">
-          <span class="routing-metric-label">{{ t("page.roundDetail.routing.secondVoteAgreement") }}</span>
-          <span class="routing-metric-value">
-            {{ formatPercent(report.second_vote_agreement_rate) }}
-          </span>
-        </div>
-        <div class="routing-metric">
-          <span class="routing-metric-label">{{ t("page.roundDetail.routing.auditDisagreement") }}</span>
-          <span class="routing-metric-value">
-            {{ formatPercent(report.audit_disagreement_rate) }}
-          </span>
-        </div>
-        <div class="routing-metric">
-          <span class="routing-metric-label">{{ t("page.roundDetail.routing.tokenSavings") }}</span>
-          <span class="routing-metric-value">{{ formatPercent(report.token_savings) }}</span>
-          <span class="routing-metric-sub">
-            {{
-              t("page.roundDetail.routing.tokenSavingsDetail", {
-                single: report.single_vote,
-                total: report.total_pairs,
-              })
-            }}
-          </span>
-        </div>
+        <MetricTile
+          :label="t('page.roundDetail.routing.triggerRate')"
+          :value="formatPercent(triggerRate)"
+          :hint="
+            t('page.roundDetail.routing.triggerRateDetail', {
+              escalated: report.escalated,
+              total: report.total_pairs,
+            })
+          "
+        />
+        <MetricTile
+          :label="t('page.roundDetail.routing.secondVoteAgreement')"
+          :value="formatPercent(report.second_vote_agreement_rate)"
+        />
+        <MetricTile
+          :label="t('page.roundDetail.routing.auditDisagreement')"
+          :value="formatPercent(report.audit_disagreement_rate)"
+        />
+        <MetricTile
+          :label="t('page.roundDetail.routing.tokenSavings')"
+          :value="formatPercent(report.token_savings)"
+          :hint="
+            t('page.roundDetail.routing.tokenSavingsDetail', {
+              single: report.single_vote,
+              total: report.total_pairs,
+            })
+          "
+        />
       </div>
 
       <div class="routing-triggers">
-        <span class="routing-section-title">{{ t("page.roundDetail.routing.triggerTitle") }}</span>
+        <h3 class="routing-section-title">{{ t("page.roundDetail.routing.triggerTitle") }}</h3>
         <div class="routing-trigger-list">
           <div v-for="item in triggerItems" :key="item.key" class="routing-trigger">
             <span class="routing-trigger-label">
@@ -177,14 +168,14 @@ onMounted(() => {
       </div>
 
       <div class="routing-votes">
-        <span class="routing-section-title">{{ t("page.roundDetail.routing.voteTitle") }}</span>
+        <h3 class="routing-section-title">{{ t("page.roundDetail.routing.voteTitle") }}</h3>
         <div class="routing-vote-list">
           <span>{{ t("page.roundDetail.routing.singleVote", { count: report.single_vote }) }}</span>
           <span>{{ t("page.roundDetail.routing.twoVote", { count: report.two_vote }) }}</span>
         </div>
       </div>
 
-      <el-alert
+      <AppAlert
         v-if="report.secondary_unavailable > 0"
         type="warning"
         :title="
@@ -193,67 +184,45 @@ onMounted(() => {
           })
         "
         class="routing-note"
-        show-icon
         :closable="false"
       />
     </template>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
 .routing-card {
-  margin-top: 16px;
-}
-.routing-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.routing-title {
-  margin: 0;
-  font-size: 16px;
-}
-.routing-error {
-  margin-bottom: 12px;
-}
-.routing-metrics {
-  display: flex;
-  gap: 32px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.routing-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-4);
+  min-width: 0;
+  margin-top: var(--space-4);
 }
-.routing-metric-label {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-.routing-metric-value {
-  font-size: 20px;
-  font-weight: 600;
-}
-.routing-metric-sub {
-  font-size: 12px;
-  color: var(--text-faint);
+.routing-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
 }
 .routing-triggers {
-  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
 .routing-section-title {
-  display: block;
-  font-size: 13px;
-  color: var(--text-faint);
-  margin-bottom: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-transform: uppercase;
 }
 .routing-trigger-list {
   display: flex;
-  gap: 32px;
   flex-wrap: wrap;
+  gap: var(--space-2) var(--space-8);
 }
 .routing-trigger {
   display: flex;
@@ -261,27 +230,31 @@ onMounted(() => {
   gap: 6px;
 }
 .routing-trigger-label {
-  font-size: 13px;
   color: var(--text-muted);
+  font-size: 13px;
 }
 .routing-trigger-value {
+  font-family: var(--font-mono);
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .routing-trigger-share {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: 12px;
 }
 .routing-votes {
-  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 .routing-vote-list {
   display: flex;
-  gap: 24px;
-  font-size: 13px;
+  gap: var(--space-6);
   color: var(--text-muted);
+  font-size: 13px;
 }
 .routing-note {
-  margin-top: 16px;
+  margin-top: var(--space-1);
 }
 </style>

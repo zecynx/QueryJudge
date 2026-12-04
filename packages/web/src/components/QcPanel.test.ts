@@ -23,7 +23,7 @@ import QcPanel from "./QcPanel.vue";
 
 const apiMock = vi.mocked(api);
 
-function mountPanel() {
+function mountPanel(onResampled?: () => void, status = "rating"): HTMLElement {
   const pinia = createPinia();
   setActivePinia(pinia);
   const auth = useAuthStore();
@@ -37,12 +37,14 @@ function mountPanel() {
   document.body.appendChild(el);
   const app = createApp(QcPanel as Component, {
     roundId: "round-1",
-    status: "rating",
+    status,
+    onResampled,
   });
   app.use(pinia);
   app.use(i18n);
   app.use(ElementPlus);
   app.mount(el);
+  return el;
 }
 
 beforeEach(() => {
@@ -96,5 +98,77 @@ describe("QcPanel LLM breaker events", () => {
     expect(document.body.textContent).toContain("config-suspend");
     expect(document.body.textContent).toContain("最近窗口翻案 1 / 3 票");
     expect(document.body.textContent).toContain("最近窗口翻案 4 / 5 票");
+  });
+});
+
+const QC = {
+  totalJudged: 4,
+  agreed: 3,
+  agreementRate: 0.75,
+  kappa: 0.62,
+  kappaThresholdBreached: false,
+  golden: { served: 4, correct: 3, accuracy: 0.75 },
+  suspendedRaters: [],
+  alerts: [],
+  llmBreakerEvents: [],
+};
+
+describe("QcPanel load and resample actions", () => {
+  it("shows the load error and retries", async () => {
+    let calls = 0;
+    apiMock.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("offline"));
+      return Promise.resolve(QC);
+    });
+    const el = mountPanel();
+
+    await vi.waitFor(() => expect(el.textContent).toContain("质量数据加载失败"));
+
+    const retry = el.querySelector<HTMLButtonElement>(".error-state button");
+    expect(retry, "error state should offer retry").not.toBeNull();
+    retry!.click();
+
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(el.textContent).toContain("双评一致率"));
+    expect(el.textContent).toContain("75.0%");
+    expect(el.textContent).not.toContain("质量数据加载失败");
+  });
+
+  it("confirms a resample through the dialog and reports the result", async () => {
+    const onResampled = vi.fn();
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/rounds/round-1/qc") return Promise.resolve(QC);
+      if (path === "/api/rounds/round-1/resample") {
+        return Promise.resolve({ sampled: 3, skipped: 1 });
+      }
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    const el = mountPanel(onResampled, "done");
+
+    await vi.waitFor(() => expect(el.textContent).toContain("发起抽样重评"));
+
+    const open = [...el.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.trim() === "发起抽样重评",
+    );
+    expect(open, "resample trigger should render for a done round").not.toBeNull();
+    open!.click();
+
+    await vi.waitFor(() => expect(document.querySelector(".app-dialog")).not.toBeNull());
+    expect(document.body.textContent).toContain("将按项目配置的抽样比例");
+
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>(".app-dialog button")].find(
+      (button) => button.textContent?.trim() === "确认发起",
+    );
+    expect(confirm, "dialog should offer a confirm action").not.toBeNull();
+    confirm!.click();
+
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/rounds/round-1/resample", { method: "POST" }),
+    );
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain("抽样重评已发起：抽取 3 对，跳过 1 对"),
+    );
+    expect(onResampled).toHaveBeenCalledTimes(1);
   });
 });

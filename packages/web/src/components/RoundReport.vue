@@ -4,6 +4,16 @@ import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppAlert,
+  AppButton,
+  AppSkeleton,
+  AppSelect,
+  DataTable,
+  ErrorState,
+  MetricTile,
+  SectionHeader,
+} from "../ui";
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -89,6 +99,35 @@ function drillRows(buckets: Record<string, MetricBucket>): DrillRow[] {
 const categoryRows = computed(() => (report.value ? drillRows(report.value.by_category) : []));
 const queryTypeRows = computed(() => (report.value ? drillRows(report.value.by_query_type) : []));
 
+const categoryTableRows = computed(
+  () => categoryRows.value as unknown as Record<string, unknown>[],
+);
+const queryTypeTableRows = computed(
+  () => queryTypeRows.value as unknown as Record<string, unknown>[],
+);
+
+const kOptions = computed(() =>
+  (report.value?.ks ?? []).map((k) => ({ value: String(k), label: String(k) })),
+);
+const gainOptions = computed(() => [
+  { value: "exp", label: t("page.roundDetail.report.gainExp") },
+  { value: "linear", label: t("page.roundDetail.report.gainLinear") },
+]);
+const weightOptions = computed(() => [
+  { value: "frequency", label: t("page.roundDetail.report.weightFrequency") },
+  { value: "none", label: t("page.roundDetail.report.weightNone") },
+]);
+
+const drillColumns = computed(() => [
+  { key: "name", label: t("page.roundDetail.report.colName"), minWidth: 200 },
+  { key: "queries", label: t("page.roundDetail.report.colQueries"), width: 120 },
+  {
+    key: "ndcg",
+    label: t("page.roundDetail.report.colNdcg", { k: selectedK.value }),
+    width: 140,
+  },
+]);
+
 interface CoverageSegment {
   key: "reused" | "human_agreed" | "human_llm" | "llm" | "arbitration";
   count: number;
@@ -115,6 +154,26 @@ function formatValue(value: number | null | undefined): string {
 function overallValue(metric: "ndcg" | "precision" | "mrr"): number | null {
   if (!report.value || selectedK.value === null) return null;
   return report.value.overall[metric][String(selectedK.value)] ?? null;
+}
+
+function onKChange(value: string | string[]): void {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const next = Number(raw);
+  if (Number.isFinite(next)) selectedK.value = next;
+}
+
+function onGainChange(value: string | string[]): void {
+  const next = Array.isArray(value) ? value[0] : value;
+  if (next !== "exp" && next !== "linear") return;
+  gain.value = next;
+  onParamsChange();
+}
+
+function onWeightChange(value: string | string[]): void {
+  const next = Array.isArray(value) ? value[0] : value;
+  if (next !== "frequency" && next !== "none") return;
+  weight.value = next;
+  onParamsChange();
 }
 
 async function load(): Promise<void> {
@@ -155,29 +214,20 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card v-if="canManage" v-loading="loading" class="report-panel">
-    <div class="report-header">
-      <h2 class="report-title">{{ t("page.roundDetail.report.title") }}</h2>
-      <el-button size="small" text type="primary" :loading="loading" @click="load">
-        {{ t("page.roundDetail.report.refresh") }}
-      </el-button>
-    </div>
-
-    <el-alert
-      v-if="loadError"
-      type="error"
-      :title="loadError"
-      class="report-error"
-      show-icon
-      :closable="false"
-    >
-      <template #extra>
-        <el-button size="small" @click="load">{{ t("page.roundDetail.report.retry") }}</el-button>
+  <section v-if="canManage" class="report-panel">
+    <SectionHeader :title="t('page.roundDetail.report.title')">
+      <template #actions>
+        <AppButton variant="ghost" size="sm" :loading="loading" @click="load">
+          {{ t("page.roundDetail.report.refresh") }}
+        </AppButton>
       </template>
-    </el-alert>
+    </SectionHeader>
 
-    <template v-if="!loadError && report">
-      <el-alert
+    <AppSkeleton v-if="loading && !report" :rows="4" />
+    <ErrorState v-else-if="loadError" :title="loadError" @retry="load" />
+
+    <template v-else-if="report">
+      <AppAlert
         v-if="isPartial"
         type="info"
         :title="
@@ -187,50 +237,56 @@ onMounted(() => {
           })
         "
         class="report-partial"
-        show-icon
         :closable="false"
       />
 
       <div class="report-controls">
         <div class="report-control">
           <span class="report-control-label">{{ t("page.roundDetail.report.kLabel") }}</span>
-          <el-radio-group v-model="selectedK" size="small">
-            <el-radio-button v-for="k in report.ks" :key="k" :value="k">{{ k }}</el-radio-button>
-          </el-radio-group>
+          <AppSelect
+            :model-value="selectedK === null ? '' : String(selectedK)"
+            :options="kOptions"
+            class="report-select report-select--k"
+            @update:model-value="onKChange"
+          />
         </div>
         <div class="report-control">
           <span class="report-control-label">{{ t("page.roundDetail.report.gainLabel") }}</span>
-          <el-radio-group v-model="gain" size="small" @change="onParamsChange">
-            <el-radio-button value="exp">{{ t("page.roundDetail.report.gainExp") }}</el-radio-button>
-            <el-radio-button value="linear">{{ t("page.roundDetail.report.gainLinear") }}</el-radio-button>
-          </el-radio-group>
+          <AppSelect
+            :model-value="gain"
+            :options="gainOptions"
+            class="report-select report-select--gain"
+            @update:model-value="onGainChange"
+          />
         </div>
         <div class="report-control">
           <span class="report-control-label">{{ t("page.roundDetail.report.weightLabel") }}</span>
-          <el-radio-group v-model="weight" size="small" @change="onParamsChange">
-            <el-radio-button value="frequency">{{ t("page.roundDetail.report.weightFrequency") }}</el-radio-button>
-            <el-radio-button value="none">{{ t("page.roundDetail.report.weightNone") }}</el-radio-button>
-          </el-radio-group>
+          <AppSelect
+            :model-value="weight"
+            :options="weightOptions"
+            class="report-select report-select--weight"
+            @update:model-value="onWeightChange"
+          />
         </div>
       </div>
 
       <div class="report-metrics">
-        <div class="report-metric">
-          <span class="report-metric-label">NDCG@{{ selectedK }}</span>
-          <span class="report-metric-value">{{ formatValue(overallValue("ndcg")) }}</span>
-        </div>
-        <div class="report-metric">
-          <span class="report-metric-label">Precision@{{ selectedK }}</span>
-          <span class="report-metric-value">{{ formatValue(overallValue("precision")) }}</span>
-        </div>
-        <div class="report-metric">
-          <span class="report-metric-label">MRR@{{ selectedK }}</span>
-          <span class="report-metric-value">{{ formatValue(overallValue("mrr")) }}</span>
-        </div>
+        <MetricTile
+          :label="`NDCG@${selectedK}`"
+          :value="formatValue(overallValue('ndcg'))"
+        />
+        <MetricTile
+          :label="`Precision@${selectedK}`"
+          :value="formatValue(overallValue('precision'))"
+        />
+        <MetricTile
+          :label="`MRR@${selectedK}`"
+          :value="formatValue(overallValue('mrr'))"
+        />
       </div>
 
       <div class="report-coverage">
-        <span class="report-section-title">{{ t("page.roundDetail.report.coverageTitle") }}</span>
+        <h3 class="report-section-title">{{ t("page.roundDetail.report.coverageTitle") }}</h3>
         <template v-if="coverageSegments.length > 0">
           <div class="coverage-bar">
             <div
@@ -252,159 +308,140 @@ onMounted(() => {
             {{ t("page.roundDetail.report.overturns", { count: report.coverage.resample_overturns }) }}
           </div>
         </template>
-        <span v-else class="report-empty">{{ t("page.roundDetail.report.noData") }}</span>
+        <p v-else class="report-empty">{{ t("page.roundDetail.report.noData") }}</p>
       </div>
 
       <div v-if="categoryRows.length > 0" class="report-drill">
-        <span class="report-section-title">{{ t("page.roundDetail.report.drillCategoryTitle") }}</span>
-        <el-table :data="categoryRows" size="small">
-          <el-table-column prop="name" :label="t('page.roundDetail.report.colName')" min-width="200" />
-          <el-table-column prop="queries" :label="t('page.roundDetail.report.colQueries')" width="120" />
-          <el-table-column :label="t('page.roundDetail.report.colNdcg', { k: selectedK })" width="140">
-            <template #default="{ row }">{{ formatValue(row.ndcg) }}</template>
-          </el-table-column>
-        </el-table>
+        <h3 class="report-section-title">{{ t("page.roundDetail.report.drillCategoryTitle") }}</h3>
+        <DataTable :columns="drillColumns" :rows="categoryTableRows">
+          <template #cell-ndcg="{ row }">
+            {{ formatValue(row.ndcg as number | null) }}
+          </template>
+        </DataTable>
       </div>
 
       <div v-if="queryTypeRows.length > 0" class="report-drill">
-        <span class="report-section-title">{{ t("page.roundDetail.report.drillQueryTypeTitle") }}</span>
-        <el-table :data="queryTypeRows" size="small">
-          <el-table-column prop="name" :label="t('page.roundDetail.report.colName')" min-width="200" />
-          <el-table-column prop="queries" :label="t('page.roundDetail.report.colQueries')" width="120" />
-          <el-table-column :label="t('page.roundDetail.report.colNdcg', { k: selectedK })" width="140">
-            <template #default="{ row }">{{ formatValue(row.ndcg) }}</template>
-          </el-table-column>
-        </el-table>
+        <h3 class="report-section-title">{{ t("page.roundDetail.report.drillQueryTypeTitle") }}</h3>
+        <DataTable :columns="drillColumns" :rows="queryTypeTableRows">
+          <template #cell-ndcg="{ row }">
+            {{ formatValue(row.ndcg as number | null) }}
+          </template>
+        </DataTable>
       </div>
     </template>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
 .report-panel {
-  margin-top: 16px;
-}
-.report-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.report-title {
-  margin: 0;
-  font-size: 16px;
-}
-.report-error {
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  margin-top: var(--space-4);
 }
 .report-partial {
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 .report-controls {
   display: flex;
-  gap: 24px;
   flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 16px;
+  gap: var(--space-4);
 }
 .report-control {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .report-control-label {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: 12px;
+}
+.report-select {
+  width: 140px;
+}
+.report-select--k {
+  width: 88px;
 }
 .report-metrics {
-  display: flex;
-  gap: 32px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.report-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.report-metric-label {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-.report-metric-value {
-  font-size: 20px;
-  font-weight: 600;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
 }
 .report-section-title {
-  display: block;
-  font-size: 13px;
-  color: var(--text-faint);
-  margin-bottom: 8px;
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-transform: uppercase;
 }
 .report-coverage {
-  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
-  margin-bottom: 20px;
 }
 .coverage-bar {
   display: flex;
   height: 14px;
-  border-radius: 4px;
   overflow: hidden;
-  margin-bottom: 8px;
   background: var(--line);
 }
 .coverage-segment {
   height: 100%;
 }
 .coverage-reused {
-  background-color: var(--accent);
+  background-color: var(--line-strong);
 }
 .coverage-human_agreed {
-  background-color: var(--success);
+  background-color: var(--grade-3);
 }
 .coverage-human_llm {
-  background-color: #36cfc9;
+  background-color: var(--grade-2);
 }
 .coverage-llm {
-  background-color: #9254de;
+  background-color: var(--accent);
 }
 .coverage-arbitration {
-  background-color: var(--warning);
+  background-color: var(--grade-1);
 }
 .coverage-legend {
   display: flex;
-  gap: 16px;
   flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
 }
 .coverage-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
   color: var(--text-muted);
+  font-size: 12px;
 }
 .coverage-dot {
+  display: inline-block;
   width: 10px;
   height: 10px;
-  border-radius: 2px;
-  display: inline-block;
 }
 .coverage-overturns {
-  margin-top: 8px;
-  font-size: 12px;
   color: var(--warning);
+  font-size: 12px;
 }
 .report-drill {
-  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
-  margin-bottom: 20px;
 }
 .report-drill:last-child {
   margin-bottom: 0;
 }
 .report-empty {
-  font-size: 13px;
+  margin: 0;
   color: var(--text-faint);
+  font-size: 13px;
 }
 </style>

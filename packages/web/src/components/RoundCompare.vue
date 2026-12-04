@@ -4,6 +4,16 @@ import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppButton,
+  AppSelect,
+  AppSkeleton,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  MetricTile,
+  SectionHeader,
+} from "../ui";
 import JudgmentDrilldown from "./JudgmentDrilldown.vue";
 
 const { t } = useI18n();
@@ -52,6 +62,7 @@ const canManage = computed(() =>
 );
 
 const rounds = ref<RoundOption[]>([]);
+const roundsLoading = ref(false);
 const roundsError = ref("");
 const otherRoundId = ref("");
 const k = ref(10);
@@ -69,17 +80,36 @@ const drillTarget = ref<DrillTarget | null>(null);
 /** Candidates for side B: every sibling round except the one on screen. */
 const otherRounds = computed(() => rounds.value.filter((r) => r.id !== props.roundId));
 
+const roundOptions = computed(() =>
+  otherRounds.value.map((round) => ({
+    value: round.id,
+    label: `${round.name} · ${statusLabel(round.status)}`,
+  })),
+);
+
+const kOptions = [
+  { value: "5", label: "5" },
+  { value: "10", label: "10" },
+  { value: "20", label: "20" },
+];
+
+const compareColumns = computed(() => [
+  { key: "query_text", label: t("page.roundDetail.compare.colQuery"), minWidth: 240 },
+  { key: "a", label: `A · ${compare.value?.a.name ?? ""}`, width: 120 },
+  { key: "b", label: `B · ${compare.value?.b.name ?? ""}`, width: 120 },
+  { key: "delta", label: t("page.roundDetail.compare.colDelta"), width: 130 },
+  { key: "actions", label: t("page.roundDetail.compare.colActions"), width: 200 },
+]);
+
+const compareRows = computed(
+  () => (compare.value?.per_query ?? []) as unknown as Record<string, unknown>[],
+);
+
 function statusLabel(status: string): string {
   if (status === "rating") return t("page.roundDetail.statusRating");
   if (status === "arbitrating") return t("page.roundDetail.statusArbitrating");
   if (status === "done") return t("page.roundDetail.statusDone");
   return t("page.roundDetail.statusDraft");
-}
-
-function statusType(status: string): "info" | "warning" | "success" {
-  if (status === "rating" || status === "arbitrating") return "warning";
-  if (status === "done") return "success";
-  return "info";
 }
 
 function formatValue(value: number | null): string {
@@ -105,12 +135,15 @@ function deltaClass(value: number | null): string {
 }
 
 async function loadRounds(): Promise<void> {
+  roundsLoading.value = true;
   roundsError.value = "";
   try {
     const res = await api<{ rounds: RoundOption[] }>(`/api/projects/${props.projectId}/rounds`);
     rounds.value = res.rounds;
   } catch {
     roundsError.value = t("page.roundDetail.compare.roundsLoadError");
+  } finally {
+    roundsLoading.value = false;
   }
 }
 
@@ -133,7 +166,16 @@ async function loadCompare(): Promise<void> {
   }
 }
 
-function onKChange(): void {
+function onRoundChange(value: string | string[]): void {
+  otherRoundId.value = Array.isArray(value) ? (value[0] ?? "") : value;
+  void loadCompare();
+}
+
+function onKChange(value: string | string[]): void {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const next = Number(raw);
+  if (!Number.isFinite(next)) return;
+  k.value = next;
   if (otherRoundId.value) void loadCompare();
 }
 
@@ -146,6 +188,10 @@ watch(
     if (canManage.value) void loadCompare();
   },
 );
+
+function asPerQueryRow(row: Record<string, unknown>): PerQueryRow {
+  return row as unknown as PerQueryRow;
+}
 
 function openDrill(side: "a" | "b", row: PerQueryRow): void {
   if (!compare.value) return;
@@ -163,81 +209,59 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card v-if="canManage" v-loading="loading" class="compare-panel">
-    <div class="compare-header">
-      <h2 class="compare-title">{{ t("page.roundDetail.compare.title") }}</h2>
-      <div class="compare-controls">
-        <el-select
-          v-model="otherRoundId"
-          :placeholder="t('page.roundDetail.compare.selectPlaceholder')"
-          class="compare-select"
-          clearable
-          @change="loadCompare"
-        >
-          <el-option v-for="round in otherRounds" :key="round.id" :label="round.name" :value="round.id">
-            <span class="option-name">{{ round.name }}</span>
-            <el-tag :type="statusType(round.status)" size="small" class="option-tag">
-              {{ statusLabel(round.status) }}
-            </el-tag>
-          </el-option>
-        </el-select>
-        <div class="compare-control">
-          <span class="compare-control-label">{{ t("page.roundDetail.compare.kLabel") }}</span>
-          <el-radio-group v-model="k" size="small" @change="onKChange">
-            <el-radio-button v-for="option in [5, 10, 20]" :key="option" :value="option">
-              {{ option }}
-            </el-radio-button>
-          </el-radio-group>
-        </div>
+  <section v-if="canManage" class="compare-panel">
+    <SectionHeader :title="t('page.roundDetail.compare.title')" />
+
+    <div class="compare-controls">
+      <AppSelect
+        :model-value="otherRoundId"
+        :options="roundOptions"
+        :placeholder="t('page.roundDetail.compare.selectPlaceholder')"
+        class="compare-select"
+        clearable
+        @update:model-value="onRoundChange"
+      />
+      <div class="compare-control">
+        <span class="compare-control-label">{{ t("page.roundDetail.compare.kLabel") }}</span>
+        <AppSelect
+          :model-value="String(k)"
+          :options="kOptions"
+          class="compare-k-select"
+          @update:model-value="onKChange"
+        />
       </div>
     </div>
 
-    <el-alert
-      v-if="roundsError"
-      type="error"
+    <AppSkeleton v-if="roundsLoading" :rows="2" />
+    <ErrorState
+      v-else-if="roundsError"
       :title="roundsError"
-      class="compare-error"
-      show-icon
-      :closable="false"
-    >
-      <template #extra>
-        <el-button size="small" @click="loadRounds">{{ t("page.roundDetail.compare.retry") }}</el-button>
-      </template>
-    </el-alert>
-
-    <el-alert
+      @retry="loadRounds"
+    />
+    <ErrorState
       v-else-if="loadError"
-      type="error"
       :title="loadError"
-      class="compare-error"
-      show-icon
-      :closable="false"
-    >
-      <template #extra>
-        <el-button size="small" @click="loadCompare">{{ t("page.roundDetail.compare.retry") }}</el-button>
-      </template>
-    </el-alert>
+      @retry="loadCompare"
+    />
+    <EmptyState
+      v-else-if="otherRounds.length === 0"
+      :title="t('page.roundDetail.compare.noOtherRounds')"
+    />
 
-    <span v-else-if="otherRounds.length === 0" class="compare-empty">
-      {{ t("page.roundDetail.compare.noOtherRounds") }}
-    </span>
+    <AppSkeleton v-else-if="loading && !compare" :rows="3" />
 
     <template v-else-if="compare">
       <div class="compare-overall">
-        <div class="overall-card">
-          <span class="overall-name">A · {{ compare.a.name }}</span>
-          <span class="overall-label">
-            {{ t("page.roundDetail.compare.ndcgLabel", { k: compare.k }) }}
-          </span>
-          <span class="overall-value">{{ formatOverall(compare.a.overall_ndcg_at_k) }}</span>
-        </div>
-        <div class="overall-card">
-          <span class="overall-name">B · {{ compare.b.name }}</span>
-          <span class="overall-label">
-            {{ t("page.roundDetail.compare.ndcgLabel", { k: compare.k }) }}
-          </span>
-          <span class="overall-value">{{ formatOverall(compare.b.overall_ndcg_at_k) }}</span>
-        </div>
+        <MetricTile
+          :label="`A · ${compare.a.name}`"
+          :value="formatOverall(compare.a.overall_ndcg_at_k)"
+          :hint="t('page.roundDetail.compare.ndcgLabel', { k: compare.k })"
+        />
+        <MetricTile
+          :label="`B · ${compare.b.name}`"
+          :value="formatOverall(compare.b.overall_ndcg_at_k)"
+          :hint="t('page.roundDetail.compare.ndcgLabel', { k: compare.k })"
+        />
       </div>
 
       <div class="compare-shared">
@@ -249,31 +273,42 @@ onMounted(() => {
         }}
       </div>
 
-      <el-table :data="compare.per_query" size="small">
-        <el-table-column prop="query_text" :label="t('page.roundDetail.compare.colQuery')" min-width="240" />
-        <el-table-column :label="`A · ${compare.a.name}`" width="120">
-          <template #default="{ row }">{{ formatValue(row.a) }}</template>
-        </el-table-column>
-        <el-table-column :label="`B · ${compare.b.name}`" width="120">
-          <template #default="{ row }">{{ formatValue(row.b) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('page.roundDetail.compare.colDelta')" width="130">
-          <template #default="{ row }">
-            <span :class="deltaClass(row.delta)">{{ formatDelta(row.delta) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.roundDetail.compare.colActions')" width="200">
-          <template #default="{ row }">
-            <el-button size="small" text type="primary" :disabled="row.a === null" @click="openDrill('a', row)">
-              {{ t("page.roundDetail.compare.drillA") }}
-            </el-button>
-            <el-button size="small" text type="primary" :disabled="row.b === null" @click="openDrill('b', row)">
-              {{ t("page.roundDetail.compare.drillB") }}
-            </el-button>
-          </template>
-        </el-table-column>
-        <template #empty>{{ t("page.roundDetail.compare.emptyQueries") }}</template>
-      </el-table>
+      <DataTable
+        :columns="compareColumns"
+        :rows="compareRows"
+        :loading="loading"
+        :empty-text="t('page.roundDetail.compare.emptyQueries')"
+      >
+        <template #cell-a="{ row }">
+          {{ formatValue(row.a as number | null) }}
+        </template>
+        <template #cell-b="{ row }">
+          {{ formatValue(row.b as number | null) }}
+        </template>
+        <template #cell-delta="{ row }">
+          <span :class="deltaClass(row.delta as number | null)">
+            {{ formatDelta(row.delta as number | null) }}
+          </span>
+        </template>
+        <template #cell-actions="{ row }">
+          <AppButton
+            variant="ghost"
+            size="sm"
+            :disabled="row.a === null"
+            @click="openDrill('a', asPerQueryRow(row))"
+          >
+            {{ t("page.roundDetail.compare.drillA") }}
+          </AppButton>
+          <AppButton
+            variant="ghost"
+            size="sm"
+            :disabled="row.b === null"
+            @click="openDrill('b', asPerQueryRow(row))"
+          >
+            {{ t("page.roundDetail.compare.drillB") }}
+          </AppButton>
+        </template>
+      </DataTable>
     </template>
 
     <JudgmentDrilldown
@@ -283,99 +318,63 @@ onMounted(() => {
       :round-name="drillTarget.roundName"
       @close="drillTarget = null"
     />
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
 .compare-panel {
-  margin-top: 16px;
-}
-.compare-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.compare-title {
-  margin: 0;
-  font-size: 16px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  margin-top: var(--space-4);
 }
 .compare-controls {
   display: flex;
-  align-items: center;
-  gap: 16px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
 .compare-select {
   width: 260px;
 }
-.option-name {
-  float: left;
-}
-.option-tag {
-  float: right;
-  margin-top: 4px;
+.compare-k-select {
+  width: 88px;
 }
 .compare-control {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .compare-control-label {
+  color: var(--text-faint);
   font-size: 12px;
-  color: #909399;
-}
-.compare-error {
-  margin-bottom: 12px;
-}
-.compare-empty {
-  font-size: 13px;
-  color: #909399;
 }
 .compare-overall {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.overall-card {
-  flex: 1;
-  min-width: 220px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 16px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-}
-.overall-name {
-  font-size: 13px;
-  font-weight: 600;
-}
-.overall-label {
-  font-size: 12px;
-  color: #909399;
-}
-.overall-value {
-  font-size: 20px;
-  font-weight: 600;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
 }
 .compare-shared {
+  color: var(--text-faint);
   font-size: 12px;
-  color: #909399;
-  margin-bottom: 12px;
+  line-height: 1.6;
 }
 .delta-up {
-  color: #67c23a;
+  color: var(--success);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .delta-down {
-  color: #f56c6c;
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .delta-neutral {
-  color: #909399;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -4,6 +4,16 @@ import { useI18n } from "vue-i18n";
 
 import { ApiError, api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppSkeleton,
+  AppTag,
+  ErrorState,
+  MetricTile,
+  SectionHeader,
+} from "../ui";
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -139,66 +149,81 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card v-if="canManage" v-loading="loading" class="qc-panel">
-    <div class="qc-header">
-      <h2 class="qc-title">{{ t("page.roundDetail.qc.title") }}</h2>
-      <el-button size="small" text type="primary" :loading="loading" @click="load">
-        {{ t("page.roundDetail.qc.refresh") }}
-      </el-button>
-    </div>
-
-    <el-alert v-if="loadError" type="error" :title="loadError" class="qc-error" show-icon :closable="false">
-      <template #extra>
-        <el-button size="small" @click="load">{{ t("page.roundDetail.qc.retry") }}</el-button>
+  <section v-if="canManage" class="qc-panel">
+    <SectionHeader :title="t('page.roundDetail.qc.title')">
+      <template #actions>
+        <AppButton variant="ghost" size="sm" :loading="loading" @click="load">
+          {{ t("page.roundDetail.qc.refresh") }}
+        </AppButton>
       </template>
-    </el-alert>
+    </SectionHeader>
 
-    <template v-if="!loadError && report">
+    <AppSkeleton v-if="loading && !report" :rows="4" />
+    <ErrorState v-else-if="loadError" :title="loadError" @retry="load" />
+
+    <template v-else-if="report">
       <div class="qc-metrics">
-        <div class="qc-metric">
-          <span class="qc-metric-label">{{ t("page.roundDetail.qc.agreement") }}</span>
-          <span class="qc-metric-value">
-            {{ report.agreementRate === null ? t("page.roundDetail.qc.noData") : formatPercent(report.agreementRate) }}
-          </span>
-          <span v-if="report.agreementRate !== null" class="qc-metric-sub">
-            {{ t("page.roundDetail.qc.agreementDetail", { agreed: report.agreed, total: report.totalJudged }) }}
-          </span>
-        </div>
-        <div class="qc-metric">
-          <span class="qc-metric-label">{{ t("page.roundDetail.qc.kappa") }}</span>
-          <span class="qc-metric-value" :class="{ breached: report.kappaThresholdBreached }">
-            {{ report.kappa === null ? t("page.roundDetail.qc.kappaInsufficient") : report.kappa.toFixed(2) }}
-          </span>
-          <span v-if="report.kappaThresholdBreached" class="qc-metric-sub breached">
-            {{ t("page.roundDetail.qc.kappaBreached") }}
-          </span>
-        </div>
-        <div class="qc-metric">
-          <span class="qc-metric-label">{{ t("page.roundDetail.qc.golden") }}</span>
-          <span class="qc-metric-value">
-            {{ report.golden.accuracy === null ? t("page.roundDetail.qc.goldenNotServed") : formatPercent(report.golden.accuracy) }}
-          </span>
-          <span v-if="report.golden.accuracy !== null" class="qc-metric-sub">
-            {{ t("page.roundDetail.qc.goldenDetail", { correct: report.golden.correct, served: report.golden.served }) }}
-          </span>
-        </div>
+        <MetricTile
+          :label="t('page.roundDetail.qc.agreement')"
+          :value="
+            report.agreementRate === null
+              ? t('page.roundDetail.qc.noData')
+              : formatPercent(report.agreementRate)
+          "
+          :hint="
+            report.agreementRate !== null
+              ? t('page.roundDetail.qc.agreementDetail', {
+                  agreed: report.agreed,
+                  total: report.totalJudged,
+                })
+              : undefined
+          "
+        />
+        <MetricTile
+          :label="t('page.roundDetail.qc.kappa')"
+          :value="
+            report.kappa === null
+              ? t('page.roundDetail.qc.kappaInsufficient')
+              : report.kappa.toFixed(2)
+          "
+          :hint="report.kappaThresholdBreached ? t('page.roundDetail.qc.kappaBreached') : undefined"
+          :tone="report.kappaThresholdBreached ? 'danger' : 'default'"
+        />
+        <MetricTile
+          :label="t('page.roundDetail.qc.golden')"
+          :value="
+            report.golden.accuracy === null
+              ? t('page.roundDetail.qc.goldenNotServed')
+              : formatPercent(report.golden.accuracy)
+          "
+          :hint="
+            report.golden.accuracy !== null
+              ? t('page.roundDetail.qc.goldenDetail', {
+                  correct: report.golden.correct,
+                  served: report.golden.served,
+                })
+              : undefined
+          "
+        />
       </div>
 
       <div class="qc-breaker">
-        <span class="qc-section-title">{{ t("page.roundDetail.qc.suspendedTitle") }}</span>
+        <h3 class="qc-section-title">{{ t("page.roundDetail.qc.suspendedTitle") }}</h3>
         <div v-if="report.suspendedRaters.length > 0" class="qc-entry-list">
           <div v-for="rater in report.suspendedRaters" :key="rater.user_id" class="qc-entry">
             <span class="qc-entry-name">{{ rater.name }}</span>
-            <el-tag type="danger" size="small">{{ breakerReasonLabel(rater.reason) }}</el-tag>
+            <AppTag tone="danger" size="sm">{{ breakerReasonLabel(rater.reason) }}</AppTag>
           </div>
         </div>
-        <span v-else class="qc-empty">{{ t("page.roundDetail.qc.suspendedEmpty") }}</span>
+        <p v-else class="qc-empty">{{ t("page.roundDetail.qc.suspendedEmpty") }}</p>
 
         <template v-if="alertsOnly.length > 0">
-          <span class="qc-section-title qc-alerts-title">{{ t("page.roundDetail.qc.alertsTitle") }}</span>
+          <h3 class="qc-section-title qc-alerts-title">
+            {{ t("page.roundDetail.qc.alertsTitle") }}
+          </h3>
           <div class="qc-entry-list">
             <div v-for="alert in alertsOnly" :key="alert.user_id" class="qc-entry">
-              <el-tag type="warning" size="small">{{ breakerReasonLabel(alert.reason) }}</el-tag>
+              <AppTag tone="warning" size="sm">{{ breakerReasonLabel(alert.reason) }}</AppTag>
               <span class="qc-entry-user">{{ alert.user_id }}</span>
               <span v-if="alert.at" class="qc-entry-time">{{ formatDate(alert.at) }}</span>
             </div>
@@ -206,20 +231,28 @@ onMounted(() => {
         </template>
 
         <template v-if="report.llmBreakerEvents.length > 0">
-          <span class="qc-section-title qc-alerts-title">{{ t("page.roundDetail.qc.llmBreakerTitle") }}</span>
+          <h3 class="qc-section-title qc-alerts-title">
+            {{ t("page.roundDetail.qc.llmBreakerTitle") }}
+          </h3>
           <div class="qc-entry-list">
             <div v-for="event in report.llmBreakerEvents" :key="event.id" class="qc-entry">
-              <el-tag :type="event.action === 'suspend' ? 'danger' : 'warning'" size="small">
-                {{ t(event.action === "suspend"
-                  ? "page.roundDetail.qc.llmBreakerSuspend"
-                  : "page.roundDetail.qc.llmBreakerAlert") }}
-              </el-tag>
+              <AppTag :tone="event.action === 'suspend' ? 'danger' : 'warning'" size="sm">
+                {{
+                  t(
+                    event.action === "suspend"
+                      ? "page.roundDetail.qc.llmBreakerSuspend"
+                      : "page.roundDetail.qc.llmBreakerAlert",
+                  )
+                }}
+              </AppTag>
               <span class="qc-entry-user">{{ event.config_id }}</span>
               <span v-if="event.overturned !== null && event.total !== null" class="qc-entry-user">
-                {{ t("page.roundDetail.qc.llmBreakerDetail", {
-                  overturned: event.overturned,
-                  total: event.total,
-                }) }}
+                {{
+                  t("page.roundDetail.qc.llmBreakerDetail", {
+                    overturned: event.overturned,
+                    total: event.total,
+                  })
+                }}
               </span>
               <span class="qc-entry-time">{{ formatDate(event.at) }}</span>
             </div>
@@ -228,114 +261,91 @@ onMounted(() => {
       </div>
 
       <div v-if="isDone" class="qc-resample">
-        <el-alert
+        <AppAlert
           v-if="resampleResult"
           type="success"
-          :title="t('page.roundDetail.qc.resampleResult', { sampled: resampleResult.sampled, skipped: resampleResult.skipped })"
+          :title="
+            t('page.roundDetail.qc.resampleResult', {
+              sampled: resampleResult.sampled,
+              skipped: resampleResult.skipped,
+            })
+          "
           class="qc-resample-status"
-          show-icon
           :closable="false"
         />
-        <el-alert
+        <AppAlert
           v-else-if="resampleAlreadyInProgress"
           type="info"
           :title="t('page.roundDetail.qc.resampleInProgress')"
           class="qc-resample-status"
-          show-icon
           :closable="false"
         />
-        <el-alert
+        <AppAlert
           v-if="resampleError"
           type="error"
           :title="resampleError"
           class="qc-resample-status"
-          show-icon
           :closable="false"
         />
-        <el-button type="primary" @click="openResampleDialog">
+        <AppButton variant="primary" @click="openResampleDialog">
           {{ t("page.roundDetail.qc.resample") }}
-        </el-button>
+        </AppButton>
       </div>
     </template>
 
-    <el-dialog
+    <AppDialog
       v-model="resampleDialogVisible"
       :title="t('page.roundDetail.qc.resampleDialogTitle')"
       width="480px"
       :close-on-click-modal="false"
     >
       <p class="resample-hint">{{ t("page.roundDetail.qc.resampleDialogHint") }}</p>
-      <div v-if="resampleDialogError" class="resample-dialog-error">{{ resampleDialogError }}</div>
+      <p v-if="resampleDialogError" class="resample-dialog-error">
+        {{ resampleDialogError }}
+      </p>
       <template #footer>
-        <el-button @click="resampleDialogVisible = false">
+        <AppButton variant="secondary" @click="resampleDialogVisible = false">
           {{ t("page.roundDetail.qc.cancel") }}
-        </el-button>
-        <el-button type="primary" :loading="resampling" @click="confirmResample">
+        </AppButton>
+        <AppButton variant="primary" :loading="resampling" @click="confirmResample">
           {{ t("page.roundDetail.qc.resampleConfirm") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
-  </el-card>
+    </AppDialog>
+  </section>
 </template>
 
 <style scoped>
 .qc-panel {
-  margin-top: 16px;
-}
-.qc-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.qc-title {
-  margin: 0;
-  font-size: 16px;
-}
-.qc-error {
-  margin-bottom: 12px;
-}
-.qc-metrics {
-  display: flex;
-  gap: 32px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.qc-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-4);
+  min-width: 0;
+  margin-top: var(--space-4);
 }
-.qc-metric-label {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-.qc-metric-value {
-  font-size: 20px;
-  font-weight: 600;
-}
-.qc-metric-value.breached {
-  color: var(--danger);
-}
-.qc-metric-sub {
-  font-size: 12px;
-  color: var(--text-faint);
-}
-.qc-metric-sub.breached {
-  color: var(--danger);
+.qc-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
 }
 .qc-breaker {
-  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
 .qc-section-title {
-  display: block;
-  font-size: 13px;
-  color: var(--text-faint);
-  margin-bottom: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-transform: uppercase;
 }
 .qc-alerts-title {
-  margin-top: 12px;
+  margin-top: var(--space-2);
 }
 .qc-entry-list {
   display: flex;
@@ -345,40 +355,41 @@ onMounted(() => {
 .qc-entry {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .qc-entry-name {
   font-size: 13px;
 }
 .qc-entry-user {
-  font-size: 12px;
   color: var(--text-muted);
+  font-size: 12px;
   word-break: break-all;
 }
 .qc-entry-time {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: 12px;
 }
 .qc-empty {
-  font-size: 13px;
+  margin: 0;
   color: var(--text-faint);
+  font-size: 13px;
 }
 .qc-resample {
-  margin-top: 20px;
-  padding-top: 16px;
+  padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
 .qc-resample-status {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .resample-hint {
-  margin: 0 0 12px;
-  font-size: 13px;
+  margin: 0 0 var(--space-3);
   color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 .resample-dialog-error {
-  margin-top: 4px;
-  font-size: 12px;
+  margin: 0;
   color: var(--danger);
+  font-size: 12px;
 }
 </style>

@@ -4,6 +4,16 @@ import { useI18n } from "vue-i18n";
 
 import { ApiError, api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
+import {
+  AppAlert,
+  AppButton,
+  AppDialog,
+  AppTag,
+  AppTextarea,
+  EmptyState,
+  ErrorState,
+  SectionHeader,
+} from "../ui";
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
@@ -174,20 +184,23 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card v-if="canManage" class="invalidation-queue">
-    <div class="queue-header">
-      <h2 class="queue-title">{{ t("page.roundDetail.invalidations.title") }}</h2>
-      <el-button size="small" text type="primary" :loading="loading" @click="load">
-        {{ t("page.roundDetail.invalidations.refresh") }}
-      </el-button>
-    </div>
-
-    <el-alert v-if="loadError" type="error" :title="loadError" class="queue-error" show-icon :closable="false">
-      <template #extra>
-        <el-button size="small" @click="load">{{ t("page.roundDetail.invalidations.retry") }}</el-button>
+  <section v-if="canManage" class="invalidation-queue">
+    <SectionHeader :title="t('page.roundDetail.invalidations.title')">
+      <template #actions>
+        <AppButton variant="ghost" size="sm" :loading="loading" @click="load">
+          {{ t("page.roundDetail.invalidations.refresh") }}
+        </AppButton>
       </template>
-    </el-alert>
-    <el-alert v-if="resolveError" type="error" :title="resolveError" class="queue-error" show-icon :closable="false" />
+    </SectionHeader>
+
+    <ErrorState v-if="loadError" :title="loadError" @retry="load" />
+    <AppAlert
+      v-if="resolveError"
+      type="error"
+      :title="resolveError"
+      class="queue-error"
+      :closable="false"
+    />
 
     <el-table
       v-if="!loadError"
@@ -272,21 +285,21 @@ onMounted(() => {
       <el-table-column :label="t('page.roundDetail.invalidations.colChangedFields')" min-width="160">
         <template #default="{ row }: { row: InvalidationItem }">
           <template v-if="row.changed_fields.length > 0">
-            <el-tag
+            <AppTag
               v-for="field in row.changed_fields"
               :key="field"
-              type="warning"
-              size="small"
+              tone="warning"
+              size="sm"
               class="changed-tag"
             >
               {{ fieldLabel(field) }}
-            </el-tag>
+            </AppTag>
           </template>
           <span v-else>{{ t("page.roundDetail.invalidations.noValue") }}</span>
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="t('page.roundDetail.invalidations.empty')" />
+        <EmptyState :title="t('page.roundDetail.invalidations.empty')" />
       </template>
     </el-table>
 
@@ -294,25 +307,26 @@ onMounted(() => {
       <span class="selected-count">
         {{ t("page.roundDetail.invalidations.selectedCount", { count: selected.length }) }}
       </span>
-      <el-button
-        type="primary"
+      <AppButton
+        variant="primary"
         :disabled="selected.length === 0"
         :loading="resolving"
         @click="onRejudge"
       >
         {{ t("page.roundDetail.invalidations.rejudge") }}
-      </el-button>
-      <el-button
-        type="warning"
+      </AppButton>
+      <AppButton
+        variant="secondary"
+        class="reuse-button"
         :disabled="selected.length === 0"
         :loading="resolving"
         @click="openReuseDialog"
       >
         {{ t("page.roundDetail.invalidations.reuse") }}
-      </el-button>
+      </AppButton>
     </div>
 
-    <el-dialog
+    <AppDialog
       v-model="reasonDialogVisible"
       :title="t('page.roundDetail.invalidations.reasonDialogTitle')"
       width="480px"
@@ -320,48 +334,41 @@ onMounted(() => {
     >
       <p class="reason-hint">{{ t("page.roundDetail.invalidations.reasonDialogHint") }}</p>
       <div class="reason-label">{{ t("page.roundDetail.invalidations.reasonLabel") }}</div>
-      <el-input
+      <AppTextarea
         v-model="reason"
-        type="textarea"
         :rows="3"
         :placeholder="t('page.roundDetail.invalidations.reasonPlaceholder')"
       />
-      <div v-if="reasonError" class="reason-error">{{ reasonError }}</div>
+      <p v-if="reasonError" class="reason-error">{{ reasonError }}</p>
       <template #footer>
-        <el-button @click="reasonDialogVisible = false">
+        <AppButton variant="secondary" @click="reasonDialogVisible = false">
           {{ t("page.roundDetail.invalidations.cancel") }}
-        </el-button>
-        <el-button type="primary" :loading="resolving" @click="confirmReuse">
+        </AppButton>
+        <AppButton variant="primary" :loading="resolving" @click="confirmReuse">
           {{ t("page.roundDetail.invalidations.confirmReuse") }}
-        </el-button>
+        </AppButton>
       </template>
-    </el-dialog>
-  </el-card>
+    </AppDialog>
+  </section>
 </template>
 
 <style scoped>
 .invalidation-queue {
-  margin-top: 16px;
-}
-.queue-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.queue-title {
-  margin: 0;
-  font-size: 16px;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-top: var(--space-4);
 }
 .queue-error {
-  margin-bottom: 12px;
+  margin-bottom: 0;
 }
 .query-text {
   word-break: break-all;
 }
 .product-id {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: 12px;
   word-break: break-all;
 }
 .changed-tag {
@@ -371,13 +378,22 @@ onMounted(() => {
 .queue-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 .selected-count {
-  font-size: 13px;
-  color: var(--text-faint);
   margin-right: auto;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+.reuse-button.reuse-button {
+  --el-button-text-color: var(--warning);
+  --el-button-border-color: var(--warning);
+  --el-button-hover-text-color: var(--warning);
+  --el-button-hover-border-color: var(--warning);
+  --el-button-hover-bg-color: var(--surface-hover);
+  --el-button-active-text-color: var(--warning);
+  --el-button-active-border-color: var(--warning);
 }
 .compare-grid {
   display: grid;
@@ -391,17 +407,14 @@ onMounted(() => {
 .compare-grid-2 {
   grid-template-columns: 64px 1fr;
 }
-.compare-corner {
-  /* empty top-left grid cell */
-}
 .compare-head {
+  color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-muted);
 }
 .compare-label {
-  font-size: 13px;
   color: var(--text-faint);
+  font-size: 13px;
 }
 .compare-value {
   font-size: 13px;
@@ -409,36 +422,35 @@ onMounted(() => {
 }
 .compare-label.changed,
 .compare-value.changed {
-  background: var(--surface-raised);
-  border-radius: 4px;
   padding: 2px 6px;
   margin: -2px -6px;
+  background: var(--surface-raised);
   color: var(--warning);
 }
 .compare-image {
   width: 72px;
   height: 72px;
-  object-fit: contain;
   border: 1px solid var(--line);
-  border-radius: 4px;
   background: var(--surface);
+  object-fit: contain;
 }
 .compare-nohistory {
   color: var(--text-faint);
 }
 .reason-hint {
-  margin: 0 0 12px;
-  font-size: 13px;
+  margin: 0 0 var(--space-3);
   color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 .reason-label {
-  font-size: 13px;
-  color: var(--text-faint);
   margin-bottom: 6px;
+  color: var(--text-faint);
+  font-size: 13px;
 }
 .reason-error {
-  margin-top: 4px;
-  font-size: 12px;
+  margin: var(--space-1) 0 0;
   color: var(--danger);
+  font-size: 12px;
 }
 </style>
