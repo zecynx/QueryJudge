@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit",
     "check:boundary": "node scripts/check-boundary.mjs",
     "check:boundary:test": "node --test scripts/check-boundary.test.mjs",
     "deploy": "wrangler deploy"

@@ -20,8 +20,10 @@ export interface TestDb {
   migrate(): Promise<void>;
 }
 
-export function createTestDb(): TestDb {
-  const d1 = createTestD1();
+/** Wraps a D1 binding in the dialect-neutral database port. A new Drizzle
+ *  instance is created per call so callers can inject proxied bindings (for
+ *  failure injection) without sharing Drizzle state. */
+export function createDatabase(d1: TestD1Database): Database {
   const db = drizzle(d1 as never, { schema }) as DrizzleD1Database<typeof schema>;
 
   const ops: DatabaseOperations = {
@@ -42,9 +44,15 @@ export function createTestDb(): TestDb {
     },
   };
 
+  return attachDatabaseOps(db as unknown as DrizzleDb, ops);
+}
+
+export function createTestDb(): TestDb {
+  const d1 = createTestD1();
+
   return {
     env: { DB: d1 },
-    db: attachDatabaseOps(db as unknown as DrizzleDb, ops),
+    db: createDatabase(d1),
     sql,
     migrate: () => applyD1Migrations(d1, TEST_MIGRATIONS),
   };
