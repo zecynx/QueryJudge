@@ -4,5 +4,6 @@ dist/
 .wrangler/
 *.log
 .dev.vars
+.demo-reset-token
 .superpowers/
 .DS_Store
