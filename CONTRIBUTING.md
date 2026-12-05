@@ -6,6 +6,17 @@
 
 - Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare [wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI（本地开发经 Miniflare 运行 D1/KV/Queues，无需真实 Cloudflare 账号）
+- Docker 可选：仅用于本地构建/验证生产镜像，没有 Docker 也能用文末的部署布局检查覆盖同一路径
+
+包结构：
+
+- `packages/core`：领域模型 + Hono API + Drizzle schema/迁移（平台无关）
+- `packages/worker`：Cloudflare 适配器与入口（D1/KV/Queues/AI）
+- `packages/server`：Node 22 + better-sqlite3 + 进程内队列/调度器的自部署运行时
+- `packages/web`：Vue 3 SPA，构建产物由两个 runtime 静态托管
+- `packages/mcp`：包装 REST API 的 stdio MCP server
+
+Cloudflare 本地开发：
 
 ```bash
 pnpm install
@@ -22,22 +33,66 @@ pnpm --filter web dev
 
 本地密钥放 `packages/worker/.dev.vars`（已 gitignore，模板见 `packages/worker/.dev.vars.example`）。
 
+Node 运行时本地开发（默认读 `packages/core/drizzle` 与 `packages/web/dist`）：
+
+```bash
+pnpm --filter web build
+pnpm --filter @queryjudge/server dev    # http://localhost:3000
+```
+
 ## 测试与构建
 
 - **提交前必须全绿**：
 
   ```bash
-  pnpm -r --workspace-concurrency=1 test              # core 普通 Node vitest + worker miniflare 小套件 + mcp + web vitest
+  pnpm -r --workspace-concurrency=1 test              # core / server 普通 Node vitest + worker miniflare 小套件 + mcp + web vitest
   pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
   pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
   pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
   pnpm --filter worker exec tsc --noEmit              # worker 类型检查
+  pnpm --filter @queryjudge/server exec tsc --noEmit  # server 类型检查
   pnpm --filter worker exec wrangler d1 migrations list queryjudge --local  # 本地迁移清单校验
   pnpm --filter web build                             # 前端构建
+  pnpm --filter @queryjudge/server build              # Node 运行时构建
   ```
 
-- 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件。
-- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，并单独执行 `pnpm --filter web build`。
+- 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件；`packages/server` 覆盖 SQLite/队列/调度器/HTTP 静态托管与 bootstrap 测试。
+- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，单独执行 `pnpm --filter web build`，并用 `docker` job 构建镜像、启动容器验证 `/api/health` 与首页。
+
+Docker 镜像：
+
+```bash
+docker build -t queryjudge .
+docker run -d --name queryjudge -p 3000:3000 \
+  -v queryjudge-data:/data \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+  queryjudge
+```
+
+没有 Docker 时，用同一套部署布局（pnpm deploy → 迁移 + 前端 + `node dist/server.mjs`）验证生产路径：
+
+```bash
+set -euo pipefail
+OUT=$(mktemp -d)
+PID=""
+cleanup() { [ -n "$PID" ] && kill "$PID" 2>/dev/null || true; rm -rf "$OUT"; }
+trap cleanup EXIT
+
+pnpm --filter web build
+pnpm --filter @queryjudge/server build
+pnpm --filter @queryjudge/server deploy --legacy --prod "$OUT"
+cp -R packages/core/drizzle "$OUT/drizzle"
+cp -R packages/web/dist "$OUT/public"
+
+(cd "$OUT" && PORT=3100 DATABASE_PATH="$OUT/data/qj.db" MIGRATIONS_DIR="$OUT/drizzle" \
+  STATIC_DIR="$OUT/public" CREDENTIAL_KEY=$(openssl rand -hex 32) node dist/server.mjs) &
+PID=$!
+for i in $(seq 1 30); do
+  if curl -fsS http://localhost:3100/api/health; then break; fi
+  sleep 1
+done
+curl -fsS http://localhost:3100/ | grep -q '<div id="app">'
+```
 
 ## 数据库迁移
 

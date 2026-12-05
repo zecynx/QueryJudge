@@ -13,7 +13,7 @@
 - 标注员：领题判分、我的记录（领取与提交历史）、参加准入考试、查看查询库与评测轮次；管理员：建轮次、配 LLM/搜索源、仲裁（含 AI 级联待仲裁案例）、AI 级联路由报表、绩效报表（含按人/按轮次的判定明细下钻）、查询结果按轮次浏览、项目管理
 - 演示项目含 5 个轮次：第 4 轮 AI 级联基线（已完结）与第 5 轮 AI 级联回归（待仲裁，运行台焦点）；两个 AI 评分员均已完成校准（κ / ECE / 置信度门禁）
 - 成员管理与销毁性操作（删项目、改配置等）被角色与写守卫拦截；演示数据每日 03:17 (UTC) 自动重置，访客产生的数据随之清除
-- 自部署默认**不含**演示逻辑：`DEMO_MODE` 只存在于 `wrangler.toml` 的 `[env.demo]` 环境块，默认 `wrangler deploy` 的实例没有演示端点、定时重置与写守卫
+- 只有官方 demo 环境启用演示逻辑：Cloudflare 侧的 `DEMO_MODE` 只写在 `wrangler.toml` 的 `[env.demo]` 块，默认 `wrangler deploy` 的实例，以及 Node 自部署（`DEMO_MODE` 默认 `false`），都没有演示端点、定时重置与写守卫
 
 ## 特性矩阵
 
@@ -29,39 +29,77 @@
 | 绩效·审计·导出 | 标注员/仲裁员/LLM 三视角绩效报表 + CSV，全动作审计日志，项目全量导出 |
 | 开放 API token | Bearer 认证继承用户角色，CI/脚本/MCP 的认证底座 |
 
-## 快速开始
+## 快速开始（Docker）
 
-前置：Node.js >= 22.12（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
+前置：Docker。无需 Node、pnpm 或 Cloudflare 账号。
 
 ```bash
-# 1. 安装依赖
-pnpm install
-
-# 2. 创建 Cloudflare 资源（一次性；把输出的 id 回填 packages/worker/wrangler.toml 占位）
-pnpm --filter worker exec wrangler d1 create queryjudge   # → database_id
-pnpm --filter worker exec wrangler kv namespace create SESSIONS     # → id
-pnpm --filter worker exec wrangler queues create search-fetch       # 搜索抓取队列
-pnpm --filter worker exec wrangler queues create llm-annotate       # LLM 标注队列
-
-# 3. 配置密钥（openssl rand -hex 32 生成）
-pnpm --filter worker exec wrangler secret put CREDENTIAL_KEY        # 搜索源/LLM 凭证加密主密钥
-pnpm --filter worker exec wrangler secret put MASTER_KEY            # 预留（后续版本敏感凭证）
-
-# 4. 本地开发：应用本地迁移 + 起两个 dev server
-pnpm --filter worker exec wrangler d1 migrations apply DB --local
-pnpm --filter worker dev    # Worker API → http://localhost:8787（Miniflare 本地 D1/KV/Queues）
-pnpm --filter web dev       # 前端 → http://localhost:5173（/api 代理到 8787）
-
-# 5. 生产部署：应用远程迁移后一条命令部署（产物含前端静态资源）
-pnpm --filter worker exec wrangler d1 migrations apply DB --remote
-pnpm --filter web build && pnpm --filter worker deploy
+docker run -d --name queryjudge -p 3000:3000 \
+  -v queryjudge-data:/data \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+  ghcr.io/<owner>/queryjudge:latest
 ```
 
-本地开发的密钥走 `packages/worker/.dev.vars`（已 gitignore，模板见 `packages/worker/.dev.vars.example`）。
+> **镜像尚未发布到 GHCR（P4 计划）**，现在请从源码本地构建：
+>
+> ```bash
+> docker build -t queryjudge .
+> docker run -d --name queryjudge -p 3000:3000 \
+>   -v queryjudge-data:/data \
+>   -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+>   queryjudge
+> ```
 
-**首个注册用户自动成为租户管理员**；此后公开注册关闭，改为管理员在「成员」页邀请。
+打开 <http://localhost:3000>，**首个注册用户自动成为租户管理员**；此后公开注册关闭，改为管理员在「成员」页邀请。
 
-## 部署指南
+- `/data` 是持久化卷，SQLite 数据库落在 `/data/queryjudge.db`；容器重建不丢数据（升级镜像后重跑 `docker run` 即可）。
+- `CREDENTIAL_KEY` 是搜索源/LLM 凭证的 AES-256-GCM 加密主密钥（32 字节 hex 或 base64，用 `openssl rand -hex 32` 生成）。**不设置时带凭证的写入返回 503 `encryption_not_configured`（fail-closed）**；轮换密钥会使存量密文不可解密，需重新录入各源/各配置凭证。
+- 停止并删除容器：`docker rm -f queryjudge`（数据仍在卷中；要连数据一起删用 `docker volume rm queryjudge-data`）。
+
+## Node 自部署（server）
+
+`packages/server` 是平台无关的 Node 22 运行时：`better-sqlite3` + 进程内队列/调度器 + 静态托管 `packages/web/dist`，与 Cloudflare Worker 共用 `packages/core` 的领域逻辑和迁移。Docker 镜像只是它的打包方式；不用 Docker 也能直接跑。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP 监听端口（`0` 表示由系统分配临时端口） |
+| `HOST` | `0.0.0.0` | 监听地址 |
+| `DATABASE_PATH` | `./data/queryjudge.db` | SQLite 文件路径，父目录自动创建（WAL 模式） |
+| `MIGRATIONS_DIR` | `../core/drizzle` | Drizzle 迁移目录；启动时自动、幂等应用 |
+| `STATIC_DIR` | `../web/dist` | 前端静态资源目录（`pnpm --filter web build` 的产物） |
+| `CREDENTIAL_KEY` | 无 | 搜索源/LLM 凭证加密主密钥；**未设置时带凭证的写入 503 `encryption_not_configured`（fail-closed）** |
+| `MASTER_KEY` | 空 | 预留（后续版本敏感凭证），当前无消费方 |
+| `DEMO_MODE` | `false` | 演示数据播种与每日重置；自部署保持关闭 |
+| `DEMO_RESET_TOKEN` | 无 | 演示重置端点令牌 |
+| `SCORING_CONCURRENCY` | `2` | 进程内 LLM 评分队列并发度（正整数） |
+
+数据库迁移在进程启动时自动执行，无需单独的 migrate 步骤。
+
+### 从源码运行
+
+```bash
+pnpm install
+pnpm --filter web build                 # → packages/web/dist
+pnpm --filter @queryjudge/server build  # → packages/server/dist/server.mjs
+
+CREDENTIAL_KEY=$(openssl rand -hex 32) \
+DATABASE_PATH=./data/queryjudge.db \
+MIGRATIONS_DIR=./packages/core/drizzle \
+STATIC_DIR=./packages/web/dist \
+PORT=3000 node packages/server/dist/server.mjs
+```
+
+开发模式（`tsx watch`；在 `packages/server` 下运行，相对默认路径即指向 `packages/core/drizzle` 与 `packages/web/dist`）：
+
+```bash
+pnpm --filter @queryjudge/server dev    # http://localhost:3000
+```
+
+生产部署建议前置反向代理（TLS、域名与压缩），SQLite 文件放在持久卷上，并定期备份 `/data`。
+
+## 官方 Demo 部署（Cloudflare）
 
 ### Cloudflare 资源清单
 
@@ -115,7 +153,7 @@ pnpm --filter web build && pnpm --filter worker deploy
 
 ### CI/CD
 
-- push / PR：`test` job 串行跑递归测试、core 边界门禁（含 fixture）、core/worker 的 `tsc --noEmit` 与本地迁移清单校验；`build-web` job 单独构建前端（`.github/workflows/ci.yml`）。
+- push / PR：`test` job 串行跑递归测试、core 边界门禁（含 fixture）、core/worker/server 的 `tsc --noEmit` 与本地迁移清单校验；`build-web` job 单独构建前端；`docker` job 构建镜像并起容器做 `/api/health` 与首页健康检查（`.github/workflows/ci.yml`）。
 - 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行同一套测试 / 边界 / 类型 / 迁移校验 → 前端构建 → D1 远程迁移 → `wrangler deploy`；未配置 secrets 时迁移与部署步骤自动跳过。
 
 ```bash
@@ -292,7 +330,7 @@ env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_T
 - **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
 - **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
 - **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
-- **部署**：tag 触发的部署流水线 + 本 README 的自部署指南
+- **部署**：Docker 一行起 / Node 自部署（见上） + Cloudflare tag 触发部署流水线
 
 ### M2 功能清单
 
@@ -400,12 +438,13 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 
 ## 架构总览
 
-Monorepo 分层：`packages/core`（领域模型 + Hono 路由 + schema/迁移，平台无关）、`packages/worker`（Cloudflare 适配器与入口）、`packages/web`（Vue 3 SPA，构建产物由 Worker 托管）、`packages/mcp`（stdio MCP server）。
+Monorepo 分层：`packages/core`（领域模型 + Hono 路由 + schema/迁移，平台无关）、`packages/worker`（Cloudflare 适配器与入口）、`packages/server`（Node 22 + SQLite 自部署运行时）、`packages/web`（Vue 3 SPA，构建产物由两个 runtime 静态托管）、`packages/mcp`（stdio MCP server）。同一套 core 领域逻辑、HTTP 路由与迁移可在 Cloudflare 与 Node 两种 runtime 上运行。
 
 ```
 packages/core    领域模型 + Hono API + Drizzle schema/迁移（不依赖 Cloudflare）
 packages/worker  Cloudflare 适配器：入口、D1 客户端、KV/Queues/AI 绑定
-packages/web     Vue 3 SPA，构建产物由 Worker 静态托管
+packages/server  Node 22 运行时：better-sqlite3、进程内队列/调度器、静态托管
+packages/web     Vue 3 SPA，构建产物由 Cloudflare Worker 或 Node server 静态托管
 packages/mcp     包装 REST API 的 stdio MCP server
 ```
 
@@ -425,13 +464,27 @@ packages/mcp     包装 REST API 的 stdio MCP server
 │                                                                │
 └────────────────────────────────────────────────────────────────┘
 
+┌──────────────────── Node 自部署（packages/server）────────────────────┐
+│                                                                │
+│  @hono/node-server（与 Worker 共用 packages/core 的 Hono 应用） │
+│  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
+│  └── STATIC_DIR    托管 packages/web/dist（Vue 3 SPA）          │
+│       │                                                        │
+│  SQLite (better-sqlite3 + WAL)                                  │
+│       ←── Drizzle ORM，启动自动应用 packages/core/drizzle       │
+│  进程内队列  ←── search-fetch / llm-annotate                    │
+│  调度器      ←── 每小时自愈 + 可选演示数据重置                  │
+│  会话        ←── sessions 表（随机 256-bit token，滑动过期）    │
+│                                                                │
+└────────────────────────────────────────────────────────────────┘
+
 packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
-  构建产物 → packages/web/dist → 由 Worker 静态托管，/api 走同源
+  构建产物 → packages/web/dist → 由 Worker 或 Node server 静态托管，/api 走同源
 ```
 
-- 全栈同源部署：前端 `vite build` 产物由 Worker 的 `[assets]` 托管，无独立静态站点；core 代码经 `@queryjudge/core` workspace 依赖打包进 Worker。
+- 全栈同源部署：前端 `vite build` 产物由 Cloudflare Worker 的 `[assets]` 或 Node server 的 `STATIC_DIR` 托管，无独立静态站点；core 代码经 `@queryjudge/core` workspace 依赖打包进对应 runtime。
 - 多租户行级隔离：所有业务表带 `tenant_id`，请求经中间件强制注入租户条件（自部署默认单租户）。
-- 认证：邮箱 + 密码（argon2id），session 存 KV；首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
+- 认证：邮箱 + 密码（argon2id）；session 在 Cloudflare 侧存 KV、Node 侧存 SQLite `sessions` 表。首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
 
 **状态机简述**：
 
@@ -441,9 +494,9 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 
 ### 技术栈与要求
 
-- Node.js >= 22.12（见 `.nvmrc`），pnpm 10
-- Cloudflare Workers + D1 + KV + Queues + Cron，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
-- Core：Hono + Drizzle ORM + zod（平台无关）；Worker：Cloudflare Workers 适配层（D1/KV/Queues/Cron）；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
+- Node.js >= 22.12（见 `.nvmrc`），pnpm 10；生产自部署可用 Docker（见[快速开始](#快速开始docker)），无需本地 Node
+- 两种 runtime：Cloudflare Workers + D1 + KV + Queues + Cron（[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI），或 Node 22 + better-sqlite3 + 进程内队列/调度器
+- Core：Hono + Drizzle ORM + zod（平台无关）；Worker：Cloudflare Workers 适配层（D1/KV/Queues/Cron）；Server：Node 适配层（better-sqlite3/进程内队列/SQLite session）；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
 
 ## 开发
 
@@ -458,15 +511,20 @@ pnpm --filter worker dev        # http://localhost:8787
 pnpm --filter web dev           # http://localhost:5173
 ```
 
+Node 运行时（`packages/server`）的开发与自部署见 [Node 自部署（server）](#node-自部署server)。
+
 常用命令：
 
 ```bash
-pnpm -r --workspace-concurrency=1 test              # 全部测试（core 普通 Node vitest，mcp / web / worker 各自套件）
+pnpm -r --workspace-concurrency=1 test              # 全部测试（core / server 普通 Node vitest，mcp / web / worker 各自套件）
 pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
 pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
 pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
 pnpm --filter worker exec tsc --noEmit              # worker 类型检查
+pnpm --filter @queryjudge/server exec tsc --noEmit  # server 类型检查
 pnpm --filter web build                             # 前端构建到 packages/web/dist
+pnpm --filter @queryjudge/server build              # Node 运行时构建到 packages/server/dist/server.mjs
+pnpm --filter @queryjudge/server dev                # Node 运行时开发模式（tsx watch）
 pnpm --filter @queryjudge/core exec drizzle-kit generate   # schema 变更后生成迁移到 packages/core/drizzle/
 ```
 
@@ -480,10 +538,12 @@ worker 的 miniflare 测试套件读取 `packages/core/drizzle` 的迁移；`wra
 ```
 packages/core      领域模型 + Hono API + Drizzle schema/迁移 + 普通 Node vitest 测试
 packages/worker    Cloudflare 适配器（入口/D1 客户端/绑定）、wrangler.toml、miniflare 小套件
+packages/server    Node 22 运行时（better-sqlite3/进程内队列/静态托管）+ esbuild 打包
 packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
 packages/mcp       stdio MCP server，包装 REST API
 docs/              设计文档与各里程碑实施计划
-.github/workflows/ CI（test + build-web + tag 触发的 deploy）
+Dockerfile         多阶段构建：前端 + server 打包 → 精简运行时镜像
+.github/workflows/ CI（test + build-web + docker + tag 触发的 deploy）
 ```
 
 ## 已知限制
