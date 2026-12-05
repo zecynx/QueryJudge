@@ -3,8 +3,8 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createSession } from "../src/auth/session";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { createSession } from "@queryjudge/core/auth/session";
+import { createDb, type Database } from "../src/db/client";
 import {
   auditLogs,
   evalRounds,
@@ -22,7 +22,7 @@ import type { Env } from "../src/env";
 import {
   checkLlmBreaker,
   type LlmBreakerConfig,
-} from "../src/judging/breaker";
+} from "@queryjudge/core/judging/breaker";
 
 declare global {
   namespace Cloudflare {
@@ -43,7 +43,7 @@ interface ProjectCtx {
 
 const BASE = "http://example.com";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let tick = 1_700_000_000_000;
 

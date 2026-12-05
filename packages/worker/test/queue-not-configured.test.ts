@@ -7,7 +7,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildServices } from "../src/adapters/cloudflare/services";
-import { createSession } from "../src/auth/session";
+import { createSession } from "@queryjudge/core/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   evalRounds,
@@ -28,7 +28,7 @@ import {
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
-import { queryHash } from "../src/judging/fingerprint";
+import { queryHash } from "@queryjudge/core/judging/fingerprint";
 
 declare global {
   namespace Cloudflare {

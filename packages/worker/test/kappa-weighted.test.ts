@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { cohensKappa, weightedCohensKappa } from "../src/judging/kappa";
+import { cohensKappa, weightedCohensKappa } from "@queryjudge/core/judging/kappa";
 
 describe("weightedCohensKappa", () => {
   it("returns 1 for perfect agreement on mixed grades", () => {

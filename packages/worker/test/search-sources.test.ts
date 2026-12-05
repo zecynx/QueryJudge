@@ -3,14 +3,14 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createSession } from "../src/auth/session";
-import { SEARCH_SOURCE_PRESETS } from "../src/connector/presets";
+import { createSession } from "@queryjudge/core/auth/session";
+import { SEARCH_SOURCE_PRESETS } from "@queryjudge/core/connector/presets";
 import {
   fetchProducts,
   requestTplSchema,
   responseMapSchema,
-} from "../src/connector/rest";
-import { decryptCredential, loadCredentialKey } from "../src/crypto/credentials";
+} from "@queryjudge/core/connector/rest";
+import { decryptCredential, loadCredentialKey } from "@queryjudge/core/crypto/credentials";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   evalRounds,
@@ -21,7 +21,7 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { setSearchFetchImpl } from "../src/routes/search-sources";
+import { setSearchFetchImpl } from "@queryjudge/core/routes/search-sources";
 
 declare global {
   namespace Cloudflare {

@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { computeEce, perGradeAccuracy } from "../src/llm/calibration-metrics";
+import { computeEce, perGradeAccuracy } from "@queryjudge/core/llm/calibration-metrics";
 
 describe("computeEce", () => {
   it("returns ~0 for a perfectly calibrated confidence bucket", () => {

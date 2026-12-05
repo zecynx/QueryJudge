@@ -3,8 +3,8 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createSession } from "../src/auth/session";
-import { encryptCredential } from "../src/crypto/credentials";
+import { createSession } from "@queryjudge/core/auth/session";
+import { encryptCredential } from "@queryjudge/core/crypto/credentials";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   evalRounds,
@@ -27,8 +27,8 @@ import {
   setConsumerFetchImpl,
   type FetchBatch,
   type FetchMessageBody,
-} from "../src/judging/fetch-consumer";
-import { productFingerprint, queryHash } from "../src/judging/fingerprint";
+} from "@queryjudge/core/judging/fetch-consumer";
+import { productFingerprint, queryHash } from "@queryjudge/core/judging/fingerprint";
 import { servicesFor } from "./helpers";
 
 declare global {

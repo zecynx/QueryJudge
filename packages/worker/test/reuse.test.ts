@@ -15,9 +15,9 @@ import {
   tenants,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { finalizePair } from "../src/judging/finalize";
-import { productFingerprint } from "../src/judging/fingerprint";
-import { detectReuse, type ReuseReport } from "../src/judging/reuse";
+import { finalizePair } from "@queryjudge/core/judging/finalize";
+import { productFingerprint } from "@queryjudge/core/judging/fingerprint";
+import { detectReuse, type ReuseReport } from "@queryjudge/core/judging/reuse";
 
 declare global {
   namespace Cloudflare {

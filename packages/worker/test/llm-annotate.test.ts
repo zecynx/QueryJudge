@@ -3,8 +3,8 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createSession } from "../src/auth/session";
-import { encryptCredential } from "../src/crypto/credentials";
+import { createSession } from "@queryjudge/core/auth/session";
+import { encryptCredential } from "@queryjudge/core/crypto/credentials";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   assignments,
@@ -25,18 +25,18 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { queryHash } from "../src/judging/fingerprint";
+import { queryHash } from "@queryjudge/core/judging/fingerprint";
 import {
   handleLlmBatch,
   setLlmFetchImpl,
   type LlmBatch,
   type LlmMessageBody,
-} from "../src/llm/annotate-consumer";
+} from "@queryjudge/core/llm/annotate-consumer";
 import {
   enqueueLlmJobs,
   type CascadeRouting,
-} from "../src/llm/enqueue";
-import type { JobQueue, Services } from "../src/runtime/services";
+} from "@queryjudge/core/llm/enqueue";
+import type { JobQueue, Services } from "@queryjudge/core/runtime/services";
 import { makeQualifiedRater, servicesFor } from "./helpers";
 
 declare global {

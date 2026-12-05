@@ -10,12 +10,12 @@ import {
   tenants,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import type { CascadeRouting } from "../src/llm/enqueue";
+import type { CascadeRouting } from "@queryjudge/core/llm/enqueue";
 import {
   decideCascadeRouting,
   getConfidenceGatePassed,
   hashToUnitInterval,
-} from "../src/llm/routing";
+} from "@queryjudge/core/llm/routing";
 
 declare global {
   namespace Cloudflare {

@@ -14,8 +14,8 @@ import {
   tenants,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { finalizePair } from "../src/judging/finalize";
-import { reasonRequired, validateGrade } from "../src/judging/grading";
+import { finalizePair } from "@queryjudge/core/judging/finalize";
+import { reasonRequired, validateGrade } from "@queryjudge/core/judging/grading";
 
 declare global {
   namespace Cloudflare {

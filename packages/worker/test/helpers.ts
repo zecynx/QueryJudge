@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { buildServices } from "../src/adapters/cloudflare/services";
-import { createSession } from "../src/auth/session";
+import { createSession } from "@queryjudge/core/auth/session";
 import type { DrizzleDb } from "../src/db/client";
 import {
   memberships,
@@ -9,7 +9,7 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import type { Services } from "../src/runtime/services";
+import type { Services } from "@queryjudge/core/runtime/services";
 
 /** Builds the runtime services from a test env, mirroring the Cloudflare
  *  adapter entry. Workers-only binds (queues, AI) are optional and naturally

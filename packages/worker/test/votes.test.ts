@@ -19,7 +19,7 @@ import {
   users,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { resolvePairVotes } from "../src/judging/votes";
+import { resolvePairVotes } from "@queryjudge/core/judging/votes";
 
 declare global {
   namespace Cloudflare {

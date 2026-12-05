@@ -22,7 +22,7 @@ import {
   type MetricOptions,
   type PairGrade,
   type QueryMeta,
-} from "../src/judging/metrics";
+} from "@queryjudge/core/judging/metrics";
 
 declare global {
   namespace Cloudflare {

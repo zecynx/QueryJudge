@@ -22,9 +22,9 @@ import {
   DEMO_QUERY_SET_BENCHMARK_ID,
   DEMO_ROUND_4_ID,
   DEMO_ROUND_5_ID,
-} from "../src/demo/constants";
+} from "@queryjudge/core/demo/constants";
 import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
-import { seedDemoData } from "../src/demo/seed";
+import { seedDemoData } from "@queryjudge/core/demo/seed";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 

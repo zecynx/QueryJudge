@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readSessionWithRenewal } from "../src/auth/session";
-import type { SessionStore } from "../src/runtime/services";
+import { readSessionWithRenewal } from "@queryjudge/core/auth/session";
+import type { SessionStore } from "@queryjudge/core/runtime/services";
 
 function stored(lastRenewedAt: number): string {
   return JSON.stringify({ userId: "u1", tenantId: "t1", lastRenewedAt });

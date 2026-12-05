@@ -14,9 +14,9 @@ import {
   DEMO_RATER_EMAIL,
   DEMO_RATER_USER_ID,
   DEMO_TENANT_ID,
-} from "../src/demo/constants";
-import { DEMO_QUERIES } from "../src/demo/fixtures";
-import { seedDemoBase } from "../src/demo/seed-base";
+} from "@queryjudge/core/demo/constants";
+import { DEMO_QUERIES } from "@queryjudge/core/demo/fixtures";
+import { seedDemoBase } from "@queryjudge/core/demo/seed-base";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 

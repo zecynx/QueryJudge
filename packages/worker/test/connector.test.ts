@@ -9,7 +9,7 @@ import {
   resolvePath,
   responseMapSchema,
   type FetchProductsRequest,
-} from "../src/connector/rest";
+} from "@queryjudge/core/connector/rest";
 
 // ---------------------------------------------------------------------------
 // helpers

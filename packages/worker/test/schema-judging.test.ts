@@ -27,7 +27,7 @@ import {
   tenants,
   users,
 } from "@queryjudge/core/db/schema";
-import { syncRoundStatus } from "../src/judging/round-status";
+import { syncRoundStatus } from "@queryjudge/core/judging/round-status";
 import type { Env } from "../src/env";
 
 declare global {

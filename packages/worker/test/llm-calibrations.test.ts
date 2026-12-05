@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createSession } from "../src/auth/session";
+import { createSession } from "@queryjudge/core/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   goldenTasks,
@@ -18,13 +18,13 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { queryHash } from "../src/judging/fingerprint";
+import { queryHash } from "@queryjudge/core/judging/fingerprint";
 import {
   handleLlmBatch,
   setLlmFetchImpl,
   type LlmBatch,
   type LlmMessageBody,
-} from "../src/llm/annotate-consumer";
+} from "@queryjudge/core/llm/annotate-consumer";
 import { servicesFor } from "./helpers";
 
 declare global {

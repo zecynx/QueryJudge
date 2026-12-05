@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createSession } from "../src/auth/session";
+import { createSession } from "@queryjudge/core/auth/session";
 import { createDb } from "../src/db/client";
 import {
   evalRounds,
@@ -24,9 +24,9 @@ import {
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
-import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
-import { finalizePair } from "../src/judging/finalize";
-import { productFingerprint } from "../src/judging/fingerprint";
+import { setConsumerFetchImpl } from "@queryjudge/core/judging/fetch-consumer";
+import { finalizePair } from "@queryjudge/core/judging/finalize";
+import { productFingerprint } from "@queryjudge/core/judging/fingerprint";
 
 declare global {
   namespace Cloudflare {

@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createSession } from "../src/auth/session";
+import { createSession } from "@queryjudge/core/auth/session";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   arbitrations,
@@ -24,8 +24,8 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { parseQcConfig } from "../src/judging/breaker";
-import { syncRoundStatus } from "../src/judging/round-status";
+import { parseQcConfig } from "@queryjudge/core/judging/breaker";
+import { syncRoundStatus } from "@queryjudge/core/judging/round-status";
 import { qualifyRater } from "./helpers";
 
 declare global {

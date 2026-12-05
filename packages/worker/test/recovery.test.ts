@@ -7,7 +7,7 @@ import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   ASSIGNMENT_TTL_HOURS,
   runHourlyRecovery,
-} from "../src/judging/recovery";
+} from "@queryjudge/core/judging/recovery";
 import worker from "../src/index";
 import {
   assignments,

@@ -5,15 +5,15 @@ import {
   annotateWithWorkersAI,
   LlmError,
   parseAnnotateResponse,
-} from "../src/llm/provider";
+} from "@queryjudge/core/llm/provider";
 import {
   buildAnnotateVars,
   DEFAULT_PROMPT_TEMPLATE,
   gradingDescription,
   renderPrompt,
   type AnnotateContext,
-} from "../src/llm/prompt";
-import type { WorkersAiRunner } from "../src/runtime/services";
+} from "@queryjudge/core/llm/prompt";
+import type { WorkersAiRunner } from "@queryjudge/core/runtime/services";
 
 async function llmErrorFrom(promise: Promise<unknown>): Promise<LlmError> {
   try {

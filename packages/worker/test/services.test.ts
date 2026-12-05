@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { buildServices } from "../src/adapters/cloudflare/services";
 import type { Env } from "../src/env";
-import { createApp } from "../src/runtime/app";
+import { createApp } from "@queryjudge/core/runtime/app";
 
 declare global {
   namespace Cloudflare {

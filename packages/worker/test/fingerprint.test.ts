@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { productFingerprint, queryHash } from "../src/judging/fingerprint";
+import { productFingerprint, queryHash } from "@queryjudge/core/judging/fingerprint";
 
 const FIELDS = ["title", "category", "image_url", "price"];
 

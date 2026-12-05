@@ -2,18 +2,17 @@
 // queue consumers and cron triggers. index.ts only wires these functions to
 // the Workers exports; dispatch policy and binding access stay here.
 
-import { DEMO_RESET_CRON, isDemoMode } from "../../demo/gate";
-import { seedDemoData } from "../../demo/seed";
 import type { Env } from "../../env";
 import {
+  DEMO_RESET_CRON,
   handleFetchBatch,
-  type FetchMessageBody,
-} from "../../judging/fetch-consumer";
-import { runHourlyRecovery } from "../../judging/recovery";
-import {
   handleLlmBatch,
+  isDemoMode,
+  runHourlyRecovery,
+  seedDemoData,
+  type FetchMessageBody,
   type LlmMessageBody,
-} from "../../llm/annotate-consumer";
+} from "@queryjudge/core";
 import { buildServices } from "./services";
 
 /** wrangler.toml [triggers] hourly self-healing sweep. */

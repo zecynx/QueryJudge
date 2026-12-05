@@ -26,7 +26,7 @@ import {
   checkBreaker,
   parseQcConfig,
   type BreakerConfig,
-} from "../src/judging/breaker";
+} from "@queryjudge/core/judging/breaker";
 import { makeQualifiedRater } from "./helpers";
 
 declare global {

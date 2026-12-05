@@ -1,8 +1,11 @@
 import { createDb } from "../../db/client";
 import type { Env } from "../../env";
-import type { FetchMessageBody } from "../../judging/fetch-consumer";
-import type { LlmMessageBody } from "../../llm/annotate-consumer";
-import type { JobQueue, Services } from "../../runtime/services";
+import type {
+  FetchMessageBody,
+  JobQueue,
+  LlmMessageBody,
+  Services,
+} from "@queryjudge/core";
 import { argon2PasswordHasher } from "./passwords";
 
 /** Workers Queue bindings satisfy JobQueue at runtime; the only structural

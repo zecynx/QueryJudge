@@ -8,7 +8,7 @@ import {
   type DrawnMember,
   type LibraryQuery,
   type SamplingSpec,
-} from "../src/judging/sampling";
+} from "@queryjudge/core/judging/sampling";
 
 function makeLibrary(n: number): LibraryQuery[] {
   return Array.from({ length: n }, (_, i) => ({

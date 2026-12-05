@@ -9,8 +9,8 @@ import {
   DEMO_PASSWORD,
   DEMO_PROJECT_ID,
   DEMO_RATER_EMAIL,
-} from "../src/demo/constants";
-import { seedDemoBase } from "../src/demo/seed-base";
+} from "@queryjudge/core/demo/constants";
+import { seedDemoBase } from "@queryjudge/core/demo/seed-base";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 

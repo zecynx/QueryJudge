@@ -6,7 +6,7 @@ import {
   encryptCredential,
   loadCredentialKey,
   maskAuthConfig,
-} from "../src/crypto/credentials";
+} from "@queryjudge/core/crypto/credentials";
 
 const HEX_KEY =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

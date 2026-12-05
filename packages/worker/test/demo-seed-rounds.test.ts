@@ -16,8 +16,8 @@ import {
   pairs,
   productSnapshots,
 } from "@queryjudge/core/db/schema";
-import { DEMO_ADMIN_USER_ID, DEMO_RATER_IDS, DEMO_RATER_USER_ID } from "../src/demo/constants";
-import { seedDemoData } from "../src/demo/seed";
+import { DEMO_ADMIN_USER_ID, DEMO_RATER_IDS, DEMO_RATER_USER_ID } from "@queryjudge/core/demo/constants";
+import { seedDemoData } from "@queryjudge/core/demo/seed";
 import type { Env } from "../src/env";
 
 declare global {

@@ -3,8 +3,8 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { generateApiToken, hashApiToken } from "../src/auth/api-token";
-import { createSession } from "../src/auth/session";
+import { generateApiToken, hashApiToken } from "@queryjudge/core/auth/api-token";
+import { createSession } from "@queryjudge/core/auth/session";
 import { createDb } from "../src/db/client";
 import {
   apiTokens,

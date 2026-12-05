@@ -1,5 +1,4 @@
-import type { FetchMessageBody } from "./judging/fetch-consumer";
-import type { LlmMessageBody } from "./llm/annotate-consumer";
+import type { FetchMessageBody, LlmMessageBody } from "@queryjudge/core";
 
 export interface Env {
   DB: D1Database;

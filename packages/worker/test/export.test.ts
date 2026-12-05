@@ -3,8 +3,8 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { count, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createSession } from "../src/auth/session";
-import { encryptCredential, loadCredentialKey } from "../src/crypto/credentials";
+import { createSession } from "@queryjudge/core/auth/session";
+import { encryptCredential, loadCredentialKey } from "@queryjudge/core/crypto/credentials";
 import { createDb, type DrizzleDb } from "../src/db/client";
 import {
   arbitrations,
@@ -33,8 +33,8 @@ import {
   type MembershipRole,
 } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
-import { exportLimits } from "../src/export/project-export";
-import { buildTar } from "../src/export/tar";
+import { exportLimits } from "@queryjudge/core/export/project-export";
+import { buildTar } from "@queryjudge/core/export/tar";
 
 declare global {
   namespace Cloudflare {
