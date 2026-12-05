@@ -6,7 +6,7 @@ import {
   readSessionWithRenewal,
   type SessionReadResult,
 } from "../auth/session";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   apiTokens,
   memberships,
@@ -38,7 +38,7 @@ function unauthorized(c: {
 /** Shared users.active check for both credential types, so disabling a user
  * revokes sessions and API tokens identically. */
 async function isActiveUser(
-  db: DrizzleDb,
+  db: QueryDb,
   userId: string,
   tenantId: string,
 ): Promise<boolean> {

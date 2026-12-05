@@ -1,5 +1,5 @@
 import { applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb } from "./helpers";
+import type { Database } from "./helpers";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   evalRounds,
@@ -175,7 +175,7 @@ describe("computeMetrics", () => {
 });
 
 describe("resolveRoundGrades", () => {
-  let db: DrizzleDb;
+  let db: Database;
   let roundId: string;
   let queryId: string;
   const pairIds: Record<string, string> = {};
@@ -339,7 +339,7 @@ describe("resolveRoundGrades", () => {
 });
 
 describe("resolveRoundGrades — LLM vote composition (M7)", () => {
-  let db: DrizzleDb;
+  let db: Database;
   let projectId = "";
   let roundId = "";
   let queryId = "";

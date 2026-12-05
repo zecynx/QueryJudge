@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb, servicesFor, drainQueues } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -29,7 +29,7 @@ const BASE = "http://example.com";
 /** The project's default fingerprint fields (schema default). */
 const FP_FIELDS = ["title", "category", "image_url", "price"];
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let adminCookie = "";

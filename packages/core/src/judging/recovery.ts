@@ -1,6 +1,6 @@
 import { and, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import { auditLog } from "../audit/log";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   assignments,
   evalRounds,
@@ -61,7 +61,7 @@ function groupByProject(rows: CandidateRow[]) {
 /** Selects recoverable rows with their tenant/project attribution. The
  * inner joins restrict the scan to pair-bound assignments. */
 async function selectCandidates(
-  db: DrizzleDb,
+  db: QueryDb,
   where: ReturnType<typeof and>,
 ): Promise<CandidateRow[]> {
   return db
@@ -83,7 +83,7 @@ async function selectCandidates(
  * rater's own (pair_id, user_id) row remains, so the same pair is never
  * re-dispatched to them. */
 async function expireStaleAssignments(
-  db: DrizzleDb,
+  db: QueryDb,
   now: Date,
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - ASSIGNMENT_TTL_HOURS * 60 * 60 * 1000);
@@ -149,7 +149,7 @@ async function expireStaleAssignments(
  *   original rater is still never re-dispatched that pair — the unique
  *   (pair_id, user_id) row remains). */
 async function unwedgeSubmittedAssignments(
-  db: DrizzleDb,
+  db: QueryDb,
   now: Date,
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - WEDGE_GRACE_MINUTES * 60 * 1000);
@@ -207,7 +207,7 @@ async function unwedgeSubmittedAssignments(
  * changes nothing and writes no audit.
  */
 export async function runHourlyRecovery(
-  db: DrizzleDb,
+  db: QueryDb,
   now: Date,
 ): Promise<RecoveryResult> {
   const expiredAssignments = await expireStaleAssignments(db, now);

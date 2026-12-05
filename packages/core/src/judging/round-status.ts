@@ -1,5 +1,5 @@
 import { and, count, eq, inArray } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import { assignments, evalRounds, pairs, projects } from "../db/schema";
 import { parseRoundJudging } from "../llm/enqueue";
 import { runResample } from "./resample-core";
@@ -7,7 +7,7 @@ import { runResample } from "./resample-core";
 /** Automatic QC is best-effort: it runs only after this call's done UPDATE
  * actually changed the round, and any historical resample assignment (even a
  * submitted/expired one) permanently suppresses later automatic waves. */
-async function autoResampleCascade(db: DrizzleDb, roundId: string): Promise<void> {
+async function autoResampleCascade(db: QueryDb, roundId: string): Promise<void> {
   try {
     const rows = await db
       .select({
@@ -56,7 +56,7 @@ async function autoResampleCascade(db: DrizzleDb, roundId: string): Promise<void
  *   pair back to `arbitration`, reopening the completed round; the final
  *   arbitration verdict completes it again via the first transition.
  */
-export async function syncRoundStatus(db: DrizzleDb, roundId: string): Promise<void> {
+export async function syncRoundStatus(db: QueryDb, roundId: string): Promise<void> {
   const rows = await db
     .select({ status: pairs.status })
     .from(pairs)

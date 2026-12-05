@@ -1,5 +1,5 @@
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { Database, DrizzleDb } from "../db/database";
+import type { Database, QueryDb } from "../db/database";
 import { goldenResults, goldenTasks } from "../db/schema";
 
 /**
@@ -326,7 +326,7 @@ export interface BreakerVerdict {
  * leave an alert for the QC endpoint to derive) is the caller's job.
  */
 export async function checkBreaker(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
   userId: string,
   config: BreakerConfig,

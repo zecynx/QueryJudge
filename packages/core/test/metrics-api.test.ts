@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import {
@@ -57,7 +57,7 @@ interface MetricsBody {
   };
 }
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 
 let mainRoundId = "";

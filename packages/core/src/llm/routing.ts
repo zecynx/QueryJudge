@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import type { Database, DrizzleDb } from "../db/database";
+import type { Database, QueryDb } from "../db/database";
 import { insertCascadeJobIfEligible } from "../db/dialect";
 import {
   evalRounds,
@@ -89,7 +89,7 @@ export async function decideCascadeRouting(args: {
  *  the config's current model and prompt version. Missing, stale, failed, or
  *  gate-less runs all fail closed. */
 export async function getConfidenceGatePassed(
-  db: DrizzleDb,
+  db: QueryDb,
   config: { id: string; model: string; promptVersion: number },
 ): Promise<boolean> {
   const runs = await db
@@ -109,7 +109,7 @@ export async function getConfidenceGatePassed(
 }
 
 async function loadKnownCategories(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
   roundId: string,
 ): Promise<ReadonlySet<string>> {
@@ -131,7 +131,7 @@ async function loadKnownCategories(
 }
 
 async function knownCategoriesForRouting(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
   roundId: string,
   routing: CascadeRouting,

@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { and, count, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -24,7 +24,7 @@ import { getQualification } from "../src/judging/qualification";
 
 const BASE = "http://example.com";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let mainProjectId = ""; // examSize 4, examPassScore 0.75, pool of 6
 let smallProjectId = ""; // default qc_config (examSize 30), pool of 2

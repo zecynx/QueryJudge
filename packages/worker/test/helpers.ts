@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { buildServices } from "../src/adapters/cloudflare/services";
 import { createSession } from "@queryjudge/core/auth/session";
-import type { DrizzleDb } from "../src/db/client";
+import type { Database } from "../src/db/client";
 import {
   memberships,
   raterQualifications,
@@ -27,7 +27,7 @@ export function servicesFor(env: Env): Services {
 /** Upserts a qualified rater_qualifications row for (projectId, userId),
  * clearing any previous suspension. */
 export async function qualifyRater(
-  db: DrizzleDb,
+  db: Database,
   projectId: string,
   userId: string,
 ): Promise<void> {
@@ -50,7 +50,7 @@ export async function qualifyRater(
 /** Creates a user with a tenant-level membership (default role 'rater')
  * and a qualified qualification row for projectId, plus a session cookie. */
 export async function makeQualifiedRater(
-  db: DrizzleDb,
+  db: Database,
   sessions: KVNamespace,
   opts: {
     email: string;

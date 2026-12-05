@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   arbitrations,
   assignments,
@@ -156,7 +156,7 @@ function utcDay(d: Date): string {
 }
 
 export async function computePerformance(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
   filter: PerformanceFilter,
 ): Promise<PerformanceReport> {

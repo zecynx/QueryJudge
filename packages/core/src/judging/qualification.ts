@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import { memberships, raterQualifications, users } from "../db/schema";
 
 export type Qualification = "qualified" | "required" | "suspended";
@@ -21,7 +21,7 @@ function dispatchMembershipPredicate(projectId: string) {
  * qualification are checked separately so the route can preserve its
  * 403/required/suspended response contract. */
 export async function hasDispatchMembership(
-  db: DrizzleDb,
+  db: QueryDb,
   tenantId: string,
   userId: string,
   projectId: string,
@@ -44,7 +44,7 @@ export async function hasDispatchMembership(
  * active, qualified, and holding an accepted membership. Resampling uses the
  * same predicate so it never assigns work to an account tasks/next rejects. */
 export async function listDispatchEligibleUserIds(
-  db: DrizzleDb,
+  db: QueryDb,
   tenantId: string,
   projectId: string,
 ): Promise<string[]> {
@@ -80,7 +80,7 @@ export async function listDispatchEligibleUserIds(
  * qualified here → 'required'.
  */
 export async function getQualification(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
   userId: string,
 ): Promise<Qualification> {

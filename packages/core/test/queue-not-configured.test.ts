@@ -3,7 +3,7 @@
 // `{ error: "queue_not_configured" }` before writing any rows, and the
 // services adapter must map absent bindings to undefined ports.
 import { applyD1Migrations, env, servicesFor, createDb, app } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import {
@@ -27,7 +27,7 @@ import { queryHash } from "../src/judging/fingerprint";
 
 const BASE = "https://example.com";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let cookie = "";

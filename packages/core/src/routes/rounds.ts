@@ -3,7 +3,7 @@ import { and, asc, count, eq, exists, inArray, isNull, lt, or, sql } from "drizz
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import type { Database, DrizzleDb } from "../db/database";
+import type { Database, QueryDb } from "../db/database";
 import {
   evalRounds,
   fetchJobs,
@@ -1036,7 +1036,7 @@ const HUMAN_PAIR_VOTES = sql`(SELECT COUNT(*) FROM "judgments" WHERE "judgments"
 /** Conditions are repeated inside each write, not trusted from the initial
  * candidate read: a newly arrived second vote or a disappeared failed job
  * makes both the demotion and its job deletion no-ops. */
-function fallbackPairConditions(db: DrizzleDb, roundId: string, pairId?: string) {
+function fallbackPairConditions(db: QueryDb, roundId: string, pairId?: string) {
   return [
     ...(pairId === undefined ? [] : [eq(pairs.id, pairId)]),
     eq(pairs.roundId, roundId),

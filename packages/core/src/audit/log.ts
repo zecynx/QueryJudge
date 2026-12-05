@@ -1,4 +1,4 @@
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import { auditLogs } from "../db/schema";
 
 export interface AuditEntry {
@@ -21,7 +21,7 @@ export interface AuditEntry {
  * channel — a failure here (D1 hiccup, schema drift) is logged to
  * console.error and swallowed, never propagated into the business path.
  */
-export async function auditLog(db: DrizzleDb, entry: AuditEntry): Promise<void> {
+export async function auditLog(db: QueryDb, entry: AuditEntry): Promise<void> {
   try {
     await db.insert(auditLogs).values({
       id: crypto.randomUUID(),

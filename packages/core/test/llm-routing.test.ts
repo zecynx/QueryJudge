@@ -1,5 +1,5 @@
 import { applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   llmCalibrationRuns,
@@ -189,7 +189,7 @@ describe("decideCascadeRouting", () => {
   });
 });
 
-let db: DrizzleDb;
+let db: Database;
 
 async function seedGateConfig() {
   const tenantId = crypto.randomUUID();
