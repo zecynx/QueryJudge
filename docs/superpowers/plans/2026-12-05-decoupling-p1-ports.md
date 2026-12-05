@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 `packages/worker` 内引入平台中立的运行时服务端口（Database/SessionStore/PasswordHasher/JobQueue/WorkersAiRunner/Config）与 `createApp(buildServices)` 工厂，还清 `db.batch`、`unixepoch()`、原生 SQL 三笔技术债，行为零变化，现有 miniflare 测试全程保持绿。
+**Goal:** 在 `packages/worker` 内引入平台中立的运行时服务端口（Database/SessionStore/PasswordHasher/JobQueue/WorkersAiRunner/Config）与 `createApp(buildServices)` 工厂，还清 `db.batch` 与原生 SQL 两笔技术债，并把 schema 默认值里的 `unixepoch()` 改为应用层生成（`judging/reuse.ts`、`routes/invalidations.ts`、`db/dialect.ts` 的存量嵌入 SQL 延后到 Postgres 方言项目，见 spec §7），行为零变化，现有 miniflare 测试全程保持绿。
 
-**Architecture:** 适配器在请求入口用 `buildServices(env)` 把 Cloudflare 绑定装配成 `Services`；Hono 中间件把 `Services` 放进 `c.var`，路由与领域代码只经 `services(c)` / `dbFor(c)` 访问能力。端口接口定义在 `src/runtime/services.ts`，唯一的 Cloudflare 实现集中在 `src/adapters/cloudflare/`。P1 结束时除 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts` 外，代码不得出现 `@cloudflare/*`、`c.env.`、`db.batch`、`unixepoch()`。
+**Architecture:** 适配器在请求入口用 `buildServices(env)` 把 Cloudflare 绑定装配成 `Services`；Hono 中间件把 `Services` 放进 `c.var`，路由与领域代码只经 `services(c)` / `dbFor(c)` 访问能力。端口接口定义在 `src/runtime/services.ts`，唯一的 Cloudflare 实现集中在 `src/adapters/cloudflare/`。P1 结束时除 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts` 外，代码不得出现 `@cloudflare/*`、`c.env.`；`db.batch` 只允许在 `src/db/unit-of-work.ts`，原生 SQL 只允许在 `src/db/dialect.ts`；`unixepoch()` 的 schema 文件规则即时生效，`judging/reuse.ts`、`routes/invalidations.ts`、`db/dialect.ts` 的存量嵌入 SQL 延后到 Postgres 方言项目（spec §7）。
 
 **Tech Stack:** Hono 4、drizzle-orm 0.45（D1 driver，P1 不变）、argon2-wasm-edge、vitest 4 + @cloudflare/vitest-pool-workers（P1 测试基建不变）、TypeScript 5.9。
 

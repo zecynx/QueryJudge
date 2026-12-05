@@ -428,13 +428,14 @@ app.post(
       inclusionProb: m.inclusionProb,
       source: "sampled" as const,
     }));
-    // Set row + member chunks in one atomic unit of work: a mid-write failure
-    // rolls everything back instead of stranding a frozen set with silently
-    // incomplete members. Each slice's statements are built inside the
-    // unitOfWork callback from its transaction handle, under D1's per-batch
-    // statement cap. The audit write stays after the batch (audit-last
-    // convention), so a crash between the two remains detectable as a set
-    // with no audit row.
+    // Set row + member chunks are written through unitOfWork in slices capped
+    // by BATCH_STATEMENT_LIMIT. Each slice is atomic (all-or-nothing), but a
+    // failure between slices leaves a partially inserted set: the set row may
+    // exist with silently incomplete members. Statements are built inside
+    // each unitOfWork callback from its transaction handle, under D1's
+    // per-batch statement cap. The audit write stays after the slices
+    // (audit-last convention), so a crash between them remains detectable as
+    // a set with no audit row.
     const memberChunks: (typeof memberRows)[] = [];
     for (let i = 0; i < memberRows.length; i += INSERT_CHUNK_SIZE) {
       memberChunks.push(memberRows.slice(i, i + INSERT_CHUNK_SIZE));

@@ -17,6 +17,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r test
       - run: pnpm --filter worker check:boundary
+      - run: pnpm --filter worker check:boundary:test
 
   build-web:
     runs-on: ubuntu-latest
@@ -48,6 +49,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r test
+      - run: pnpm --filter worker check:boundary
+      - run: pnpm --filter worker check:boundary:test
       - run: pnpm --filter web build
       - name: Apply D1 migrations (demo)
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
