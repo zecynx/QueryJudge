@@ -4,7 +4,7 @@
 // platform leaks:
 //   - `@cloudflare/` imports and `c.env.` property access are only allowed in
 //     src/adapters/cloudflare/** (the Cloudflare adapter layer).
-//   - `db.batch(` is only allowed in src/db/unit-of-work.ts.
+//   - `db.batch(` is only allowed in src/db/client.ts (the D1 adapter).
 //   - raw SQL via `db.run(sql` / `.run(sql` is only allowed in
 //     src/db/dialect.ts.
 //   - `unixepoch()` is only allowed in src/db/dialect.ts and the two known
@@ -31,7 +31,7 @@ const srcRoot = join(workerRoot, "src");
 const SKIP_FILES = new Set(["src/env.ts", "src/index.ts"]);
 /** Cloudflare-specific imports and `c.env.` reads are adapter-only. */
 const CLOUDFLARE_EXEMPT_PREFIXES = ["src/adapters/cloudflare/"];
-const BATCH_EXEMPT = "src/db/unit-of-work.ts";
+const BATCH_EXEMPT = "src/db/client.ts";
 const RAW_SQL_EXEMPT = "src/db/dialect.ts";
 // Deferred pre-existing embedded SQL: rewriting these belongs to the future
 // Postgres dialect project (spec §7). They are the ONLY unixepoch() sites

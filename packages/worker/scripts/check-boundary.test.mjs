@@ -49,7 +49,7 @@ describe("check-boundary.mjs", () => {
       "src/routes/foo.ts": "export const ok = true;\n",
       "src/adapters/cloudflare/entry.ts":
         'import type { Env } from "@cloudflare/workers-types";\nconst db = c.env.DB;\n',
-      "src/db/unit-of-work.ts": "await db.batch(statements);\n",
+      "src/db/client.ts": "await db.batch(statements);\n",
       "src/db/dialect.ts":
         "await db.run(sql`select unixepoch()`);\n",
       "src/judging/reuse.ts": "const stamp = sql`unixepoch()`;\n",
@@ -83,7 +83,7 @@ describe("check-boundary.mjs", () => {
     assert.match(result.stderr, /src\/judging\/foo\.ts:1: c\.env\./);
   });
 
-  it("rejects db.batch( outside unit-of-work", () => {
+  it("rejects db.batch( outside the db client", () => {
     const root = fixture({
       "src/routes/foo.ts": "await db.batch(statements);\n",
     });
