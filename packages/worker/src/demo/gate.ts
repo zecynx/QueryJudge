@@ -1,11 +1,11 @@
-import type { Env } from "../env";
+import type { CoreConfig } from "../runtime/services";
 
 /** Daily demo reseed schedule (UTC), declared in wrangler.toml [triggers]. */
 export const DEMO_RESET_CRON = "17 3 * * *";
 
 /** Demo features exist only when the deployment opts in via [env.demo]. */
-export function isDemoMode(env: Env): boolean {
-  return env.DEMO_MODE === "true";
+export function isDemoMode(config: CoreConfig): boolean {
+  return config.demoMode;
 }
 
 /** Demo-mode hard cap on how many queries one round may draw from a query

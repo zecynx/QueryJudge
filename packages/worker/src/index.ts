@@ -51,12 +51,12 @@ export default {
   // and only ever runs when the deployment opted into DEMO_MODE.
   scheduled: async (event, env, ctx) => {
     if (event.cron === DEMO_RESET_CRON) {
-      if (isDemoMode(env)) {
+      // TODO(task-7): route through the entry adapter instead of building
+      // services inline here.
+      const services = buildServices(env);
+      if (isDemoMode(services.config)) {
         // A failed reseed must be observable — the instance stays degraded
         // until the next cron or a manual POST /api/demo/reset.
-        // TODO(task-7): route through the entry adapter instead of building
-        // services inline here.
-        const services = buildServices(env);
         ctx.waitUntil(
           seedDemoData(services.db, services.passwords).catch((err) =>
             console.error("demo reseed failed", err),

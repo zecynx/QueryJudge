@@ -39,7 +39,7 @@ import {
 } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Db = ReturnType<typeof createDb>;
@@ -342,7 +342,7 @@ app.post(
           return c.json({ error: "empty_set" }, 409);
         }
         if (
-          isDemoMode(c.env) &&
+          isDemoMode(services(c).config) &&
           set.memberQueryIds.length > DEMO_ROUND_QUERY_CAP
         ) {
           return c.json({ error: "demo_round_too_large" }, 409);

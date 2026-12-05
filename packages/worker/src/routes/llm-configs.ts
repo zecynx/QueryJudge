@@ -37,7 +37,6 @@ import {
   llmJobs,
   projects,
 } from "../db/schema";
-import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
 import {
   annotateWithOpenAI,
@@ -52,7 +51,8 @@ import {
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
+import type { CoreConfig } from "../runtime/services";
 
 type Db = ReturnType<typeof createDb>;
 type LlmConfig = typeof llmConfigs.$inferSelect;
@@ -130,9 +130,9 @@ function serialize(row: LlmConfig) {
 
 /** Loads the credential key; a missing OR malformed key both fail closed
  * (null → caller returns 503 encryption_not_configured). */
-async function credentialKey(env: Env): Promise<CryptoKey | null> {
+async function credentialKey(config: CoreConfig): Promise<CryptoKey | null> {
   try {
-    return await loadCredentialKey(env);
+    return await loadCredentialKey({ CREDENTIAL_KEY: config.credentialKey });
   } catch (error) {
     console.error("credential key rejected:", error);
     return null;
@@ -258,7 +258,7 @@ app.post(
     const body = c.req.valid("json");
     let apiKey: string | null = null;
     if (body.api_key !== undefined && body.api_key !== "") {
-      const key = await credentialKey(c.env);
+      const key = await credentialKey(services(c).config);
       if (!key) {
         return c.json({ error: "encryption_not_configured" }, 503);
       }
@@ -352,7 +352,7 @@ app.patch(
       patch.promptVersion = row.promptVersion + 1;
     }
     if (body.api_key !== undefined && body.api_key !== "") {
-      const key = await credentialKey(c.env);
+      const key = await credentialKey(services(c).config);
       if (!key) {
         return c.json({ error: "encryption_not_configured" }, 503);
       }
@@ -619,7 +619,7 @@ app.post(
         }
         let apiKey: string | null = null;
         if (row.apiKey !== null) {
-          const key = await credentialKey(c.env);
+          const key = await credentialKey(services(c).config);
           if (!key) {
             return c.json({ error: "encryption_not_configured" }, 503);
           }

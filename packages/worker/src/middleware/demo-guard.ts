@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import { isDemoMode } from "../demo/gate";
 import { DEMO_ADMIN_USER_ID, DEMO_RATER_USER_ID } from "../demo/constants";
-import type { AppEnv } from "./auth";
+import { services, type AppEnv } from "../runtime/context";
 
 /** Both loginable demo accounts (rater / admin) are guarded alike. */
 const DEMO_ACCOUNT_IDS: ReadonlySet<string> = new Set([
@@ -19,7 +19,11 @@ const DEMO_ACCOUNT_IDS: ReadonlySet<string> = new Set([
  */
 export const demoGuard = createMiddleware<AppEnv>(async (c, next) => {
   const userId = c.get("session")?.userId;
-  if (isDemoMode(c.env) && userId !== undefined && DEMO_ACCOUNT_IDS.has(userId)) {
+  if (
+    isDemoMode(services(c).config) &&
+    userId !== undefined &&
+    DEMO_ACCOUNT_IDS.has(userId)
+  ) {
     return c.json({ error: "demo_guarded" }, 403);
   }
   await next();
