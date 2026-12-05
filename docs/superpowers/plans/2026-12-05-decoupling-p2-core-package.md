@@ -391,7 +391,8 @@ git mv packages/worker/src/db/dialect.ts packages/core/src/db/dialect.ts
 
 - 所有 core 文件里的 `from "../db/client"` → `from "../db/database"`；`import type { DrizzleDb }` 保留/改从 `../db/database`。
 - 删除对 `../db/unit-of-work` 的 import（Task 1 已并入 `db.unitOfWork`）。
-- `db/dialect.ts`（现在 core）：6 处 `db.run(sql\`…\`)` → `db.runSql(sql\`…\`)`，返回 `result.changes`；参数类型 `DrizzleDb` → `Database`。`judging/breaker.ts` 的 `db.all<…>(sql\`…\`)` → `db.allSql<…>(sql\`…\`)`。
+- `db/dialect.ts`（现在 core）：6 处 `db.run(sql\`…\`)` → `db.runSql(sql\`…\`)`，返回 `result.changes`；参数类型 `DrizzleDb` → `Database`。
+- **所有** `.run(sql` 与 `.meta.changes` / `db.all(sql` 站点迁到端口（不只 dialect）：`rg "\\.run\\(sql|\\.meta\\.changes|db\\.all\\(" packages/core/src` 必须为空。已知站点：`db/dialect.ts`（6）、`judging/finalize.ts`、`judging/recovery.ts`（2）、`judging/round-status.ts`、`routes/tokens.ts`、`judging/breaker.ts`（`allSql`）。这是 Task 1 中性 `DrizzleDb` 引入的 11 个 tsc 错误的收口点。
 - core 内相对路径其余不变（整目录一起移动）。
 - `runtime/services.ts` 的 `db: Database`、`runtime/context.ts` 的 `dbFor: Database`（Task 1 已完成，确认）。
 
@@ -445,6 +446,7 @@ export default {
 ```bash
 pnpm --filter @queryjudge/core check:boundary
 pnpm --filter @queryjudge/core check:boundary:test
+rg "\.run\(sql|\.meta\.changes|db\.all\(" packages/core/src
 pnpm --filter worker test
 pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 pnpm --filter worker exec wrangler deploy --dry-run --outdir /private/var/folders/ns/jwtkglbn4mg6mljwm9tq9k0h0000gn/T/opencode/wrangler-p2-t2
@@ -545,7 +547,7 @@ done
 
 - [ ] **Step 5: 修复类型错误**
 
-修复现有 5 个 tsc 错误（不得用 `@ts-ignore`）：`src/judging/resample-core.ts` 的 `string | null` 收窄、`test/demo-seed-cascade.test.ts` 的 `unknown` JSON 解析。给 core/worker 的 `package.json` 增加 `"typecheck": "tsc --noEmit"`。
+修复全部 tsc 错误（不得用 `@ts-ignore`），包括 P1 遗留与 Task 1 中性 `DrizzleDb` 暴露的站点：`src/judging/resample-core.ts` 的 `string | null` 收窄、`test/demo-seed-cascade.test.ts` 的 `unknown` JSON 解析、`test/audit.test.ts` 对 raw `db.run` 结果的 `.meta.changes` 读取（改为 typed `runSql` 或显式断言）。给 core/worker 的 `package.json` 增加 `"typecheck": "tsc --noEmit"`。
 
 - [ ] **Step 6: 验证并提交**
 
@@ -573,6 +575,7 @@ git commit -m "test(core): run the application suite in plain node"
 - Modify: `README.md`、`CONTRIBUTING.md`
 - Verify: `packages/worker/scripts/deploy.sh`（应当无需改动：它经 `wrangler.toml` 找迁移目录）
 - Modify: `packages/worker/package.json`（清理未用依赖/脚本）
+- Delete: `packages/worker/scripts/check-boundary.mjs`、`check-boundary.test.mjs`（已由 core 的脚本取代；worker 此时只剩适配器）
 - Create/Modify: `packages/core/README.md`（简短包说明，可选）
 
 **Steps:**
@@ -593,6 +596,7 @@ git commit -m "test(core): run the application suite in plain node"
 
 - [ ] **Step 2: 文档**
 
+- 删除 `packages/worker/scripts/check-boundary*` 与 worker `package.json` 的 `check:boundary*` 脚本；CI 只保留 core 的门禁。
 - `README.md`：monorepo 结构改为 `core`（领域 + HTTP + schema/迁移）、`worker`（Cloudflare 适配器）、`web`；所有 `packages/worker/drizzle` 路径改 `packages/core/drizzle`；`packages/worker/src/...` 的 schema 路径改 `packages/core/src/...`；架构图标注 core/worker。
 - `CONTRIBUTING.md`：迁移/schema 路径、测试命令（core 普通 vitest、worker miniflare 小套件）、边界检查命令。
 - 检查 `packages/worker/scripts/deploy.sh` 与任何 CI/README 中的 `packages/worker/drizzle` 残留并更新（deploy.sh 预期无需改动）。
