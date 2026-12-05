@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "../validation";
 import { createDb } from "../db/client";
+import { claimAssignmentSlot } from "../db/dialect";
 import {
   assignments,
   evalRounds,
@@ -28,9 +29,9 @@ import { dbFor } from "../runtime/context";
 type Db = ReturnType<typeof createDb>;
 
 /** Bounded retry: a racing writer can fill a candidate pair between our
- * selection and the conditional INSERT below, in which case the INSERT
- * affects 0 rows and we move on to the next candidate. Five attempts bound
- * the cost. */
+ * selection and the conditional INSERT in claimAssignmentSlot, in which case
+ * the INSERT affects 0 rows and we move on to the next candidate. Five
+ * attempts bound the cost. */
 const MAX_CLAIM_ATTEMPTS = 5;
 
 const PAIR_STATUSES = ["pending", "rating"] as const;
@@ -309,32 +310,6 @@ type TaskBody = {
   task: ReturnType<typeof serializeTask> | ReturnType<typeof serializeGoldenTask> | null;
 };
 
-/** Atomically claim one assignment on the given pair. The INSERT is a single
- * conditional statement: it only takes effect while the pair has fewer live
- * (non-expired) assignments than its required human votes, and derives seq
- * from COUNT(*) + 1 over ALL of the pair's rows in the same statement, so
- * concurrent claims can neither overflow the cap nor duplicate seq (expired
- * rows keep their seq, so new claims must count them for the sequence even
- * though they no longer fill the cap). Returns the affected-row count
- * (0 = pair already full). */
-async function insertClaim(
-  db: Db,
-  assignmentId: string,
-  pairId: string,
-  userId: string,
-): Promise<number> {
-  const result = await db.run(sql`
-    INSERT INTO "assignments" (id, pair_id, user_id, kind, seq, status, assigned_at)
-    SELECT ${assignmentId}, ${pairId}, ${userId}, 'initial',
-      (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) + 1,
-      'assigned', unixepoch()
-    WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}
-        AND "status" != 'expired') <
-      (SELECT "human_votes_required" FROM "pairs" WHERE "id" = ${pairId})
-  `);
-  return result.meta.changes;
-}
-
 async function claimTask(
   db: Db,
   projectId: string,
@@ -358,7 +333,12 @@ async function claimTask(
 
     const assignmentId = crypto.randomUUID();
     try {
-      const inserted = await insertClaim(db, assignmentId, candidate.pairId, userId);
+      const inserted = await claimAssignmentSlot(
+        db,
+        assignmentId,
+        candidate.pairId,
+        userId,
+      );
       if (inserted === 0) {
         // A racing writer filled the pair after our selection: try the next
         // candidate. The bounded retry loop above bounds the cost.

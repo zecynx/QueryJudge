@@ -1,6 +1,7 @@
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
+import { claimAssignmentSubmission } from "../db/dialect";
 import {
   assignments,
   goldenResults,
@@ -345,11 +346,7 @@ app.post("/exam/:assignmentId/submit", async (c) => {
   // Atomic claim: the UPDATE only takes effect while the row is still
   // 'assigned' for this user, so a duplicate (or racing) submission changes
   // 0 rows and never reaches the golden_results INSERT.
-  const claim = await db.run(sql`
-    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
-    WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
-  `);
-  if (claim.meta.changes === 0) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     const current = await db
       .select({ status: assignments.status })
       .from(assignments)

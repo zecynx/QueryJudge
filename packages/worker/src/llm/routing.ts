@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
+import { insertCascadeJobIfEligible } from "../db/dialect";
 import {
   evalRounds,
   judgments,
@@ -367,24 +368,12 @@ export async function routeCascadePrimaryVote(
     model: secondaryConfig.model,
     promptTemplate: secondaryConfig.promptTemplate,
   };
-  await db.run(sql`
-    INSERT INTO "llm_jobs" (id, round_id, pair_id, llm_config_id, prompt_version, model, prompt_template)
-    SELECT ${secondaryJob.id}, ${secondaryJob.roundId}, ${secondaryJob.pairId},
-      ${secondaryJob.llmConfigId}, ${secondaryJob.promptVersion},
-      ${secondaryJob.model}, ${secondaryJob.promptTemplate}
-    WHERE EXISTS (
-      SELECT 1 FROM "llm_jobs" AS "primary_job"
-      INNER JOIN "pairs" ON "pairs"."id" = "primary_job"."pair_id"
-      WHERE "primary_job"."id" = ${job.id}
-        AND "primary_job"."round_id" = ${job.roundId}
-        AND "primary_job"."llm_config_id" = ${job.llmConfigId}
-        AND "primary_job"."status" = 'pending'
-        AND "primary_job"."attempts" = ${job.attempts}
-        AND "pairs"."id" = ${job.pairId}
-        AND "pairs"."human_votes_required" = 0
-    )
-    ON CONFLICT DO NOTHING
-  `);
+  await insertCascadeJobIfEligible(db, {
+    ...secondaryJob,
+    primaryJobId: job.id,
+    primaryLlmConfigId: job.llmConfigId,
+    attempts: job.attempts,
+  });
   const convergedJobs = await db
     .select()
     .from(llmJobs)

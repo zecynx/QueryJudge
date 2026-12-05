@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { claimAssignmentSubmission } from "../db/dialect";
 import { unitOfWork } from "../db/unit-of-work";
 import {
   arbitrations,
@@ -49,22 +50,6 @@ async function loadAssignmentContext(db: Db, assignmentId: string, tenantId: str
     .where(and(eq(assignments.id, assignmentId), eq(projects.tenantId, tenantId)))
     .limit(1);
   return rows[0] ?? null;
-}
-
-/** Atomically marks the assignment submitted. The UPDATE only takes effect
- * while the row is still `assigned` for this user, so a duplicate (or
- * racing) submission changes 0 rows and never reaches the judgment INSERT.
- * Returns true when this call claimed the submission. */
-async function claimSubmission(
-  db: Db,
-  assignmentId: string,
-  userId: string,
-): Promise<boolean> {
-  const result = await db.run(sql`
-    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
-    WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
-  `);
-  return result.meta.changes > 0;
 }
 
 /** True when `err` is the D1 unique-constraint rejection from the resample
@@ -157,7 +142,7 @@ async function submitGolden(
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second result.
     const [current] = await db
@@ -334,7 +319,7 @@ async function submitResample(
 
   if (
     ctx.assignment.status === "assigned" &&
-    !(await claimSubmission(db, assignmentId, userId))
+    !(await claimAssignmentSubmission(db, assignmentId, userId))
   ) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
@@ -495,7 +480,7 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
     const [current] = await db

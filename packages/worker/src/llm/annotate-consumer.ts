@@ -44,13 +44,14 @@
 // error column: LlmError messages are credential-sanitized by the provider,
 // and credential/decryption failures are replaced with fixed strings.
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   CredentialError,
   decryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
 import type { DrizzleDb } from "../db/client";
+import { insertLlmVoteIfEligible } from "../db/dialect";
 import {
   evalRounds,
   goldenTasks,
@@ -312,31 +313,19 @@ async function annotatePair(
     job.model ?? config.model,
   );
 
-  // Conditional vote insert (idempotent redelivery): the vote lands only
-  // while the pair is still pending/rating, no llm vote from this config
-  // exists, and the SAME pending job generation is still live. Fallback
-  // deletes jobs; retry resets failed attempts to zero. Either action makes
-  // this in-flight provider result ineligible, so it cannot add a late vote.
-  // The guard observes the same pre-transition state as the insert.
-  // Column list is explicit (id, pair_id, assignment_id, source, grade,
-  // reason, confidence, judge_id, llm_config_id, created_at) — llm votes
-  // carry no assignment/judge. Missing model confidence remains NULL.
-  await db.run(sql`
-    INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, confidence, judge_id, llm_config_id, created_at)
-    SELECT ${crypto.randomUUID()}, ${job.pairId}, NULL, 'llm', ${result.grade}, ${result.reason}, ${result.confidence}, NULL, ${job.llmConfigId}, unixepoch()
-    FROM "pairs"
-    WHERE id = ${job.pairId} AND status IN ('pending', 'rating')
-      AND NOT EXISTS (
-        SELECT 1 FROM "judgments"
-        WHERE pair_id = ${job.pairId} AND source = 'llm' AND llm_config_id = ${job.llmConfigId}
-      )
-      AND EXISTS (
-        SELECT 1 FROM "llm_jobs"
-        WHERE id = ${job.id} AND pair_id = ${job.pairId}
-          AND round_id = ${job.roundId} AND llm_config_id = ${job.llmConfigId}
-          AND status = 'pending' AND attempts = ${job.attempts}
-      )
-  `);
+  // Conditional vote insert (idempotent redelivery); the guard lives in the
+  // dialect module.
+  await insertLlmVoteIfEligible(db, {
+    id: crypto.randomUUID(),
+    pairId: job.pairId,
+    llmConfigId: job.llmConfigId,
+    grade: result.grade,
+    reason: result.reason,
+    confidence: result.confidence,
+    jobId: job.id,
+    roundId: job.roundId,
+    attempts: job.attempts,
+  });
   const judging = parseRoundJudging(ctx.roundConfig);
   const isCascadePrimary =
     judging.mode === "llm_cascade" &&
