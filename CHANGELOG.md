@@ -4,6 +4,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.2.1] - 2026-12-05
+
+### 修复
+
+- worker 的 miniflare 测试套件改用 20s/30s 的超时预算（与 core 一致），修复 CI 上 demo 重播种测试在 Vitest 默认 5s 内超时的问题；无运行时行为变化
+
 ## [2.2.0] - 2026-12-05
 
 ### 平台解耦（P2：核心包抽取）
