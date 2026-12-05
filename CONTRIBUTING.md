@@ -4,7 +4,7 @@
 
 ## 环境准备
 
-- Node.js >= 20（见 `.nvmrc`），pnpm 10
+- Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare [wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI（本地开发经 Miniflare 运行 D1/KV/Queues，无需真实 Cloudflare 账号）
 
 ```bash

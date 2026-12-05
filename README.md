@@ -10,7 +10,8 @@
 
 - 地址：<https://queryjudge.wangzixin1113.workers.dev>
 - 一键体验：主页选择身份进入——「以标注员身份体验」或「以管理员身份体验」；也可手动登录，账号 `demo-rater@queryjudge.dev` / `demo-admin@queryjudge.dev`，密码均 `demo2026`
-- 标注员：领题判分、我的记录（领取与提交历史）、参加准入考试、查看查询库与评测轮次；管理员：建轮次、配 LLM/搜索源、仲裁、绩效报表（含按人/按轮次的判定明细下钻）、查询结果按轮次浏览、项目管理
+- 标注员：领题判分、我的记录（领取与提交历史）、参加准入考试、查看查询库与评测轮次；管理员：建轮次、配 LLM/搜索源、仲裁（含 AI 级联待仲裁案例）、AI 级联路由报表、绩效报表（含按人/按轮次的判定明细下钻）、查询结果按轮次浏览、项目管理
+- 演示项目含 5 个轮次：第 4 轮 AI 级联基线（已完结）与第 5 轮 AI 级联回归（待仲裁，运行台焦点）；两个 AI 评分员均已完成校准（κ / ECE / 置信度门禁）
 - 成员管理与销毁性操作（删项目、改配置等）被角色与写守卫拦截；演示数据每日 03:17 (UTC) 自动重置，访客产生的数据随之清除
 - 自部署默认**不含**演示逻辑：`DEMO_MODE` 只存在于 `wrangler.toml` 的 `[env.demo]` 环境块，默认 `wrangler deploy` 的实例没有演示端点、定时重置与写守卫
 
@@ -30,7 +31,7 @@
 
 ## 快速开始
 
-前置：Node.js >= 20（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
+前置：Node.js >= 22.12（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
 
 ```bash
 # 1. 安装依赖
@@ -433,7 +434,7 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 
 ### 技术栈与要求
 
-- Node.js >= 20（见 `.nvmrc`），pnpm 10
+- Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare Workers + D1 + KV + Queues + Cron，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
 - Worker：Hono + Drizzle ORM + zod；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
 

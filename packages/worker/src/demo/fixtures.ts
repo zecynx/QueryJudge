@@ -105,3 +105,34 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
   { productId: "P4011", title: "肌研社 烟酰胺提亮精华 30ml 均匀肤色", category: "美妆", price: "189.00", attrs: { 品牌: "肌研社", 规格: "30ml", 成分: "烟酰胺" } },
   { productId: "P4012", title: "时光肌 多肽紧致眼霜 15g 淡化黑眼圈", category: "美妆", price: "269.00", attrs: { 品牌: "时光肌", 规格: "15g", 成分: "多肽" } },
 ];
+
+/**
+ * Cascade-round-only products. They never enter the shared category pools
+ * used by rounds 1–3, so the two cascade rounds can draw fresh
+ * (query, product) pairs without colliding with active gold labels.
+ *
+ * Per category: index 0 is the baseline-only product (round 4); indices 1–3
+ * are regression-only products (round 5).
+ */
+export const DEMO_CASCADE_PRODUCTS: DemoProduct[] = [
+  // 数码
+  { productId: "P1013", title: "音珀 Max 头戴式蓝牙耳机 空间音频 60小时续航", category: "数码", price: "699.00", attrs: { 品牌: "音珀", 型号: "Max", 续航: "60小时" } },
+  { productId: "P1014", title: "键界 K68 机械键盘 68键 三模热插拔", category: "数码", price: "299.00", attrs: { 品牌: "键界", 型号: "K68", 配列: "68键" } },
+  { productId: "P1015", title: "迅甲 M3 无线办公鼠标 静音 人体工学", category: "数码", price: "79.00", attrs: { 品牌: "迅甲", 型号: "M3", 特点: "静音" } },
+  { productId: "P1016", title: "智腕 GT 智能手表 户外运动 双频GPS", category: "数码", price: "899.00", attrs: { 品牌: "智腕", 型号: "GT", 定位: "双频GPS" } },
+  // 家电
+  { productId: "P2013", title: "厨语 AF-60 空气炸锅 6L 蒸汽嫩烤", category: "家电", price: "329.00", attrs: { 品牌: "厨语", 型号: "AF-60", 容量: "6L" } },
+  { productId: "P2014", title: "净界 X20 扫地机器人 自清洁基站 热风烘干", category: "家电", price: "2499.00", attrs: { 品牌: "净界", 型号: "X20", 基站: "自清洁" } },
+  { productId: "P2015", title: "沐阳 恒温电热水瓶 5L 除氯", category: "家电", price: "259.00", attrs: { 品牌: "沐阳", 容量: "5L", 功能: "除氯" } },
+  { productId: "P2016", title: "润屋 蒸发式加湿器 8L 智能恒湿", category: "家电", price: "399.00", attrs: { 品牌: "润屋", 容量: "8L", 类型: "蒸发式" } },
+  // 服饰
+  { productId: "P3013", title: "北屿 轻量鹅绒羽绒服 650蓬 可打包", category: "服饰", price: "699.00", attrs: { 品牌: "北屿", 填充: "鹅绒650蓬", 特点: "可打包" } },
+  { productId: "P3014", title: "织颜 双面呢大衣 羊毛混纺 短款", category: "服饰", price: "899.00", attrs: { 品牌: "织颜", 材质: "羊毛混纺", 长度: "短款" } },
+  { productId: "P3015", title: "跃步 缓震健步鞋 宽楦 透气", category: "服饰", price: "299.00", attrs: { 品牌: "跃步", 鞋型: "宽楦", 功能: "缓震" } },
+  { productId: "P3016", title: "蓝调 直筒牛仔裤 弹力 深蓝", category: "服饰", price: "229.00", attrs: { 品牌: "蓝调", 版型: "直筒", 颜色: "深蓝" } },
+  // 美妆
+  { productId: "P4013", title: "肌研社 神经酰胺面霜 80g 修护屏障", category: "美妆", price: "219.00", attrs: { 品牌: "肌研社", 规格: "80g", 成分: "神经酰胺" } },
+  { productId: "P4014", title: "时光肌 A醇精华 30ml 缓释配方", category: "美妆", price: "369.00", attrs: { 品牌: "时光肌", 规格: "30ml", 成分: "A醇" } },
+  { productId: "P4015", title: "绯色 丝绒口红 #05 枫叶红", category: "美妆", price: "189.00", attrs: { 品牌: "绯色", 色号: "#05", 质地: "丝绒" } },
+  { productId: "P4016", title: "屿光 轻透防晒乳 SPF50+ 50ml", category: "美妆", price: "129.00", attrs: { 品牌: "屿光", 防晒指数: "SPF50+", 规格: "50ml" } },
+];

@@ -12,6 +12,7 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmConfigs,
   pairs,
   productSnapshots,
 } from "../src/db/schema";
@@ -32,14 +33,26 @@ describe("demo seed rounds", () => {
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   });
 
-  it("seeds three rounds with consistent metrics semantics", async () => {
+  it("seeds five rounds with consistent metrics semantics", async () => {
     const db = createDb(env as Env);
     await seedDemoData(db, argon2PasswordHasher);
 
-    // Round statuses: done / done / rating.
+    // Round statuses: done / done / rating / done / arbitrating.
     const rounds = await db.select().from(evalRounds).orderBy(asc(evalRounds.id));
-    expect(rounds.map((r) => r.id)).toEqual(["demo-round-1", "demo-round-2", "demo-round-3"]);
-    expect(rounds.map((r) => r.status)).toEqual(["done", "done", "rating"]);
+    expect(rounds.map((r) => r.id)).toEqual([
+      "demo-round-1",
+      "demo-round-2",
+      "demo-round-3",
+      "demo-round-4",
+      "demo-round-5",
+    ]);
+    expect(rounds.map((r) => r.status)).toEqual([
+      "done",
+      "done",
+      "rating",
+      "done",
+      "arbitrating",
+    ]);
 
     // At most one active gold label per (query, product).
     const labels = await db.select().from(goldLabels).where(eq(goldLabels.active, 1));
@@ -71,13 +84,51 @@ describe("demo seed rounds", () => {
     const humanLlmLabels = labels.filter((l) => l.source === "human_llm");
     expect(humanLlmLabels.length).toBeGreaterThan(0);
 
-    // Calibration run is done with per-task items.
+    // Both calibration runs are done with per-task items.
     const runs = await db.select().from(llmCalibrationRuns);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].status).toBe("done");
+    expect(runs).toHaveLength(2);
+    expect(runs.every((run) => run.status === "done")).toBe(true);
     const items = await db.select().from(llmCalibrationItems);
-    expect(items.length).toBeGreaterThan(0);
+    expect(items).toHaveLength(40);
     expect(items.every((i) => i.status === "done")).toBe(true);
+  });
+
+  it("seeds two calibrated AI judges with kappa, ECE and a passing gate", async () => {
+    const db = createDb(env as Env);
+    await seedDemoData(db, argon2PasswordHasher);
+
+    const configs = await db.select().from(llmConfigs);
+    expect(configs).toHaveLength(2);
+    expect(configs.every((c) => c.enabled === 1)).toBe(true);
+    expect(new Set(configs.map((c) => c.model)).size).toBe(2);
+
+    const runs = await db.select().from(llmCalibrationRuns);
+    expect(runs).toHaveLength(2);
+    for (const run of runs) {
+      expect(run.status).toBe("done");
+      expect(run.kappa).not.toBeNull();
+      expect(run.ece).not.toBeNull();
+      expect(run.ece!).toBeLessThanOrEqual(0.15);
+      expect(run.confidenceGate).toBe(1);
+
+      const items = await db
+        .select()
+        .from(llmCalibrationItems)
+        .where(eq(llmCalibrationItems.runId, run.id));
+      expect(items).toHaveLength(20);
+      expect(items.every((i) => i.status === "done" && i.confidence !== null)).toBe(true);
+    }
+
+    // mini 16/20 correct, pro 19/20 correct.
+    const correctByRun = new Map<string, number>();
+    for (const run of runs) {
+      const items = await db
+        .select()
+        .from(llmCalibrationItems)
+        .where(eq(llmCalibrationItems.runId, run.id));
+      correctByRun.set(run.id, items.filter((i) => i.correct === 1).length);
+    }
+    expect([...correctByRun.values()].sort()).toEqual([16, 19]);
   });
 
   it("round 3 has claimable pending pairs for the demo account", async () => {
