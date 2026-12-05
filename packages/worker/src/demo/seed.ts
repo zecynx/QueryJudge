@@ -5,7 +5,7 @@ import { seedDemoRounds } from "./seed-rounds";
 
 /**
  * Full demo reseed: wipes the demo tenant (including anything visitors
- * created) and rebuilds base data + the three demo rounds. Idempotent by
+ * created) and rebuilds base data + the five demo rounds. Idempotent by
  * construction — safe to run from the reset endpoint and the daily cron.
  */
 export async function seedDemoData(

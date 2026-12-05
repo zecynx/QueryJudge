@@ -4,6 +4,13 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.1.1] - 2026-12-05
+
+### 修复
+
+- Demo reseed 先清 `api_tokens` 再删用户，修复 demo 租户存在历史 token 时手动/每日重置因外键失败
+- 第 4 轮 demo 轮次创建时间落在第 3 轮之后，轮次列表按 1–5 顺序展示；demo 配置创建时间早于校准 run
+
 ## [2.1.0] - 2026-12-05
 
 ### 平台解耦（P1：运行时端口）

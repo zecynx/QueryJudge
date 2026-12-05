@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
-import { evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
+import { apiTokens, evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_PROJECT_ID,
@@ -13,6 +13,7 @@ import {
   DEMO_PASSWORD,
   DEMO_RATER_EMAIL,
   DEMO_RATER_USER_ID,
+  DEMO_TENANT_ID,
 } from "../src/demo/constants";
 import { DEMO_QUERIES } from "../src/demo/fixtures";
 import { seedDemoBase } from "../src/demo/seed-base";
@@ -200,6 +201,31 @@ describe("demo seed base — cascade routing wipe", () => {
     await expect(seedDemoBase(db, argon2PasswordHasher)).resolves.toBeUndefined();
     expect(
       await db.select().from(llmCascadeRoutings).where(eq(llmCascadeRoutings.pairId, pairId)),
+    ).toHaveLength(0);
+  });
+});
+
+describe("demo seed base — api token wipe", () => {
+  beforeAll(async () => {
+    await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  });
+
+  it("wipes demo-tenant api tokens before users so reseed cannot hit the users FK", async () => {
+    const db = createDb(env as Env);
+    await seedDemoBase(db, argon2PasswordHasher);
+
+    await db.insert(apiTokens).values({
+      id: "demo-token-wipe",
+      tenantId: DEMO_TENANT_ID,
+      userId: DEMO_RATER_USER_ID,
+      name: "演示历史 token",
+      tokenHash: "hash-demo-token-wipe",
+      prefix: "qj_demo",
+    });
+
+    await expect(seedDemoBase(db, argon2PasswordHasher)).resolves.toBeUndefined();
+    expect(
+      await db.select().from(apiTokens).where(eq(apiTokens.id, "demo-token-wipe")),
     ).toHaveLength(0);
   });
 });

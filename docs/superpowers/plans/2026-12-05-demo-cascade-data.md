@@ -400,7 +400,7 @@ status 写 `spec.finalStatus`。
 await seedCascadeRound(db, {
   id: DEMO_ROUND_4_ID,
   name: "第 4 轮 · AI 级联（基线）",
-  createdAt: daysAgo(3),
+  createdAt: daysAgo(0.5),
   finalStatus: "done",
   variant: "baseline",
   resolvedDisagreements: 2,

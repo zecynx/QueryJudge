@@ -4,6 +4,7 @@ import { SEARCH_SOURCE_PRESETS } from "../connector/presets";
 import type { DrizzleDb } from "../db/client";
 import { unitOfWork } from "../db/unit-of-work";
 import {
+  apiTokens,
   arbitrations,
   assignments,
   auditLogs,
@@ -41,6 +42,7 @@ import {
   DEMO_ARBITRATOR_ID,
   DEMO_PASSWORD,
   DEMO_PROJECT_ID,
+  DEMO_QUERY_SET_BENCHMARK_ID,
   DEMO_RATER_EMAIL,
   DEMO_RATER_IDS,
   DEMO_RATER_USER_ID,
@@ -138,6 +140,9 @@ export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
       tx.delete(llmConfigs).where(inArray(llmConfigs.projectId, projectIds)),
       tx.delete(raterQualifications).where(inArray(raterQualifications.projectId, projectIds)),
       tx.delete(auditLogs).where(eq(auditLogs.tenantId, DEMO_TENANT_ID)),
+      // api_tokens references users and tenants; a demo tenant token left
+      // behind otherwise wedges the users delete and the whole reseed.
+      tx.delete(apiTokens).where(eq(apiTokens.tenantId, DEMO_TENANT_ID)),
       tx.delete(memberships).where(eq(memberships.tenantId, DEMO_TENANT_ID)),
       tx.delete(users).where(eq(users.tenantId, DEMO_TENANT_ID)),
       tx.delete(projects).where(eq(projects.tenantId, DEMO_TENANT_ID)),
@@ -296,7 +301,7 @@ export async function seedDemoBase(
   }));
   const demoSetSpecs: { id: string; name: string; description: string; spec: SamplingSpec }[] = [
     {
-      id: "demo-qs-benchmark",
+      id: DEMO_QUERY_SET_BENCHMARK_ID,
       name: "核心基准集（分层）",
       description: "头/腰/尾分层配额抽样，用于跨轮次的版本对比",
       spec: {

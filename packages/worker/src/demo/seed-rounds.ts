@@ -424,7 +424,7 @@ async function seedRound1(db: DrizzleDb): Promise<void> {
 }
 
 /** Golden bank drawn from round-1 finalized labels (the "从完结比对对收录"
- * path), plus the demo LLM config and one finished calibration run. */
+ * path), plus the two demo LLM configs and their finished calibration runs. */
 async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
   const labels = await db
     .select()
@@ -521,6 +521,8 @@ async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
             enabled: 1,
             promptTemplate: DEFAULT_PROMPT_TEMPLATE,
             promptVersion: 1,
+            createdAt: daysAgo(7),
+            updatedAt: daysAgo(7),
           }),
         (tx: DrizzleDb) =>
           tx.insert(llmCalibrationRuns).values({
@@ -1159,7 +1161,7 @@ export async function seedDemoRounds(db: DrizzleDb): Promise<void> {
   await seedCascadeRound(db, {
     id: DEMO_ROUND_4_ID,
     name: "第 4 轮 · AI 级联（基线）",
-    createdAt: daysAgo(3),
+    createdAt: daysAgo(0.5),
     finalStatus: "done",
     variant: "baseline",
     resolvedDisagreements: 2,
