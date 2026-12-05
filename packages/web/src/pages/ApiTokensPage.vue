@@ -20,7 +20,7 @@ import {
   toast,
 } from "../ui";
 
-const { t } = useI18n();
+const { t, tm } = useI18n();
 
 interface ApiToken {
   id: string;
@@ -49,23 +49,31 @@ interface GuideSnippet {
   code: string;
 }
 
-const usageTags = ["CI", "脚本", "MCP", "Agent"];
+interface McpCapability {
+  name: string;
+  count: string;
+  desc: string;
+}
+
+const capabilities = computed(
+  () => tm("apiTokens.guide.capabilities") as McpCapability[],
+);
 
 const guideSnippets: GuideSnippet[] = [
   {
-    key: "curl",
-    labelKey: "apiTokens.guide.how.snippetCurl",
-    code: 'curl -H "Authorization: Bearer $QUERYJUDGE_API_TOKEN" "$QUERYJUDGE_BASE_URL/api/projects"',
-  },
-  {
     key: "mcp",
-    labelKey: "apiTokens.guide.how.snippetMcp",
+    labelKey: "apiTokens.guide.snippetMcp",
     code: "QUERYJUDGE_BASE_URL=https://queryjudge.example.com QUERYJUDGE_API_TOKEN=qj_... npx -y @queryjudge/mcp",
   },
   {
     key: "claude",
-    labelKey: "apiTokens.guide.how.snippetClaude",
+    labelKey: "apiTokens.guide.snippetClaude",
     code: 'claude mcp add queryjudge -e QUERYJUDGE_BASE_URL=https://queryjudge.example.com -e "QUERYJUDGE_API_TOKEN=<your-token>" -- npx -y @queryjudge/mcp',
+  },
+  {
+    key: "curl",
+    labelKey: "apiTokens.guide.snippetCurl",
+    code: 'curl -H "Authorization: Bearer $QUERYJUDGE_API_TOKEN" "$QUERYJUDGE_BASE_URL/api/projects"',
   },
 ];
 
@@ -211,29 +219,32 @@ onMounted(load);
       </template>
     </PageHeader>
 
-    <section class="token-guide" :aria-label="t('apiTokens.guide.title')">
+    <section class="token-guide" :aria-label="t('apiTokens.guide.usageTitle')">
       <SectionHeader
-        :title="t('apiTokens.guide.title')"
-        :description="t('apiTokens.guide.subtitle')"
+        :title="t('apiTokens.guide.usageTitle')"
+        :description="t('apiTokens.guide.usageSubtitle')"
       />
       <div class="guide-grid">
-        <article class="guide-panel guide-panel--what">
-          <SectionHeader :title="t('apiTokens.guide.what.title')" />
-          <p class="guide-body">{{ t("apiTokens.guide.what.body") }}</p>
-          <div class="guide-tags">
-            <AppTag v-for="tag in usageTags" :key="tag" tone="neutral">{{ tag }}</AppTag>
+        <article class="guide-panel guide-panel--capabilities">
+          <h3 class="guide-heading">{{ t("apiTokens.guide.mcpTitle") }}</h3>
+          <p class="guide-body">{{ t("apiTokens.guide.mcpIntro") }}</p>
+          <div class="capability-list">
+            <div v-for="cap in capabilities" :key="cap.name" class="capability">
+              <div class="capability-head">
+                <strong>{{ cap.name }}</strong>
+                <AppTag tone="neutral">{{ cap.count }}</AppTag>
+              </div>
+              <p class="capability-desc">{{ cap.desc }}</p>
+            </div>
           </div>
         </article>
 
-        <article class="guide-panel guide-panel--how">
-          <SectionHeader
-            :title="t('apiTokens.guide.how.title')"
-            :description="t('apiTokens.guide.how.description')"
-          />
+        <article class="guide-panel guide-panel--setup">
+          <h3 class="guide-heading">{{ t("apiTokens.guide.setupTitle") }}</h3>
           <ol class="guide-steps">
-            <li>{{ t("apiTokens.guide.how.stepCreate") }}</li>
-            <li>{{ t("apiTokens.guide.how.stepStore") }}</li>
-            <li>{{ t("apiTokens.guide.how.stepRequest") }}</li>
+            <li>{{ t("apiTokens.guide.stepCreate") }}</li>
+            <li>{{ t("apiTokens.guide.stepEnv") }}</li>
+            <li>{{ t("apiTokens.guide.stepAsk") }}</li>
           </ol>
           <div class="snippets">
             <div v-for="snippet in guideSnippets" :key="snippet.key" class="snippet">
@@ -242,28 +253,31 @@ onMounted(load);
                 <AppButton
                   variant="ghost"
                   size="sm"
-                  :aria-label="`${t('apiTokens.guide.how.copy')} ${t(snippet.labelKey)}`"
+                  :aria-label="`${t('apiTokens.guide.copy')} ${t(snippet.labelKey)}`"
                   @click="copySnippet(snippet.code)"
                 >
-                  {{ t("apiTokens.guide.how.copy") }}
+                  {{ t("apiTokens.guide.copy") }}
                 </AppButton>
               </div>
               <pre class="snippet-code"><code>{{ snippet.code }}</code></pre>
             </div>
           </div>
         </article>
-
-        <article class="guide-panel guide-panel--security">
-          <SectionHeader :title="t('apiTokens.guide.security.title')" />
-          <ul class="guide-list">
-            <li>{{ t("apiTokens.guide.security.dedicatedAccount") }}</li>
-            <li>{{ t("apiTokens.guide.security.revoke") }}</li>
-            <li>{{ t("apiTokens.guide.security.sessionOnly") }}</li>
-            <li>{{ t("apiTokens.guide.security.limit") }}</li>
-            <li>{{ t("apiTokens.guide.security.demo") }}</li>
-          </ul>
-        </article>
       </div>
+    </section>
+
+    <section class="token-security" :aria-label="t('apiTokens.guide.securityTitle')">
+      <SectionHeader
+        :title="t('apiTokens.guide.securityTitle')"
+        :description="t('apiTokens.guide.securitySubtitle')"
+      />
+      <ul class="guide-list">
+        <li>{{ t("apiTokens.guide.security.dedicatedAccount") }}</li>
+        <li>{{ t("apiTokens.guide.security.revoke") }}</li>
+        <li>{{ t("apiTokens.guide.security.sessionOnly") }}</li>
+        <li>{{ t("apiTokens.guide.security.limit") }}</li>
+        <li>{{ t("apiTokens.guide.security.demo") }}</li>
+      </ul>
     </section>
 
     <ErrorState v-if="errorMessage" :title="errorMessage" @retry="load" />
@@ -401,10 +415,7 @@ onMounted(load);
 
 .guide-grid {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  grid-template-areas:
-    "what how"
-    "security how";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
 }
 
@@ -417,16 +428,11 @@ onMounted(load);
   border: 1px solid var(--line);
 }
 
-.guide-panel--what {
-  grid-area: what;
-}
-
-.guide-panel--how {
-  grid-area: how;
-}
-
-.guide-panel--security {
-  grid-area: security;
+.guide-heading {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .guide-body {
@@ -436,10 +442,48 @@ onMounted(load);
   line-height: 1.65;
 }
 
-.guide-tags {
+.capability-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.capability {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.capability:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.capability-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
+}
+
+.capability-head strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.capability-desc {
+  margin: var(--space-1) 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.token-security {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
 }
 
 .guide-steps,

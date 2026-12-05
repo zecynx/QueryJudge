@@ -65,9 +65,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
 
   // Every signed-in user owns API tokens; the AI 评分员 config stays PM/admin
   // only and needs a current project for its project-scoped path.
-  const ai: NavItem[] = [
-    { key: "tokens", path: "/settings/tokens", labelKey: "layout.navTokens" },
-  ];
+  const ai: NavItem[] = [];
   if (projectId && has(...PM_ADMIN)) {
     ai.push({
       key: "llm",
@@ -75,6 +73,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       labelKey: "layout.navLlm",
     });
   }
+  ai.push({ key: "tokens", path: "/settings/tokens", labelKey: "layout.navTokens" });
   sections.push({ key: "ai", labelKey: "layout.navAi", items: ai });
 
   const settings: NavItem[] = [];

@@ -67,14 +67,14 @@ describe("buildNavSections", () => {
       "queries",
       "golden",
       "searchSources",
-      "tokens",
       "llm",
+      "tokens",
       "performance",
       "projectManage",
     ]) {
       expect(keys).toContain(key);
     }
-    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["tokens", "llm"]);
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm", "tokens"]);
   });
 
   it("puts the dashboard first with the project home path", () => {
@@ -108,8 +108,8 @@ describe("buildNavSections", () => {
       "queries",
       "golden",
       "searchSources",
-      "tokens",
       "llm",
+      "tokens",
       "performance",
       "projectManage",
     ]);
@@ -123,8 +123,8 @@ describe("API token nav item", () => {
   });
 
   it("shows tokens plus AI 评分员 to PM and admin", () => {
-    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["tokens", "llm"]);
-    expect(sectionKeys(["tenant_admin"], "p1", "ai")).toEqual(["tokens", "llm"]);
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm", "tokens"]);
+    expect(sectionKeys(["tenant_admin"], "p1", "ai")).toEqual(["llm", "tokens"]);
   });
 
   it("builds the token path and label for the AI group", () => {

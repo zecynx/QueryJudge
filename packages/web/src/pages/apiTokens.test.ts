@@ -105,14 +105,17 @@ describe("API tokens page", () => {
     expect(apiMock).toHaveBeenCalledWith("/api/tokens");
   });
 
-  it("explains what tokens are, how to use them, and the security boundaries", async () => {
+  it("explains MCP capabilities, setup, and the security boundaries", async () => {
     apiMock.mockResolvedValue({ tokens: [] });
     const el = await mountPage();
 
     await vi.waitFor(() => {
-      expect(el.textContent).toContain("它是什么");
-      expect(el.textContent).toContain("怎么用");
-      expect(el.textContent).toContain("安全边界");
+      expect(el.textContent).toContain("使用方法");
+      expect(el.textContent).toContain("安全说明");
+      expect(el.textContent).toContain("MCP 能做什么");
+      expect(el.textContent).toContain("参与测评");
+      expect(el.textContent).toContain("操作测评");
+      expect(el.textContent).toContain("分析数据");
     });
 
     const codes = [...el.querySelectorAll(".snippet-code")].map((node) =>

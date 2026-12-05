@@ -66,26 +66,40 @@ export default {
     revokeError: "吊销失败，请稍后重试",
     headerTooltip: "API Token",
     guide: {
-      title: "使用指南",
-      subtitle: "API Token 供机器调用；浏览器登录仍使用账号密码。",
-      what: {
-        title: "它是什么",
-        body: "API Token 是 CI、脚本、MCP 与 Agent 访问 QueryJudge API 的 Bearer 凭据，不是浏览器登录方式。Token 完全继承所属用户的角色与租户范围，不额外放大权限。",
-      },
-      how: {
-        title: "怎么用",
-        description:
-          "创建 → 明文只显示一次 → 存入 CI secret 或 MCP 环境变量 → 请求头携带 Authorization: Bearer qj_...。",
-        stepCreate: "创建 Token，并立即复制仅显示一次的明文。",
-        stepStore: "把明文存进 CI secret 或 MCP 环境变量，不要提交到代码仓库。",
-        stepRequest: "请求时附带 Authorization: Bearer qj_... 请求头。",
-        snippetCurl: "curl",
-        snippetMcp: "MCP 环境变量",
-        snippetClaude: "Claude Code",
-        copy: "复制",
-      },
+      usageTitle: "使用方法",
+      usageSubtitle: "API Token 供 MCP、CI 与脚本调用；浏览器登录仍使用账号密码。",
+      mcpTitle: "MCP 能做什么",
+      mcpIntro:
+        "MCP Server 把 REST API 包装成 3 组 51 个工具，权限与浏览器完全一致；Agent 通过它直接操作测评。",
+      capabilities: [
+        {
+          name: "参与测评",
+          count: "8 个工具",
+          desc: "参加准入考试、领取标注/仲裁任务、提交判分。",
+        },
+        {
+          name: "操作测评",
+          count: "34 个工具",
+          desc: "建项目、导入查询、建轮次、启动与重试、处理失效确认。",
+        },
+        {
+          name: "分析数据",
+          count: "9 个工具",
+          desc: "读指标、QC、绩效，对比轮次，导出标签 CSV。",
+        },
+      ],
+      setupTitle: "接入方式",
+      stepCreate: "创建 Token，并立即复制仅显示一次的明文。",
+      stepEnv:
+        "把明文写进 MCP 客户端的 QUERYJUDGE_API_TOKEN，并设置 QUERYJUDGE_BASE_URL。",
+      stepAsk: "让 Agent 通过 MCP 工具完成建轮次、判分或取报表。",
+      snippetMcp: "MCP 环境变量",
+      snippetClaude: "Claude Code",
+      snippetCurl: "直接调用 API",
+      copy: "复制",
+      securityTitle: "安全说明",
+      securitySubtitle: "Token 等同账号密码；只发给需要它的 Agent 或 CI。",
       security: {
-        title: "安全边界",
         dedicatedAccount:
           "建议为 CI / MCP 创建专用的最小权限账号，只授予必需的项目角色。",
         revoke: "Token 泄露后立即吊销，吊销即时生效，使用该 Token 的客户端会立刻失效。",
