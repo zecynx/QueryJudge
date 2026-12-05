@@ -33,6 +33,7 @@ describe("buildRuntime", () => {
       credentialKey: undefined,
       demoMode: false,
       demoResetToken: undefined,
+      secureCookies: true,
     });
   });
 
@@ -47,7 +48,17 @@ describe("buildRuntime", () => {
       credentialKey: "credential-key",
       demoMode: true,
       demoResetToken: undefined,
+      secureCookies: true,
     });
+  });
+
+  it("maps the cookie Secure toggle into core config", () => {
+    const runtime = buildRuntime(
+      loadConfig({ COOKIE_SECURE: "false" }),
+      db,
+      raw,
+    );
+    expect(runtime.services.config.secureCookies).toBe(false);
   });
 
   it("wires in-process queues and leaves Workers AI unset", () => {

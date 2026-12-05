@@ -73,7 +73,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
   }
 
   const token = await createSession(services(c).sessions, { userId, tenantId });
-  c.header("Set-Cookie", sessionCookie(token));
+  c.header("Set-Cookie", sessionCookie(token, services(c).config.secureCookies !== false));
   return c.json({
     user: { id: userId, email, name, roles: ["tenant_admin"] },
   });
@@ -99,7 +99,7 @@ auth.post("/login", zValidator("json", loginSchema), async (c) => {
     userId: user.id,
     tenantId: user.tenantId,
   });
-  c.header("Set-Cookie", sessionCookie(token));
+  c.header("Set-Cookie", sessionCookie(token, services(c).config.secureCookies !== false));
   return c.json({
     user: { id: user.id, email: user.email, name: user.name },
   });
@@ -110,7 +110,10 @@ auth.post("/logout", requireAuth, async (c) => {
   if (token) {
     await destroySession(services(c).sessions, token);
   }
-  c.header("Set-Cookie", clearedSessionCookie());
+  c.header(
+    "Set-Cookie",
+    clearedSessionCookie(services(c).config.secureCookies !== false),
+  );
   return c.json({ ok: true });
 });
 

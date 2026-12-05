@@ -7,6 +7,9 @@ export interface CoreConfig {
   credentialKey?: string;
   demoMode: boolean;
   demoResetToken?: string;
+  /** Emit `Secure` on the session cookie. Defaults to true; set to false only
+   *  for plain-HTTP self-hosting on a trusted network. */
+  secureCookies?: boolean;
 }
 
 /** KV-shaped interface; KVNamespace structurally satisfies it, so tests can

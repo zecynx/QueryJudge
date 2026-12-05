@@ -17,12 +17,13 @@ const APP_JS = 'console.log("static asset");\n';
 const SESSION_COOKIE = "re_session=test-session";
 
 let dir: string;
+let staticDir: string;
 let raw: SqliteHandle;
 let app: ReturnType<typeof createHttpApp>;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "qj-http-"));
-  const staticDir = join(dir, "public");
+  staticDir = join(dir, "public");
   mkdirSync(join(staticDir, "assets"), { recursive: true });
   writeFileSync(join(staticDir, "index.html"), INDEX_HTML);
   writeFileSync(join(staticDir, "assets", "app.js"), APP_JS);
@@ -87,6 +88,13 @@ describe("http app", () => {
     expect(await res.text()).not.toContain('<div id="app"></div>');
   });
 
+  it("keeps bare /api on core's anonymous 401 instead of the SPA shell", async () => {
+    const res = await app.request("/api");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).not.toContain("text/html");
+    expect(await res.text()).not.toContain('<div id="app"></div>');
+  });
+
   it("serves index.html at the site root", async () => {
     const res = await app.request("/");
     expect(res.status).toBe(200);
@@ -104,5 +112,55 @@ describe("http app", () => {
     const res = await app.request("/projects/123");
     expect(res.status).toBe(200);
     expect(await res.text()).toBe(INDEX_HTML);
+  });
+});
+
+describe("session cookie secure flag", () => {
+  function freshApp(env: NodeJS.ProcessEnv): {
+    app: ReturnType<typeof createHttpApp>;
+    raw: SqliteHandle;
+  } {
+    const opened = openDatabase(":memory:");
+    migrateDatabase(opened.db, MIGRATIONS);
+    const runtime = buildRuntime(loadConfig(env), opened.db, opened.raw);
+    return {
+      app: createHttpApp({ services: runtime.services, staticDir }),
+      raw: opened.raw,
+    };
+  }
+
+  async function registerCookie(
+    target: ReturnType<typeof createHttpApp>,
+    email: string,
+  ): Promise<string> {
+    const res = await target.request("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, name: "Cookie", password: "password123" }),
+    });
+    expect(res.status).toBe(200);
+    return res.headers.get("set-cookie") ?? "";
+  }
+
+  it("marks the session cookie Secure by default", async () => {
+    const built = freshApp({});
+    try {
+      const cookie = await registerCookie(built.app, "default@example.com");
+      expect(cookie).toContain("re_session=");
+      expect(cookie).toContain("Secure");
+    } finally {
+      built.raw.close();
+    }
+  });
+
+  it("omits Secure when COOKIE_SECURE=false", async () => {
+    const built = freshApp({ COOKIE_SECURE: "false" });
+    try {
+      const cookie = await registerCookie(built.app, "plain@example.com");
+      expect(cookie).toContain("re_session=");
+      expect(cookie).not.toContain("Secure");
+    } finally {
+      built.raw.close();
+    }
   });
 });

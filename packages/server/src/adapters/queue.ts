@@ -1,4 +1,4 @@
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import type {
   FetchMessageBody,
   JobQueue,
@@ -40,6 +40,48 @@ const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * A shared permit pool. `acquire` resolves with a `release` callback; the
+ * permit is transferred directly to the next waiter, so the total number of
+ * outstanding permits never exceeds the configured `limit`.
+ */
+export interface Limiter {
+  acquire(): Promise<() => void>;
+}
+
+export function createLimiter(limit: number): Limiter {
+  const max = Math.max(1, Math.floor(limit));
+  let available = max;
+  const waiters: Array<() => void> = [];
+
+  return {
+    async acquire(): Promise<() => void> {
+      let released = false;
+      const release = (): void => {
+        if (released) return;
+        released = true;
+        const next = waiters.shift();
+        if (next) {
+          // Hand the permit straight to the next waiter instead of bumping
+          // `available`, so a concurrent acquire cannot steal it in between.
+          next();
+        } else {
+          available += 1;
+        }
+      };
+
+      if (available > 0) {
+        available -= 1;
+        return release;
+      }
+      await new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+      return release;
+    },
+  };
+}
+
+/**
  * A queue backend that runs the consumer in this process.
  *
  * The queue keeps its own FIFO and at most `concurrency` deliveries in
@@ -53,6 +95,9 @@ export function createInProcessQueue<T>(opts: {
   consumer: (services: Services, batch: QueueBatch<T>) => Promise<void>;
   getServices: () => Services;
   concurrency: number;
+  /** Shared cross-queue permit pool. A permit is held only while the
+   *  consumer runs, never during the retry sleep. */
+  limiter?: Limiter;
   retryDelaysMs?: number[];
   sleep?: (ms: number) => Promise<void>;
   onError?: (err: unknown) => void;
@@ -87,12 +132,18 @@ export function createInProcessQueue<T>(opts: {
       },
     };
 
+    let release: (() => void) | undefined;
     try {
-      await opts.consumer(opts.getServices(), { messages: [message] });
-    } catch {
-      // A thrown consumer behaves exactly like retry(), matching how the
-      // Workers handler treats an uncaught batch failure.
-      retried = true;
+      release = await opts.limiter?.acquire();
+      try {
+        await opts.consumer(opts.getServices(), { messages: [message] });
+      } catch {
+        // A thrown consumer behaves exactly like retry(), matching how the
+        // Workers handler treats an uncaught batch failure.
+        retried = true;
+      }
+    } finally {
+      release?.();
     }
 
     if (retried) {
@@ -154,10 +205,11 @@ export interface RecoveryQueues {
 /**
  * Re-enqueues pending job rows whose queue message may have been lost.
  *
- * A row is considered stale once its `updated_at` is older than `staleMinutes`
- * (defaults to the shared 10-minute boundary). Fresh rows are left alone:
- * their in-flight consumer may still finish them. Missing queues degrade to
- * zero, which is the normal case for a deployment that does not use a queue.
+ * A row is considered stale once its `updated_at` is at or older than
+ * `staleMinutes` (defaults to the shared 10-minute boundary). Fresh rows are
+ * left alone: their in-flight consumer may still finish them. Missing queues
+ * degrade to zero, which is the normal case for a deployment that does not
+ * use a queue.
  */
 export async function recoverPendingJobs(
   services: Services,
@@ -173,7 +225,7 @@ export async function recoverPendingJobs(
     const rows = await services.db
       .select({ roundId: fetchJobs.roundId, queryId: fetchJobs.queryId })
       .from(fetchJobs)
-      .where(and(eq(fetchJobs.status, "pending"), lt(fetchJobs.updatedAt, staleBefore)));
+      .where(and(eq(fetchJobs.status, "pending"), lte(fetchJobs.updatedAt, staleBefore)));
     if (rows.length > 0) {
       await queues.searchFetch.sendBatch(
         rows.map((row) => ({
@@ -194,7 +246,7 @@ export async function recoverPendingJobs(
         llmConfigId: llmJobs.llmConfigId,
       })
       .from(llmJobs)
-      .where(and(eq(llmJobs.status, "pending"), lt(llmJobs.updatedAt, staleBefore)));
+      .where(and(eq(llmJobs.status, "pending"), lte(llmJobs.updatedAt, staleBefore)));
     if (rows.length > 0) {
       await queues.llmAnnotate.sendBatch(
         rows.map((row) => ({

@@ -14,7 +14,7 @@ export function createHttpApp(deps: {
   const app = createApp(() => deps.services);
   app.use("*", serveStatic({ root: deps.staticDir }));
   app.get("*", (c, next) => {
-    if (c.req.path.startsWith("/api/")) return next();
+    if (c.req.path === "/api" || c.req.path.startsWith("/api/")) return next();
     return serveStatic({ root: deps.staticDir, path: "index.html" })(c, next);
   });
   return app;

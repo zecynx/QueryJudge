@@ -39,15 +39,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t queryjudge:ci .
       - run: |
+          docker build -t queryjudge:ci .
           docker run -d --name queryjudge-ci -p 3000:3000 \
             -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
             -v queryjudge-ci-data:/data queryjudge:ci
+      - name: Wait for health
+        run: |
           for i in $(seq 1 30); do curl -fsS http://localhost:3000/api/health && break; sleep 1; done
+          # The loop masks a never-ready container; this final probe is fatal.
+          curl -fsS http://localhost:3000/api/health
           curl -fsS http://localhost:3000/ | grep -q '<div id="app"></div>'
-          docker logs queryjudge-ci
-          docker rm -f queryjudge-ci
+      - name: Show logs and clean up
+        if: always()
+        run: |
+          docker logs queryjudge-ci || true
+          docker rm -f queryjudge-ci || true
 
   deploy:
     # Job-level if cannot reference secrets; check their env mappings below.

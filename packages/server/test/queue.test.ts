@@ -6,7 +6,12 @@ import type {
   LlmMessageBody,
   Services,
 } from "@queryjudge/core";
-import { createInProcessQueue, recoverPendingJobs } from "../src/adapters/queue";
+import {
+  createInProcessQueue,
+  createLimiter,
+  recoverPendingJobs,
+  type QueueBatch,
+} from "../src/adapters/queue";
 import { migrateDatabase, openDatabase } from "../src/db/sqlite";
 
 const MIGRATIONS = join(import.meta.dirname, "../../core/drizzle");
@@ -118,6 +123,40 @@ describe("in-process queue", () => {
     expect(errors).toHaveLength(1);
     expect((errors[0] as Error).message).toBe("queue retry exhausted");
   });
+
+  it("bounds combined in-flight work across queues sharing one limiter", async () => {
+    const limiter = createLimiter(2);
+    let active = 0;
+    let maxActive = 0;
+    const consumer = async (
+      _s: Services,
+      batch: QueueBatch<string>,
+    ): Promise<void> => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      batch.messages[0].ack();
+    };
+    const first = createInProcessQueue<string>({
+      consumer,
+      getServices: fakeServices,
+      concurrency: 4,
+      limiter,
+    });
+    const second = createInProcessQueue<string>({
+      consumer,
+      getServices: fakeServices,
+      concurrency: 4,
+      limiter,
+    });
+
+    await first.sendBatch(Array.from({ length: 6 }, (_, i) => ({ body: `a${i}` })));
+    await second.sendBatch(Array.from({ length: 6 }, (_, i) => ({ body: `b${i}` })));
+    await Promise.all([first.idle(), second.idle()]);
+
+    expect(maxActive).toBe(2);
+  });
 });
 
 describe("recoverPendingJobs", () => {
@@ -204,5 +243,31 @@ describe("recoverPendingJobs", () => {
     const db = fixture();
     const result = await recoverPendingJobs({ db } as Services, {}, { now: () => NOW });
     expect(result).toEqual({ searchFetch: 0, llmAnnotate: 0 });
+  });
+
+  it("recovers a pending row written in the current second with staleMinutes 0", async () => {
+    handle = openDatabase(":memory:");
+    migrateDatabase(handle.db, MIGRATIONS);
+    handle.raw.pragma("foreign_keys = OFF");
+
+    // NOW is second-aligned; the row's updated_at lands exactly on the
+    // boundary, which `lt` would skip but `lte` must deliver.
+    const seconds = Math.floor(NOW / 1000);
+    handle.raw
+      .prepare(
+        `insert into "fetch_jobs" ("id", "round_id", "query_id", "status", "attempts", "created_at", "updated_at")
+         values (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run("fetch-now", "round-1", "query-now", "pending", 0, seconds, seconds);
+
+    const fetch = recordingQueue<FetchMessageBody>();
+    const result = await recoverPendingJobs(
+      { db: handle.db } as Services,
+      { searchFetch: fetch.queue },
+      { staleMinutes: 0, now: () => NOW },
+    );
+
+    expect(result).toEqual({ searchFetch: 1, llmAnnotate: 0 });
+    expect(fetch.bodies).toEqual([{ round_id: "round-1", query_id: "query-now" }]);
   });
 });

@@ -14,6 +14,7 @@ describe("loadConfig", () => {
       credentialKey: undefined,
       demoMode: false,
       scoringConcurrency: 2,
+      cookieSecure: true,
     });
   });
 
@@ -29,6 +30,7 @@ describe("loadConfig", () => {
       DEMO_MODE: "true",
       DEMO_RESET_TOKEN: "token",
       SCORING_CONCURRENCY: "5",
+      COOKIE_SECURE: "false",
     });
     expect(config).toMatchObject({
       port: 8080,
@@ -41,7 +43,14 @@ describe("loadConfig", () => {
       demoMode: true,
       demoResetToken: "token",
       scoringConcurrency: 5,
+      cookieSecure: false,
     });
+  });
+
+  it("keeps Secure cookies unless COOKIE_SECURE is the literal false", () => {
+    expect(loadConfig({ COOKIE_SECURE: "FALSE" }).cookieSecure).toBe(true);
+    expect(loadConfig({ COOKIE_SECURE: "0" }).cookieSecure).toBe(true);
+    expect(loadConfig({ COOKIE_SECURE: "false" }).cookieSecure).toBe(false);
   });
 
   it("rejects a non-numeric port", () => {

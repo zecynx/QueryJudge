@@ -73,7 +73,10 @@ docker run -d --name queryjudge -p 3000:3000 \
 | `MASTER_KEY` | 空 | 预留（后续版本敏感凭证），当前无消费方 |
 | `DEMO_MODE` | `false` | 演示数据播种与每日重置；自部署保持关闭 |
 | `DEMO_RESET_TOKEN` | 无 | 演示重置端点令牌 |
-| `SCORING_CONCURRENCY` | `2` | 进程内 LLM 评分队列并发度（正整数） |
+| `SCORING_CONCURRENCY` | `2` | 进程内抓取 + LLM 两个队列**共享**的任务并发上限（正整数，同一时刻两个队列在跑的任务数合计不超过它） |
+| `COOKIE_SECURE` | `true` | 会话 cookie 是否带 `Secure`；仅当值**字面为** `false` 时关闭（仅供可信内网的纯 HTTP 部署） |
+
+> **纯 HTTP 远程访问无法保持登录**：session cookie 默认带 `Secure`，浏览器只在 HTTPS（或 `localhost`）下保存它。用 `http://<host>:3000` 从其他机器访问时，请在前面放一个 TLS 反向代理（推荐）；只有完全可信的内网才可设 `COOKIE_SECURE=false`，否则登录看似成功、刷新即掉线。
 
 数据库迁移在进程启动时自动执行，无需单独的 migrate 步骤。
 
@@ -324,11 +327,11 @@ env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_T
 ### M1 功能清单
 
 - **首个用户引导**：`GET /api/setup/status` 暴露是否待初始化；首个注册用户自动成为租户管理员（tenant_admin），之后公开注册关闭
-- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；KV session（随机 256-bit token，7 天滑动过期，按小时节流续期）
+- **认证**：注册 / 登录 / 登出 / `/api/auth/me`；argon2id 密码哈希；session（随机 256-bit token，7 天滑动过期，按小时节流续期；Cloudflare 侧存 KV、Node 侧存 SQLite）
 - **成员管理**：租户管理员邀请成员、邀请时分配角色（tenant_admin / project_manager / rater / arbitrator）、重置成员密码；`GET /api/roles/available`
 - **项目管理**：项目 CRUD，写操作按角色门禁（tenant_admin / project_manager）
 - **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
-- **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
+- **数据层**：Drizzle schema（tenants / users / memberships / projects；Cloudflare 走 D1、Node 侧走 SQLite）+ Drizzle ORM，迁移幂等可重跑
 - **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
 - **部署**：Docker 一行起 / Node 自部署（见上） + Cloudflare tag 触发部署流水线
 

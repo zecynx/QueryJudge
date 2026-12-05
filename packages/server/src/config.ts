@@ -9,6 +9,7 @@ export interface ServerConfig {
   demoMode: boolean;
   demoResetToken?: string;
   scoringConcurrency: number;
+  cookieSecure: boolean;
 }
 
 function positiveInteger(name: string, value: string | undefined, fallback: number): number {
@@ -46,5 +47,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     demoMode: env.DEMO_MODE === "true",
     demoResetToken: optional(env.DEMO_RESET_TOKEN),
     scoringConcurrency: positiveInteger("SCORING_CONCURRENCY", env.SCORING_CONCURRENCY, 2),
+    // Only the literal "false" disables Secure; anything else (including
+    // unset) keeps the safe default for Cloudflare and TLS deployments.
+    cookieSecure: env.COOKIE_SECURE !== "false",
   };
 }

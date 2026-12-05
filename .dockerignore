@@ -5,4 +5,8 @@ node_modules
 **/dist
 **/.wrangler
 data
+**/data
+.dev.vars
+**/.dev.vars
+.demo-reset-token
 .superpowers
