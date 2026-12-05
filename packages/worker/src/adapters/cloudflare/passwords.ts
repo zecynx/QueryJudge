@@ -5,7 +5,7 @@ import {
 } from "argon2-wasm-edge";
 import argon2WASM from "argon2-wasm-edge/wasm/argon2.wasm";
 import blake2bWASM from "argon2-wasm-edge/wasm/blake2b.wasm";
-import type { PasswordHasher } from "../../runtime/services";
+import type { PasswordHasher } from "@queryjudge/core";
 
 const ARGON2_TIME_COST = 3;
 const ARGON2_MEMORY_COST = 65536;

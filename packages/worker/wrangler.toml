@@ -6,7 +6,7 @@ compatibility_date = "2025-10-01"
 binding = "DB"
 database_name = "queryjudge"
 database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
-migrations_dir = "drizzle"
+migrations_dir = "../core/drizzle"
 
 [[kv_namespaces]]
 binding = "SESSIONS"
@@ -79,7 +79,7 @@ DEMO_MODE = "true"
 binding = "DB"
 database_name = "queryjudge"
 database_id = "8d9c82a7-3a65-44da-9ec9-90658dabea68"
-migrations_dir = "drizzle"
+migrations_dir = "../core/drizzle"
 
 [[env.demo.kv_namespaces]]
 binding = "SESSIONS"

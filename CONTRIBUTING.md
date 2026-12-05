@@ -27,22 +27,36 @@ pnpm --filter web dev
 - **提交前必须全绿**：
 
   ```bash
-  pnpm -r test            # 全部测试（worker 为 cloudflare vitest 池，web 为 vitest）
-  pnpm --filter web build # 前端构建
+  pnpm -r --workspace-concurrency=1 test              # core 普通 Node vitest + worker miniflare 小套件 + mcp + web vitest
+  pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
+  pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
+  pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
+  pnpm --filter worker exec tsc --noEmit              # worker 类型检查
+  pnpm --filter worker exec wrangler d1 migrations list queryjudge --local  # 本地迁移清单校验
+  pnpm --filter web build                             # 前端构建
   ```
 
-- 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。worker 测试直接跑真实 D1 迁移（`packages/worker/drizzle/`），测试数据经 fixture 隔离。
-- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行 `pnpm -r test` 与 `pnpm --filter web build`。
+- 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件。
+- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，并单独执行 `pnpm --filter web build`。
 
 ## 数据库迁移
 
-- schema 定义在 `packages/worker/src/db/schema*.ts`；变更后生成新迁移：
+- schema 定义在 `packages/core/src/db/schema*.ts`；变更后在 core 包生成新迁移（`drizzle.config.ts` 也在 core）：
 
   ```bash
-  pnpm --filter worker exec drizzle-kit generate
+  pnpm --filter @queryjudge/core exec drizzle-kit generate
   ```
 
-- 迁移文件（`packages/worker/drizzle/NNNN_*.sql`）必须**幂等可重跑**、只增不毁（纯 CREATE / ALTER ADD，不 DROP 既有列）；生成后本地 `wrangler d1 migrations apply DB --local` 验证，全新空库从 0000 重放也应干净通过。
+- 迁移文件（`packages/core/drizzle/NNNN_*.sql`）必须**幂等可重跑**、只增不毁（纯 CREATE / ALTER ADD，不 DROP 既有列）；生成后本地 `pnpm --filter worker exec wrangler d1 migrations apply DB --local` 验证，全新空库从 0000 重放也应干净通过。`packages/worker/wrangler.toml` 的 `migrations_dir` 指向 `../core/drizzle`，部署脚本与 apply 命令无需改动。
+
+## 平台边界门禁
+
+`packages/core` 必须保持平台无关：不 import `@cloudflare/*`、不访问 `c.env.`、不走 `drizzle-orm/d1`；批量写走 `Database.unitOfWork`，原生 SQL 走 `runSql` / `allSql`。改动 core 后运行：
+
+```bash
+pnpm --filter @queryjudge/core check:boundary
+pnpm --filter @queryjudge/core check:boundary:test
+```
 
 ## 提交规范
 

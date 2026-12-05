@@ -6,7 +6,7 @@ import {
   destroySession,
   readSession,
   type SessionData,
-} from "../src/auth/session";
+} from "@queryjudge/core/auth/session";
 
 const sampleSession: SessionData = {
   userId: "user-123",

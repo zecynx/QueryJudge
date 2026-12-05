@@ -83,7 +83,7 @@ Node 原生 `better-sqlite3` 事务端口（P3 的 server 适配器）在 P3 单
 **Files:**
 - Create: `packages/core/package.json`、`packages/core/tsconfig.json`、`packages/core/vitest.config.ts`
 - Create: `packages/core/src/db/database.ts`、`packages/core/src/index.ts`
-- Move: `packages/worker/src/db/schema.ts`、`schema-judging.ts`、`schema-query-sets.ts`、`dialect.ts` → `packages/core/src/db/`
+- Move: `packages/worker/src/db/schema.ts`、`schema-judging.ts`、`schema-query-sets.ts` → `packages/core/src/db/`（`db/dialect.ts` 暂留 worker，Task 2 与 `auth/api-token` 一起移动）
 - Move: `packages/worker/drizzle/` → `packages/core/drizzle/`；`packages/worker/drizzle.config.ts` → `packages/core/drizzle.config.ts`
 - Delete: `packages/worker/src/db/unit-of-work.ts`（能力并入 `Database.unitOfWork`）
 - Create: `packages/core/test/support/{d1,db,migrations}.ts`、`packages/core/test/database.test.ts`
@@ -203,7 +203,6 @@ mkdir -p packages/core/src/db
 git mv packages/worker/src/db/schema.ts packages/core/src/db/schema.ts
 git mv packages/worker/src/db/schema-judging.ts packages/core/src/db/schema-judging.ts
 git mv packages/worker/src/db/schema-query-sets.ts packages/core/src/db/schema-query-sets.ts
-git mv packages/worker/src/db/dialect.ts packages/core/src/db/dialect.ts
 git mv packages/worker/drizzle packages/core/drizzle
 git mv packages/worker/drizzle.config.ts packages/core/drizzle.config.ts
 git rm packages/worker/src/db/unit-of-work.ts
@@ -289,11 +288,13 @@ export function createTestD1(): TestD1Database {
 
 按以下机械规则改（用 `rg` 核对为 0）：
 
+- 所有 `from "../db/schema"` / `"../db/schema-judging"` / `"../db/schema-query-sets"`（worker `src` 与 `test`）→ `from "@queryjudge/core/db/..."`。`../db/dialect` 本 Task 保持不变（仍在 worker）。
 - `unitOfWork(db, (tx) => …)` → `db.unitOfWork((tx) => …)`；删除 `unit-of-work` import。共 14 处：`demo/seed-base.ts`（2）、`judging/reuse.ts`（2）、`judging/finalize.ts`（2）、`routes/{query-sets,projects,judgments,arbitration,members,rounds,auth,invalidations}.ts`（各 1，invalidations 2）。
 - `batchInChunks(db, build)` 内部改 `await db.unitOfWork((tx) => chunk.map((b) => b(tx)))`，`db: Database`。
 - `type Db = ReturnType<typeof createDb>` / `db: ReturnType<typeof createDb>` → `type Db = Database` / `db: Database`（18 处）；删除对应的 `createDb` type import，改 import `Database`。
-- `db.run(sql\`…\`)`（`db/dialect.ts`，6 处）→ `db.runSql(sql\`…\`)`；返回 `result.changes`（不是 `result.meta.changes`）。
-- `db.all<…>(sql\`…\`)`（`judging/breaker.ts`）→ `db.allSql<…>(sql\`…\`)`。
+- 凡是函数体会调用 `db.unitOfWork` 的函数，参数类型必须是 `Database`（否则 `DrizzleDb` 上没有该方法）：`batchInChunks`、`wipeDemoTenant`、`seedDemoBase`/`seedDemoRounds`/`seedDemoData`、`finalize` 的内部 helper、`reuse` 的两个导出函数。调用方传 `Database` 即可。
+- `db/client.ts` 临时 `export type { Database, DrizzleDb } from "@queryjudge/core/db/database";`，让本 Task 仍在 worker 的文件从 `../db/client` 拿到这两个类型；Task 2 移动文件时统一改为 `../db/database`。
+- `db/dialect.ts` 本 Task 仍留在 worker，继续用 `db.run(sql\`…\`)` 与 `result.meta.changes`；Task 2 随 core 迁移时再改为 `runSql`/`allSql`（避免本 Task 同时搬 `auth/api-token`）。
 - `runtime/services.ts`：`import type { Database } from "../db/database"; db: Database`。
 - `runtime/context.ts`：`dbFor(c): Database`。
 - `db/client.ts` 改为适配器：`const db = drizzle(env.DB, { schema }); return attachDatabaseOps(db, { unitOfWork, runSql, allSql })`；`unitOfWork` 用 `db.batch` 并映射 `meta.changes`；`createDb(env: Env): Database`。为减少本 Task 的改动面，`db/client.ts` 可临时 `export type { DrizzleDb } from "@queryjudge/core/db/database";`，让仍写 `import type { DrizzleDb } from "../db/client"` 的文件继续编译；Task 2 移动这些文件时再统一改为 `../db/database`。
@@ -345,6 +346,7 @@ git commit -m "refactor(core): extract the database port into packages/core"
 
 **Files:**
 - Move（`packages/worker/src/<dir>` → `packages/core/src/<dir>`，整体）：`audit/`、`auth/`、`connector/`、`crypto/`、`demo/`、`export/`、`judging/`、`llm/`、`middleware/`、`routes/`、`runtime/`、`validation.ts`
+- Move: `packages/worker/src/db/dialect.ts` → `packages/core/src/db/dialect.ts`（与 `auth/` 同任务，才能改 `runSql`）
 - Keep in worker: `src/index.ts`、`src/env.ts`、`src/wasm.d.ts`、`src/db/client.ts`、`src/adapters/cloudflare/**`
 - Modify: `packages/core/src/index.ts`（barrel）、`packages/worker/package.json`、`packages/worker/src/{index,env,db/client}.ts`、`packages/worker/src/adapters/cloudflare/{entry,services}.ts`
 - Move tests? **否**。本 Task 测试仍留在 `packages/worker/test`，只改 import 路径；测试基建拆分在 Task 3。
@@ -380,6 +382,7 @@ for d in audit auth connector crypto demo export judging llm middleware routes r
   git mv "packages/worker/src/$d" "packages/core/src/$d"
 done
 git mv packages/worker/src/validation.ts packages/core/src/validation.ts
+git mv packages/worker/src/db/dialect.ts packages/core/src/db/dialect.ts
 ```
 
 移动后 `packages/worker/src` 只应剩：`index.ts`、`env.ts`、`wasm.d.ts`、`db/client.ts`、`adapters/cloudflare/**`。
@@ -388,6 +391,10 @@ git mv packages/worker/src/validation.ts packages/core/src/validation.ts
 
 - 所有 core 文件里的 `from "../db/client"` → `from "../db/database"`；`import type { DrizzleDb }` 保留/改从 `../db/database`。
 - 删除对 `../db/unit-of-work` 的 import（Task 1 已并入 `db.unitOfWork`）。
+- `db/dialect.ts`（现在 core）：6 处 `db.run(sql\`…\`)` → `db.runSql(sql\`…\`)`，返回 `result.changes`；参数类型 `DrizzleDb` → `Database`。
+- **所有** `.run(sql` 与 `.meta.changes` / `db.all(sql` 站点迁到端口（不只 dialect）：`rg "\\.run\\(sql|\\.meta\\.changes|db\\.all\\(" packages/core/src` 必须为空。已知站点：`db/dialect.ts`（6）、`judging/finalize.ts`、`judging/recovery.ts`（2）、`judging/round-status.ts`、`routes/tokens.ts`、`judging/breaker.ts`（`allSql`）。这是 Task 1 中性 `DrizzleDb` 引入的 11 个 tsc 错误的收口点。
+  - Drizzle query-builder 的条件 UPDATE（finalize/round-status/recovery/tokens）**不要**改写成原生 SQL：改用 `.returning({ id: <table>.id })`，用返回行数判断 `changes`。语义等价、D1 与 SQLite 都支持，且保持类型安全。
+  - 只有本来就是原生 SQL 的站点用 `runSql`/`allSql`；不要在 core 里按驱动分支读 `.meta.changes`。
 - core 内相对路径其余不变（整目录一起移动）。
 - `runtime/services.ts` 的 `db: Database`、`runtime/context.ts` 的 `dbFor: Database`（Task 1 已完成，确认）。
 
@@ -441,6 +448,7 @@ export default {
 ```bash
 pnpm --filter @queryjudge/core check:boundary
 pnpm --filter @queryjudge/core check:boundary:test
+rg "\.run\(sql|\.meta\.changes|db\.all\(" packages/core/src
 pnpm --filter worker test
 pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 pnpm --filter worker exec wrangler deploy --dry-run --outdir /private/var/folders/ns/jwtkglbn4mg6mljwm9tq9k0h0000gn/T/opencode/wrangler-p2-t2
@@ -541,7 +549,7 @@ done
 
 - [ ] **Step 5: 修复类型错误**
 
-修复现有 5 个 tsc 错误（不得用 `@ts-ignore`）：`src/judging/resample-core.ts` 的 `string | null` 收窄、`test/demo-seed-cascade.test.ts` 的 `unknown` JSON 解析。给 core/worker 的 `package.json` 增加 `"typecheck": "tsc --noEmit"`。
+修复全部 tsc 错误（不得用 `@ts-ignore`），包括 P1 遗留与 Task 1 中性 `DrizzleDb` 暴露的站点：`src/judging/resample-core.ts` 的 `string | null` 收窄、`test/demo-seed-cascade.test.ts` 的 `unknown` JSON 解析、`test/audit.test.ts` 对 raw `db.run` 结果的 `.meta.changes` 读取（改为 typed `runSql` 或显式断言）。给 core/worker 的 `package.json` 增加 `"typecheck": "tsc --noEmit"`。
 
 - [ ] **Step 6: 验证并提交**
 
@@ -569,6 +577,7 @@ git commit -m "test(core): run the application suite in plain node"
 - Modify: `README.md`、`CONTRIBUTING.md`
 - Verify: `packages/worker/scripts/deploy.sh`（应当无需改动：它经 `wrangler.toml` 找迁移目录）
 - Modify: `packages/worker/package.json`（清理未用依赖/脚本）
+- Delete: `packages/worker/scripts/check-boundary.mjs`、`check-boundary.test.mjs`（已由 core 的脚本取代；worker 此时只剩适配器）
 - Create/Modify: `packages/core/README.md`（简短包说明，可选）
 
 **Steps:**
@@ -589,6 +598,7 @@ git commit -m "test(core): run the application suite in plain node"
 
 - [ ] **Step 2: 文档**
 
+- 删除 `packages/worker/scripts/check-boundary*` 与 worker `package.json` 的 `check:boundary*` 脚本；CI 只保留 core 的门禁。
 - `README.md`：monorepo 结构改为 `core`（领域 + HTTP + schema/迁移）、`worker`（Cloudflare 适配器）、`web`；所有 `packages/worker/drizzle` 路径改 `packages/core/drizzle`；`packages/worker/src/...` 的 schema 路径改 `packages/core/src/...`；架构图标注 core/worker。
 - `CONTRIBUTING.md`：迁移/schema 路径、测试命令（core 普通 vitest、worker miniflare 小套件）、边界检查命令。
 - 检查 `packages/worker/scripts/deploy.sh` 与任何 CI/README 中的 `packages/worker/drizzle` 残留并更新（deploy.sh 预期无需改动）。
