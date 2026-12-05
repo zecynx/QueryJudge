@@ -393,6 +393,8 @@ git mv packages/worker/src/db/dialect.ts packages/core/src/db/dialect.ts
 - 删除对 `../db/unit-of-work` 的 import（Task 1 已并入 `db.unitOfWork`）。
 - `db/dialect.ts`（现在 core）：6 处 `db.run(sql\`…\`)` → `db.runSql(sql\`…\`)`，返回 `result.changes`；参数类型 `DrizzleDb` → `Database`。
 - **所有** `.run(sql` 与 `.meta.changes` / `db.all(sql` 站点迁到端口（不只 dialect）：`rg "\\.run\\(sql|\\.meta\\.changes|db\\.all\\(" packages/core/src` 必须为空。已知站点：`db/dialect.ts`（6）、`judging/finalize.ts`、`judging/recovery.ts`（2）、`judging/round-status.ts`、`routes/tokens.ts`、`judging/breaker.ts`（`allSql`）。这是 Task 1 中性 `DrizzleDb` 引入的 11 个 tsc 错误的收口点。
+  - Drizzle query-builder 的条件 UPDATE（finalize/round-status/recovery/tokens）**不要**改写成原生 SQL：改用 `.returning({ id: <table>.id })`，用返回行数判断 `changes`。语义等价、D1 与 SQLite 都支持，且保持类型安全。
+  - 只有本来就是原生 SQL 的站点用 `runSql`/`allSql`；不要在 core 里按驱动分支读 `.meta.changes`。
 - core 内相对路径其余不变（整目录一起移动）。
 - `runtime/services.ts` 的 `db: Database`、`runtime/context.ts` 的 `dbFor: Database`（Task 1 已完成，确认）。
 
