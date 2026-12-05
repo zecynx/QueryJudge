@@ -125,9 +125,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261125.1
         version: 5.20261125.1
-      drizzle-kit:
-        specifier: ^0.31.11
-        version: 0.31.11
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

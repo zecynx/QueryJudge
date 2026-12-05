@@ -7,8 +7,6 @@
     "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check:boundary": "node scripts/check-boundary.mjs",
-    "check:boundary:test": "node --test scripts/check-boundary.test.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
@@ -19,7 +17,6 @@
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261125.1",
-    "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.168.0"

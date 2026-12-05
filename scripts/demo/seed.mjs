@@ -29,7 +29,7 @@
  * 再运行本脚本即可（admin/项目 ID 会重新动态读取）。
  *
  * 哈希实现（queryHash / productFingerprint）与
- * packages/worker/src/judging/fingerprint.ts 完全一致（sha256 hex；
+ * packages/core/src/judging/fingerprint.ts 完全一致（sha256 hex；
  * fingerprint = 按字段顺序拼接 `field=value` 行、以 \n 连接后取 sha256），
  * 已与 TS 实现交叉验证（含 null→""、key 顺序无关、空白归一化）。
  */
@@ -47,7 +47,7 @@ const SQL_ONLY = process.argv.includes("--sql-only");
 const RESET_ONLY = process.argv.includes("--reset-only");
 
 // ---------------------------------------------------------------------------
-// Hashing — mirrors packages/worker/src/judging/fingerprint.ts EXACTLY.
+// Hashing — mirrors packages/core/src/judging/fingerprint.ts EXACTLY.
 // ---------------------------------------------------------------------------
 const sha256Hex = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const queryHash = (text) =>

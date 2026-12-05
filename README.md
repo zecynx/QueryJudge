@@ -67,7 +67,7 @@ pnpm --filter web build && pnpm --filter worker deploy
 
 | 资源 | 名称 / 配置 | 用途 | 创建方式 |
 | --- | --- | --- | --- |
-| D1 数据库 | `queryjudge` | 主存储（Drizzle ORM，迁移在 `packages/worker/drizzle`） | `wrangler d1 create` |
+| D1 数据库 | `queryjudge` | 主存储（Drizzle ORM，迁移在 `packages/core/drizzle`） | `wrangler d1 create` |
 | KV namespace | `SESSIONS` | session（随机 256-bit token，7 天滑动过期） | `wrangler kv namespace create` |
 | Queue | `search-fetch` | 搜索源抓取（max_batch_size 10、max_retries 3） | `wrangler queues create` |
 | Queue | `llm-annotate` | LLM 预标注与黄金题校准 | `wrangler queues create` |
@@ -115,8 +115,8 @@ pnpm --filter web build && pnpm --filter worker deploy
 
 ### CI/CD
 
-- push / PR：运行 `pnpm -r test` 与 `pnpm --filter web build`（`.github/workflows/ci.yml`）。
-- 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行 测试 → 前端构建 → `wrangler deploy`；未配置 secrets 时部署步骤自动跳过。
+- push / PR：`test` job 串行跑递归测试、core 边界门禁（含 fixture）、core/worker 的 `tsc --noEmit` 与本地迁移清单校验；`build-web` job 单独构建前端（`.github/workflows/ci.yml`）。
+- 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行同一套测试 / 边界 / 类型 / 迁移校验 → 前端构建 → D1 远程迁移 → `wrangler deploy`；未配置 secrets 时迁移与部署步骤自动跳过。
 
 ```bash
 git tag v1.0.0 && git push origin v1.0.0
@@ -400,16 +400,23 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 
 ## 架构总览
 
-Monorepo 两包：`packages/worker`（Hono API + 全部业务逻辑）与 `packages/web`（Vue 3 SPA，构建产物由 Worker 托管）。
+Monorepo 分层：`packages/core`（领域模型 + Hono 路由 + schema/迁移，平台无关）、`packages/worker`（Cloudflare 适配器与入口）、`packages/web`（Vue 3 SPA，构建产物由 Worker 托管）、`packages/mcp`（stdio MCP server）。
+
+```
+packages/core    领域模型 + Hono API + Drizzle schema/迁移（不依赖 Cloudflare）
+packages/worker  Cloudflare 适配器：入口、D1 客户端、KV/Queues/AI 绑定
+packages/web     Vue 3 SPA，构建产物由 Worker 静态托管
+packages/mcp     包装 REST API 的 stdio MCP server
+```
 
 ```
 ┌────────────────────────── Cloudflare ──────────────────────────┐
 │                                                                │
-│  Workers (Hono，packages/worker)                               │
+│  Workers (Hono，packages/core 领域/HTTP + worker 适配)         │
 │  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
 │  └── ASSETS        托管 packages/web/dist（Vue 3 SPA）          │
 │       │                                                        │
-│  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/worker/drizzle  │
+│  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/core/drizzle    │
 │  KV           ←── session（随机 256-bit token，7 天滑动过期）  │
 │  Queues       ←── search-fetch（M6：建轮次投递，消费者抓搜索源）│
 │               ←── llm-annotate（M7：LLM 预标注与校准投递消费） │
@@ -422,7 +429,7 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
   构建产物 → packages/web/dist → 由 Worker 静态托管，/api 走同源
 ```
 
-- 单包全栈部署：前端 `vite build` 产物由 Worker 的 `[assets]` 托管，无独立静态站点。
+- 全栈同源部署：前端 `vite build` 产物由 Worker 的 `[assets]` 托管，无独立静态站点；core 代码经 `@queryjudge/core` workspace 依赖打包进 Worker。
 - 多租户行级隔离：所有业务表带 `tenant_id`，请求经中间件强制注入租户条件（自部署默认单租户）。
 - 认证：邮箱 + 密码（argon2id），session 存 KV；首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
 
@@ -436,7 +443,7 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 
 - Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare Workers + D1 + KV + Queues + Cron，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
-- Worker：Hono + Drizzle ORM + zod；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
+- Core：Hono + Drizzle ORM + zod（平台无关）；Worker：Cloudflare Workers 适配层（D1/KV/Queues/Cron）；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
 
 ## 开发
 
@@ -454,10 +461,16 @@ pnpm --filter web dev           # http://localhost:5173
 常用命令：
 
 ```bash
-pnpm -r test                    # 全部测试（worker 为 cloudflare vitest 池）
-pnpm --filter web build         # 前端构建到 packages/web/dist
-pnpm --filter worker exec drizzle-kit generate   # schema 变更后生成新迁移（drizzle/）
+pnpm -r --workspace-concurrency=1 test              # 全部测试（core 普通 Node vitest，worker/ web 各自套件）
+pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
+pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
+pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
+pnpm --filter worker exec tsc --noEmit              # worker 类型检查
+pnpm --filter web build                             # 前端构建到 packages/web/dist
+pnpm --filter @queryjudge/core exec drizzle-kit generate   # schema 变更后生成迁移到 packages/core/drizzle/
 ```
+
+worker 的 miniflare 测试套件读取 `packages/core/drizzle` 的迁移；`wrangler.toml` 的 `migrations_dir` 同样指向该目录。
 
 - 贡献流程与规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 设计文档与各里程碑实施计划：`docs/2026-11-25-search-relevance-evaluation-design.md`、`docs/superpowers/plans/`；打磨清单（backlog）见 `docs/backlog.md`。
@@ -465,8 +478,10 @@ pnpm --filter worker exec drizzle-kit generate   # schema 变更后生成新迁�
 ### 目录结构
 
 ```
-packages/worker    Hono API，wrangler.toml、drizzle/ 迁移、cloudflare vitest 测试
+packages/core      领域模型 + Hono API + Drizzle schema/迁移 + 普通 Node vitest 测试
+packages/worker    Cloudflare 适配器（入口/D1 客户端/绑定）、wrangler.toml、miniflare 小套件
 packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
+packages/mcp       stdio MCP server，包装 REST API
 docs/              设计文档与各里程碑实施计划
 .github/workflows/ CI（test + build-web + tag 触发的 deploy）
 ```
