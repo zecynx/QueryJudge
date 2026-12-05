@@ -14,8 +14,10 @@ import {
   queries,
 } from "../src/db/schema";
 import {
+  DEMO_ADMIN_EMAIL,
   DEMO_LLM_CONFIG_ID,
   DEMO_LLM_CONFIG_PRO_ID,
+  DEMO_PASSWORD,
   DEMO_PROJECT_ID,
   DEMO_QUERY_SET_BENCHMARK_ID,
   DEMO_ROUND_4_ID,
@@ -23,6 +25,26 @@ import {
 } from "../src/demo/constants";
 import { seedDemoData } from "../src/demo/seed";
 import type { Env } from "../src/env";
+import { app } from "../src/index";
+
+const BASE = "http://example.com";
+
+async function loginDemoAdmin(): Promise<string> {
+  const res = await app.request(
+    `${BASE}/api/auth/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: DEMO_ADMIN_EMAIL,
+        password: DEMO_PASSWORD,
+      }),
+    },
+    env as Env,
+  );
+  expect(res.status).toBe(200);
+  return res.headers.get("set-cookie")!.split(";")[0];
+}
 
 declare global {
   namespace Cloudflare {
@@ -226,6 +248,94 @@ describe("demo seed cascade rounds", () => {
           expect(sliceCategories.has(query.category!)).toBe(true);
         }
       }
+    }
+  });
+
+  it("serves cascade reports, calibration and query-set references through the API", async () => {
+    const db = createDb(env as Env);
+    await seedDemoData(db);
+    const cookie = await loginDemoAdmin();
+    const headers = { cookie };
+
+    const routing = await app.request(
+      `${BASE}/api/rounds/${DEMO_ROUND_5_ID}/routing-report`,
+      { headers },
+      env as Env,
+    );
+    expect(routing.status).toBe(200);
+    const report = await routing.json();
+    expect(report.mode).toBe("llm_cascade");
+    expect(report.total_pairs).toBe(39);
+    expect(report.single_vote).toBe(29);
+    expect(report.escalated).toBe(10);
+    expect(report.two_vote).toBe(10);
+    expect(report.triggers).toEqual({ confidence: 3, slice: 3, audit: 4 });
+    expect(report.second_vote_agreement_rate).toBeCloseTo(0.8);
+    expect(report.audit_disagreement_rate).toBe(0);
+    expect(report.token_savings).toBeCloseTo(29 / 39);
+
+    const round4Routing = await app.request(
+      `${BASE}/api/rounds/${DEMO_ROUND_4_ID}/routing-report`,
+      { headers },
+      env as Env,
+    );
+    expect(round4Routing.status).toBe(200);
+    const report4 = await round4Routing.json();
+    expect(report4.single_vote).toBe(31);
+    expect(report4.escalated).toBe(8);
+    expect(report4.triggers).toEqual({ confidence: 3, slice: 2, audit: 3 });
+    expect(report4.second_vote_agreement_rate).toBeCloseTo(0.75);
+    expect(report4.audit_disagreement_rate).toBe(0);
+    expect(report4.token_savings).toBeCloseTo(31 / 39);
+
+    const metrics = await app.request(
+      `${BASE}/api/rounds/${DEMO_ROUND_5_ID}/metrics`,
+      { headers },
+      env as Env,
+    );
+    expect(metrics.status).toBe(200);
+    const metricsBody = await metrics.json();
+    expect(metricsBody.total_pairs).toBe(39);
+    expect(metricsBody.graded_pairs).toBe(38);
+    expect(metricsBody.coverage.llm).toBe(37);
+    expect(metricsBody.coverage.arbitration).toBe(1);
+    expect(
+      metricsBody.coverage.reused +
+        metricsBody.coverage.human_agreed +
+        metricsBody.coverage.human_llm +
+        metricsBody.coverage.llm +
+        metricsBody.coverage.arbitration,
+    ).toBe(metricsBody.graded_pairs);
+
+    const sets = await app.request(
+      `${BASE}/api/projects/${DEMO_PROJECT_ID}/query-sets`,
+      { headers },
+      env as Env,
+    );
+    const benchmark = (await sets.json()).sets.find(
+      (s: { id: string }) => s.id === DEMO_QUERY_SET_BENCHMARK_ID,
+    );
+    expect(benchmark.referenced_rounds).toBe(2);
+
+    const configs = await app.request(
+      `${BASE}/api/projects/${DEMO_PROJECT_ID}/llm-configs`,
+      { headers },
+      env as Env,
+    );
+    expect((await configs.json()).configs).toHaveLength(2);
+
+    const calibrations = await app.request(
+      `${BASE}/api/projects/${DEMO_PROJECT_ID}/llm-calibrations`,
+      { headers },
+      env as Env,
+    );
+    const runs = (await calibrations.json()).runs;
+    expect(runs).toHaveLength(2);
+    for (const run of runs) {
+      expect(run.status).toBe("done");
+      expect(run.confidence_gate).toBe(1);
+      expect(run.kappa).not.toBeNull();
+      expect(run.ece).not.toBeNull();
     }
   });
 });

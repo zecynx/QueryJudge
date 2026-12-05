@@ -4,6 +4,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 演示数据
+
+- Demo 种子新增两条 AI 级联轮次（基线 done / 回归 arbitrating）、双 AI 评分员与校准结论（weighted κ / ECE / 置信度门禁）、核心基准集引用；运行台、路由报表、仲裁台与 AI roster 开箱即有数据
+
 ## [2.0.1] - 2026-12-05
 
 ### 修复
