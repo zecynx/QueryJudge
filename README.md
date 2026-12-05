@@ -80,7 +80,7 @@ secrets 清单：
 | --- | --- | --- |
 | `CREDENTIAL_KEY` | 用到凭证时必需 | 32 字节 hex（64 字符）或 base64（44 字符）；AES-256-GCM 加密搜索源/LLM 凭证。**未配置时带凭证的写入 503 `encryption_not_configured`（fail-closed）**；轮换会使存量密文不可解密，需重新录入各源/各配置凭证 |
 | `MASTER_KEY` | 预留 | 后续版本敏感凭证加密（M1 起预留，当前无消费方） |
-| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | CI/CD | GitHub secrets，tag 触发的自动部署（见下） |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | CI/CD | GitHub secrets，tag 触发的**演示实例**自动部署（见下） |
 
 ### 部署步骤
 
@@ -115,12 +115,19 @@ pnpm --filter web build && pnpm --filter worker deploy
 
 ### CI/CD
 
-- push / PR：`test` job 串行跑递归测试、core 边界门禁（含 fixture）、core/worker 的 `tsc --noEmit` 与本地迁移清单校验；`build-web` job 单独构建前端（`.github/workflows/ci.yml`）。
-- 推送 `v*` tag：在配置 secrets `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 后，自动执行同一套测试 / 边界 / 类型 / 迁移校验 → 前端构建 → D1 远程迁移 → `wrangler deploy`；未配置 secrets 时迁移与部署步骤自动跳过。
+- push / PR：`test` job 串行跑递归测试、core 边界门禁（含 fixture）、core/worker 的 `tsc --noEmit` 与本地迁移清单校验；`build-web` job 并行构建前端（`.github/workflows/ci.yml`）。同一分支的新 run 会取消旧 run（push 与 PR 共用分组），避免重复消耗。
+- 推送 `v*` tag（即发版：更新仓库维护的 **Cloudflare 演示实例**，执行 `wrangler deploy --env demo`，`DEMO_MODE=true`）：preflight 先找该 commit 在 `main` 上成功的 CI run——
+  - 找到：复用它的 `web-dist` 产物，不再重复测试/构建；如果 main CI 还在跑，最多等 10 分钟。
+  - 找不到（tag 打在尚未推到 `main` 的提交上）：自动在 tag 上跑同一套测试/构建，然后部署。
+  - 找到但失败：拒绝部署。
+  未配置 secrets 时迁移与部署步骤自动跳过。
+- 发版不需要记顺序，直接打 tag 推上去即可；先推 `main` 只是能让部署复用已有产物、更快：
 
 ```bash
 git tag v1.0.0 && git push origin v1.0.0
 ```
+
+> 这里的自动部署只更新本仓库的演示实例（`--env demo`），不会更新任何人自部署的实例；自部署请按上面的“部署步骤”自行执行迁移与 `wrangler deploy`。
 
 ### Workers AI 绑定注意（M7 已知限制）
 
@@ -292,7 +299,7 @@ env = { QUERYJUDGE_BASE_URL = "https://queryjudge.example.com", QUERYJUDGE_API_T
 - **租户隔离**：全部业务表 `tenant_id` 行级隔离，中间件强制注入
 - **数据层**：D1 schema（tenants / users / memberships / projects）+ Drizzle ORM，迁移幂等可重跑
 - **前端**：Vue 3 + Element Plus；setup / login / 项目 / 成员页面；Pinia 状态管理；vue-i18n 中文优先
-- **部署**：tag 触发的部署流水线 + 本 README 的自部署指南
+- **部署**：tag 触发的演示实例部署流水线 + 本 README 的自部署指南
 
 ### M2 功能清单
 
@@ -483,7 +490,7 @@ packages/worker    Cloudflare 适配器（入口/D1 客户端/绑定）、wrangl
 packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
 packages/mcp       stdio MCP server，包装 REST API
 docs/              设计文档与各里程碑实施计划
-.github/workflows/ CI（test + build-web + tag 触发的 deploy）
+.github/workflows/ CI（test + build-web + tag 触发的演示实例 deploy）
 ```
 
 ## 已知限制

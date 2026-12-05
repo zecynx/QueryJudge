@@ -2,10 +2,104 @@ name: CI
 
 on:
   push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
   pull_request:
 
+# Superseded runs for the same branch are cancelled. Push and pull_request
+# events share a group, so a PR update does not run the same commit twice.
+# Tag runs are never cancelled mid-deploy.
+concurrency:
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
+  # A tag deploy first looks for the CI run of the same commit on main.
+  # - Found and green: reuse its web-dist artifact, run no tests/build again.
+  # - Not found (tag points at a commit never pushed to main): fall back to
+  #   running the checks on the tag itself.
+  # - Found and red: refuse to deploy.
+  # So `git push origin <tag>` works on its own; no ordering to remember.
+  preflight:
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      run_id: ${{ steps.check.outputs.run_id }}
+    steps:
+      - name: Find CI run for this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          found=""
+          status=""
+          conclusion=""
+          result="{}"
+          # A run usually appears within seconds when main and the tag are
+          # pushed together; if none shows up, treat the commit as untested.
+          for attempt in $(seq 1 44); do
+            result=$(gh run list \
+              --workflow ci.yml \
+              --commit "$sha" \
+              --branch main \
+              --limit 1 \
+              --json databaseId,status,conclusion \
+              --jq '.[0] // {}')
+            status=$(jq -r '.status // ""' <<<"$result")
+            conclusion=$(jq -r '.conclusion // ""' <<<"$result")
+            if [ -n "$status" ]; then
+              found=1
+              if [ "$status" = "completed" ]; then
+                break
+              fi
+            elif [ "$attempt" -gt 4 ]; then
+              break
+            fi
+            sleep 15
+          done
+          if [ -z "$found" ]; then
+            echo "mode=local" >> "$GITHUB_OUTPUT"
+            echo "No CI run for $sha on main; running checks on the tag."
+            exit 0
+          fi
+          if [ "$status" != "completed" ]; then
+            echo "::error::CI run for $sha on main did not finish within 10 minutes."
+            exit 1
+          fi
+          case "$conclusion" in
+            success)
+              run_id=$(jq -r '.databaseId' <<<"$result")
+              echo "mode=reuse" >> "$GITHUB_OUTPUT"
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              echo "Reusing successful CI run $run_id"
+              ;;
+            cancelled|skipped)
+              echo "mode=local" >> "$GITHUB_OUTPUT"
+              echo "CI run for $sha was $conclusion; running checks on the tag."
+              ;;
+            *)
+              echo "::error::CI run for $sha on main completed with '$conclusion'; refusing to deploy."
+              exit 1
+              ;;
+          esac
+
   test:
+    needs: [preflight]
+    if: >-
+      always() && !cancelled() &&
+      (
+        !startsWith(github.ref, 'refs/tags/') ||
+        needs.preflight.outputs.mode == 'local'
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +117,13 @@ jobs:
       - run: pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 
   build-web:
+    needs: [preflight]
+    if: >-
+      always() && !cancelled() &&
+      (
+        !startsWith(github.ref, 'refs/tags/') ||
+        needs.preflight.outputs.mode == 'local'
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,13 +134,33 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter web build
+      # Keep the artifact for main pushes (deployable) and for the fallback
+      # path where the tag run had to build the web app itself.
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || needs.preflight.outputs.mode == 'local'
+        with:
+          name: web-dist
+          path: packages/web/dist
+          if-no-files-found: error
 
   deploy:
-    # Job-level if cannot reference secrets; check their env mappings below.
+    needs: [preflight, test, build-web]
     if: >-
-      github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/tags/')
+      always() && !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.preflight.result == 'success' &&
+      (
+        needs.preflight.outputs.mode == 'reuse' ||
+        (
+          needs.preflight.outputs.mode == 'local' &&
+          needs.test.result == 'success' &&
+          needs.build-web.result == 'success'
+        )
+      )
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -51,13 +172,22 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r --workspace-concurrency=1 test
-      - run: pnpm --filter @queryjudge/core check:boundary
-      - run: pnpm --filter @queryjudge/core check:boundary:test
-      - run: pnpm --filter @queryjudge/core exec tsc --noEmit
-      - run: pnpm --filter worker exec tsc --noEmit
-      - run: pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
-      - run: pnpm --filter web build
+
+      - name: Download web build (reused from main CI)
+        if: needs.preflight.outputs.mode == 'reuse' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+          run-id: ${{ needs.preflight.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download web build (built by this run)
+        if: needs.preflight.outputs.mode == 'local' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: packages/web/dist
+
       - name: Apply D1 migrations (demo)
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         # Code and schema must ship together: a deploy without the latest

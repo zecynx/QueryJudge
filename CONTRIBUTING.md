@@ -37,7 +37,7 @@ pnpm --filter web dev
   ```
 
 - 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件。
-- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，并单独执行 `pnpm --filter web build`。
+- CI（`.github/workflows/ci.yml`）对每个分支 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，并单独执行 `pnpm --filter web build`；`v*` tag 用于发版、自动更新本仓库的 Cloudflare 演示实例（`wrangler deploy --env demo`），它优先复用该 commit 在 `main` 上成功 CI run 的 `web-dist` 产物，找不到时（tag 打在未推 `main` 的提交上）自动在 tag 上补跑同一套检查，因此直接推 tag 即可发版。
 
 ## 数据库迁移
 
