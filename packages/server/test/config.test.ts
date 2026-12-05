@@ -48,6 +48,10 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ PORT: "http" })).toThrow(/PORT/);
   });
 
+  it("allows port 0 for an ephemeral listener", () => {
+    expect(loadConfig({ PORT: "0" }).port).toBe(0);
+  });
+
   it("rejects a non-positive concurrency", () => {
     expect(() => loadConfig({ SCORING_CONCURRENCY: "0" })).toThrow(/SCORING_CONCURRENCY/);
   });

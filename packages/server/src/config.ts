@@ -20,13 +20,23 @@ function positiveInteger(name: string, value: string | undefined, fallback: numb
   return parsed;
 }
 
+/** Port 0 asks the OS for an ephemeral port (used by tests and `serve`). */
+function portNumber(value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error("PORT must be a positive integer");
+  }
+  return parsed;
+}
+
 function optional(value: string | undefined): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
-    port: positiveInteger("PORT", env.PORT, 3000),
+    port: portNumber(env.PORT, 3000),
     host: env.HOST || "0.0.0.0",
     databasePath: env.DATABASE_PATH || "./data/queryjudge.db",
     migrationsDir: env.MIGRATIONS_DIR || "../core/drizzle",
