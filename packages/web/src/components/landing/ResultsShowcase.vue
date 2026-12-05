@@ -63,9 +63,13 @@ const rows = [
           <span class="rs-values-arrow" aria-hidden="true">→</span>
           <span class="rs-to">{{ metric.to }}</span>
         </dd>
-        <span class="rs-delta rs-delta--up"><span aria-hidden="true">↑</span> {{ metric.delta }}</span>
+        <dd class="rs-delta rs-delta--up">
+          <span aria-hidden="true">↑</span> {{ metric.delta }}
+        </dd>
       </div>
     </dl>
+
+    <p class="rs-scroll-hint">{{ t("page.landing.resultsScrollHint") }}</p>
 
     <div class="rs-table-wrap">
       <table class="rs-table">
@@ -159,7 +163,7 @@ const rows = [
 .rs-metric-label {
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.02em;
 }
 
@@ -193,9 +197,9 @@ const rows = [
 
 .rs-delta {
   display: inline-block;
-  margin-top: 8px;
+  margin: 8px 0 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -206,6 +210,10 @@ const rows = [
 .rs-table-wrap {
   overflow-x: auto;
   border-top: 1px solid var(--line-strong);
+}
+
+.rs-scroll-hint {
+  display: none;
 }
 
 .rs-table {
@@ -224,7 +232,7 @@ const rows = [
 .rs-table thead th {
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.02em;
 }
@@ -239,7 +247,7 @@ const rows = [
   border-top: 1px solid var(--line);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   font-weight: 400;
 }
@@ -247,7 +255,7 @@ const rows = [
 .rs-table tbody .rs-query {
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .rs-chip {
@@ -274,6 +282,16 @@ const rows = [
 
   .rs-head {
     padding: var(--space-3);
+  }
+
+  .rs-scroll-hint {
+    display: block;
+    margin: 0;
+    padding: 8px var(--space-3) 0;
+    color: var(--text-faint);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-align: right;
   }
 
   .rs-to {

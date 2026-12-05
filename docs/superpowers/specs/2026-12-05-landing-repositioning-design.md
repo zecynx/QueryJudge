@@ -136,4 +136,6 @@
 - `packages/web/src/pages/LandingPage.vue`:板块顺序与结构调整,新增痛点、结果板块;QC/AI 独立板块;页脚 CTA。
 - `packages/web/src/components/landing/HeroCascade.vue`:重做为"协同判定台"概念组件(可改名 `HeroBoard.vue`)。
 - 新增 `packages/web/src/components/landing/ResultsShowcase.vue`:结果指标板概念视觉。
+- `packages/web/index.html`:标题与 meta description 同步新定位。
+- `packages/web/public/robots.txt`:允许爬虫索引。
 - 测试同步:`landing-content.test.ts`、`landing-nav.test.ts`、`landing-cta.test.ts`、`demo.test.ts`。

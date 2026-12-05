@@ -1383,6 +1383,7 @@ export default {
       navSetup: "前往初始化",
       heroEyebrow: "开源 · 搜索质量评测平台",
       heroTitle: "AI 驱动的搜索相关性评估",
+      heroTitleLines: ["AI 驱动的", "搜索相关性评估"],
       heroSubLines: [
         "搭建 Human-AI 协同评测机制，按场景决定 AI 与测评人员如何分工。",
         "校准、双盲与仲裁机制保障结果可信，每一轮产出可对比的量化指标。",
@@ -1474,6 +1475,7 @@ export default {
       resultsRoundB: "第 2 轮",
       resultsQuery: "关键词",
       resultsDelta: "环比",
+      resultsScrollHint: "左右滑动查看完整指标",
       resultsDrillNote: "每个数字都可下钻到判定明细与 AI 判定理由。",
       qcTitle: "评测质量控制",
       qc: [

@@ -8,6 +8,7 @@ describe("landing content (repositioning)", () => {
 
   it("hero leads with the product name and the Human-AI collaboration promise", () => {
     expect(landing.heroTitle).toBe("AI 驱动的搜索相关性评估");
+    expect(landing.heroTitleLines).toEqual(["AI 驱动的", "搜索相关性评估"]);
     expect(landing.heroSubLines).toHaveLength(2);
     expect(landing.heroSubLines[0]).toContain("Human-AI 协同评测");
     expect(landing.heroSubLines[0]).not.toContain("全量判定");
@@ -51,6 +52,7 @@ describe("landing content (repositioning)", () => {
   it("results section promises metrics, comparison, and drilldown", () => {
     expect(landing.resultsTitle).toBe("评测结果与多轮对比");
     expect(landing.resultsSampleNote).toBe("示例数据");
+    expect(landing.resultsScrollHint).toContain("滑动");
     expect(landing.resultsDrillNote).toContain("下钻");
   });
 

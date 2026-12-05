@@ -59,6 +59,7 @@ interface Pillar {
   comingSoon?: boolean;
 }
 
+const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
 const pains = computed(() => tm("page.landing.pains") as Pillar[]);
 const modes = computed(() => tm("page.landing.modes") as ModeStep[]);
@@ -154,7 +155,13 @@ async function enterAs(role: DemoRole): Promise<void> {
       <section class="hero">
         <div class="hero-copy">
           <p class="hero-eyebrow">{{ t("page.landing.heroEyebrow") }}</p>
-          <h1 class="hero-title">{{ t("page.landing.heroTitle") }}</h1>
+          <h1 class="hero-title">
+            <span
+              v-for="(line, index) in heroTitleLines"
+              :key="index"
+              class="hero-title-line"
+            >{{ line }}</span>
+          </h1>
           <p v-for="(line, index) in heroSubLines" :key="index" class="hero-sub">{{ line }}</p>
           <div class="hero-actions">
             <template v-if="cta.kind === 'demo'">
@@ -372,6 +379,9 @@ async function enterAs(role: DemoRole): Promise<void> {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  /* Landing surfaces are darker than the app shell; lift faint text to meet
+   * 4.5:1 contrast on --surface (#111113). */
+  --text-faint: #8b8b94;
 }
 
 :global(body:has(.landing)) {
@@ -418,6 +428,7 @@ async function enterAs(role: DemoRole): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 24px;
 }
 
@@ -479,6 +490,10 @@ main {
   font-weight: 700;
   letter-spacing: -0.04em;
   line-height: 1.08;
+}
+
+.hero-title-line {
+  display: block;
 }
 
 .hero-sub {
@@ -1026,6 +1041,10 @@ section[id] {
     font-size: clamp(38px, 6.5vw, 52px);
   }
 
+  .hero-panel {
+    max-width: 560px;
+  }
+
   .mode-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -1069,6 +1088,7 @@ section[id] {
 
   .nav-links {
     grid-column: 1;
+    gap: 14px 16px;
   }
 
   .nav-actions {
