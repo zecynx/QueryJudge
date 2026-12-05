@@ -27,11 +27,12 @@ pnpm --filter web dev
 - **提交前必须全绿**：
 
   ```bash
-  pnpm -r --workspace-concurrency=1 test              # core 普通 Node vitest + worker miniflare 小套件 + web vitest
+  pnpm -r --workspace-concurrency=1 test              # core 普通 Node vitest + worker miniflare 小套件 + mcp + web vitest
   pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
   pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
   pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
   pnpm --filter worker exec tsc --noEmit              # worker 类型检查
+  pnpm --filter worker exec wrangler d1 migrations list queryjudge --local  # 本地迁移清单校验
   pnpm --filter web build                             # 前端构建
   ```
 

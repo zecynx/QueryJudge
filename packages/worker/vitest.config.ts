@@ -4,7 +4,7 @@ import {
   cloudflareTest,
   readD1Migrations,
 } from "@cloudflare/vitest-pool-workers";
-import { configDefaults, defineConfig } from "vitest/config";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig(async () => {
   // Read drizzle-kit generated migrations so tests can apply them to D1.
@@ -13,11 +13,6 @@ export default defineConfig(async () => {
   );
 
   return {
-    // scripts/*.test.mjs runs under Node's built-in test runner
-    // (`node --test`), not in the Workers pool.
-    test: {
-      exclude: [...configDefaults.exclude, "scripts/**"],
-    },
     plugins: [
       cloudflareTest({
         // wrangler.toml declares the Workers AI binding ([ai]) for deployed

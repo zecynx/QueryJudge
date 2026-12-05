@@ -4,6 +4,17 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.2.0] - 2026-12-05
+
+### 平台解耦（P2：核心包抽取）
+
+- 拆出私有包 `@queryjudge/core`：领域模型、Hono 路由、Drizzle schema 与迁移全部迁入，`core/src` 不再依赖 Cloudflare
+- `packages/worker` 收敛为薄适配器：仅剩入口、`Env`、Cloudflare 绑定适配器与 D1 客户端，复用 core 装配应用
+- 新增平台中立的 `Database` 端口（`unitOfWork` / `runSql` / `allSql`），core 的批量写与原生 SQL 统一经端口收口
+- core 测试迁到普通 Node + better-sqlite3 运行，直接应用 `packages/core/drizzle/` 真实迁移；worker 仅保留适配层 miniflare 小套件
+- 边界门禁扩展并迁至 core：额外禁止 `drizzle-orm/d1`、`db.batch`、`.run(sql` 等回退写法，保留 fixture 测试
+- 行为冻结：HTTP、队列、cron、demo、错误码与迁移内容均未改变；`packages/core/drizzle` 为唯一迁移目录（相对 2.1.1 为 100% 重命名）
+
 ## [2.1.1] - 2026-12-05
 
 ### 修复

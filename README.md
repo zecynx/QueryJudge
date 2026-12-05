@@ -461,7 +461,7 @@ pnpm --filter web dev           # http://localhost:5173
 常用命令：
 
 ```bash
-pnpm -r --workspace-concurrency=1 test              # 全部测试（core 普通 Node vitest，worker/ web 各自套件）
+pnpm -r --workspace-concurrency=1 test              # 全部测试（core 普通 Node vitest，mcp / web / worker 各自套件）
 pnpm --filter @queryjudge/core check:boundary       # core 平台边界门禁
 pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测试
 pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
