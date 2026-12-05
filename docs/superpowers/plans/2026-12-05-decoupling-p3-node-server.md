@@ -84,8 +84,10 @@ Dockerfile                    # 根级
 - Create: `packages/core/test/port-surface.ts`
 
 **Interfaces:**
-- Produces: `export type Database = Omit<DrizzleDb, "run" | "all"> & DatabaseOperations;`
-- `DrizzleDb`、`DatabaseOperations`、`attachDatabaseOps` 形状不变。
+- Produces:
+  - `export type QueryDb = Omit<DrizzleDb, "run" | "all">;`（只读查询面，保留 Drizzle 查询构造器）
+  - `export type Database = QueryDb & DatabaseOperations;`
+- `DrizzleDb`、`DatabaseOperations`、`attachDatabaseOps` 形状不变；`Database` 不再可赋值给 `DrizzleDb`（`Omit` 丢失 Drizzle 的私有 `resultKind`），因此只做查询的 helper 参数应改为 `QueryDb`，拿 `Database` 的测试变量应直接标 `Database`。
 
 - [ ] **Step 1: 写编译期失败断言**
 
@@ -115,8 +117,11 @@ Expected: 两个 `Unused '@ts-expect-error' directive` 错误。
 `packages/core/src/db/database.ts`：
 
 ```ts
-export type Database = Omit<DrizzleDb, "run" | "all"> & DatabaseOperations;
+export type QueryDb = Omit<DrizzleDb, "run" | "all">;
+export type Database = QueryDb & DatabaseOperations;
 ```
+
+> 为什么不是单行 `Omit<...> & DatabaseOperations`：`Omit` 会丢掉 Drizzle 基类的私有 `resultKind`，导致端口类型不能再传给任何 `DrizzleDb` 参数。加入 `QueryDb` 作为查询-only 超级类型，`DrizzleDb` 与 `Database` 都可赋给它；只读 helper 用它，写入端口用 `Database`。这是类型层修正，不改变运行时。
 
 `packages/core/test/audit.test.ts` 三处裸调用改为端口方法：
 - 第 236 行的 `SELECT`：用 `allSql<{ name: string }>` 取行，断言 `rows.map((r) => r.name)`；不要依赖 D1 的 `result.results` 形状。
@@ -223,7 +228,7 @@ export function migrateDatabase(db: PortDatabase, migrationsDir: string): void;
 }
 ```
 
-`vitest.config.ts` 与 core 相同（`pool: "forks"`、20s/30s、include `test/**/*.test.ts`）。
+`vitest.config.ts`：`include: ["test/**/*.test.ts"]`、`pool: "forks"`、`testTimeout: 20_000`、`hookTimeout: 30_000`（与 core 一致；不要 `setupFiles`）。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -360,8 +365,12 @@ describe("sqlite database port", () => {
 
 - [ ] **Step 2: 确认 RED**
 
-Run: `pnpm --filter @queryjudge/server exec vitest run`
-Expected: 模块不存在（`../src/config` / `../src/db/sqlite`）。
+先建包与配置（`package.json`、`tsconfig.json`、`vitest.config.ts`）与两个测试文件，然后：
+```bash
+pnpm install
+pnpm --filter @queryjudge/server test
+```
+Expected: 两个测试文件都因 `../src/config` / `../src/db/sqlite` 不存在而失败。
 
 - [ ] **Step 3: 实现 config 与 sqlite**
 
@@ -393,9 +402,10 @@ return { raw, db: attachDatabaseOps(orm as unknown as DrizzleDb, ops) };
 ```bash
 pnpm --filter @queryjudge/server test
 pnpm --filter @queryjudge/server exec tsc --noEmit
+pnpm install
 pnpm install --frozen-lockfile
 ```
-Expected: 7 个测试通过；tsc 干净；lockfile 已包含新包（`pnpm install` 更新）。
+Expected: 7 个测试通过；tsc 干净；第二次 `pnpm install --frozen-lockfile` 通过（lockfile 已包含新包）。
 
 - [ ] **Step 5: 提交**
 
@@ -567,7 +577,7 @@ export function recoverPendingJobs(
 ): Promise<{ searchFetch: number; llmAnnotate: number }>;
 
 // scheduler.ts
-export function nextRun(cron: string, now: Date): Date;      // 仅支持 "M H * * *"
+export function nextRun(cron: string, now: Date): Date;      // 支持 "M * * * *"（每小时）与 "M H * * *"（每日）
 export function startScheduler(opts: {
   onHourlyRecovery: () => Promise<void>;
   onDemoReset: () => Promise<void>;
@@ -652,11 +662,10 @@ describe("in-process queue", () => {
 - [ ] **Step 3: 实现**
 
 `queue.ts` 要点：
-- 内部 `active` 计数 + 待跑队列（FIFO）；`schedule()` 在 `active < concurrency` 时取任务执行。
-- 每个投递创建 `message` 对象，`ack`/`retry` 设置布尔状态；consumer 返回后：`retried && deliverCount < retryDelaysMs.length` → `sleep(delay)` 后重新入队（`deliverCount + 1`）；否则若 `retried` 记 `onError(new Error("queue retry exhausted"))`。
+- 内部 `active` 计数 + 待跑队列（FIFO）+ `pending` 总计数；`send`/`sendBatch` 每投递一个 body 就 `pending += 1`；`schedule()` 在 `active < concurrency` 时取任务执行。
+- 每个投递创建 `message` 对象，`ack`/`retry` 设置布尔状态；consumer 返回后：`retried && deliverCount < retryDelaysMs.length` → `sleep(delay)` 后重新入队（`deliverCount + 1`）；否则若 `retried` 记 `onError(new Error("queue retry exhausted"))`，最后 `pending -= 1`。
 - consumer 抛错视为 retry（与 handler 内 catch 等价）。
-- `idle()`：等待队列空且 `active === 0`；用 `Promise` 集合 +
-  `await Promise.allSettled([...inFlight])` 循环。
+- `idle()`：循环等待直到 `queued.length === 0 && active === 0 && pending === 0`（`pending` 覆盖正在 sleep 的重试，避免 idle 提前返回）。
 - `sendBatch` 每个 body 独立投递（云端是同一批，但我们的消费者逐条处理，语义等价；注释说明）。
 
 `recoverPendingJobs`：
@@ -666,8 +675,8 @@ describe("in-process queue", () => {
 - 队列缺失时返回 0（降级语义）。
 
 `scheduler.ts`：
-- `nextRun` 解析 `M H * * *`（分钟与小时必须是数字）；非法格式抛错。
-- `startScheduler` 为两个固定 cron 计算下一次并 `setTimeout`；触发后 `await handler()`（catch + `console.error`），再排下一次。`stop()` 清两个 timer。
+- `nextRun` 支持 `M * * * *`（每小时第 M 分）与 `M H * * *`（每日 H:M，UTC）；分钟必须是 0–59，小时必须是 0–23 或 `*`，其余字段必须是 `*`；非法格式抛错。
+- `startScheduler` 用 `"7 * * * *"` 注册每小时自愈、用 `"17 3 * * *"` 注册 demo 重播种（仅 `demoMode` 为 true 时）；`setTimeout` 到 `nextRun`，触发后 `await handler()`（catch + `console.error`），再排下一次。`stop()` 清两个 timer。
 
 - [ ] **Step 4: 确认 GREEN 并提交**
 
@@ -760,7 +769,7 @@ export function createHttpApp(deps: { services: Services; staticDir: string }): 
 `runtime/bootstrap.ts`：
 - `loadConfig()` → `openDatabase` → `migrateDatabase` → `buildRuntime` → `createHttpApp` → `serve({ fetch, port, hostname })`。
 - 启动调度器：`startScheduler({ demoMode: config.demoMode, onHourlyRecovery: () => runHourlyRecovery(services.db, new Date()), onDemoReset: () => seedDemoData(services.db, services.passwords) })`。`runHourlyRecovery` / `seedDemoData` 从 `@queryjudge/core` 导入；demo handler 仅在 `demoMode` 为 true 时注册。
-- `serve` 返回 node server；`close()` 先 `stop()` 调度器，再 `await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()))`，再 `await runtime.queues.searchFetch.idle()` / `llmAnnotate.idle()`，最后 `raw.close()`；重复调用直接返回。
+- `serve` 返回 node server；`close()` 先 `stop()` 调度器，再 `server.closeAllConnections?.()` 并 `await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()))`（避免 keep-alive 连接拖住关闭），再 `await runtime.queues.searchFetch.idle()` / `llmAnnotate.idle()`，最后 `raw.close()`；重复调用直接返回。
 - 启动顺序：先迁移 → 建 runtime → `await runtime.recovery()` → 监听。恢复失败只 `console.error`，不阻止启动。
 - `index.ts`：`const server = await startServer(); console.log(...)`；`SIGINT`/`SIGTERM` → `await server.close(); process.exit(0)`。
 

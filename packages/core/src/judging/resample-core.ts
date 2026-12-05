@@ -1,5 +1,5 @@
 import { and, count, eq, inArray } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   arbitrations,
   assignments,
@@ -58,7 +58,7 @@ function pickResampleRater(
  * scanning past duplicate draws preserves the 2:1 weights without ever
  * assigning the same pair twice. The unweighted path is the original draw. */
 async function drawPairs(
-  db: DrizzleDb,
+  db: QueryDb,
   roundId: string,
   candidateIds: readonly string[],
   drawCount: number,
@@ -95,7 +95,7 @@ async function drawPairs(
  * and done-round checks; this function retains the original in-flight guard,
  * candidate filters, draw size, rater selection, and assignment semantics. */
 export async function runResample(
-  db: DrizzleDb,
+  db: QueryDb,
   args: {
     tenantId: string;
     projectId: string;

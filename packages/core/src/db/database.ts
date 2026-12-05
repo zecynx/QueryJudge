@@ -5,6 +5,10 @@ import type * as schema from "./schema";
 
 export type DrizzleDb = BaseSQLiteDatabase<"sync" | "async", unknown, typeof schema>;
 
+/** Query-builder surface of the handle: everything except Drizzle's raw
+ *  statement runners, which the port intentionally does not expose. */
+export type QueryDb = Omit<DrizzleDb, "run" | "all">;
+
 export interface UnitOfWorkResult {
   changes: number;
 }
@@ -17,7 +21,7 @@ export interface DatabaseOperations {
   allSql<T = unknown>(query: SQLWrapper): Promise<T[]>;
 }
 
-export type Database = DrizzleDb & DatabaseOperations;
+export type Database = QueryDb & DatabaseOperations;
 
 /** Attaches the dialect-neutral database operations to a Drizzle handle. */
 export function attachDatabaseOps(

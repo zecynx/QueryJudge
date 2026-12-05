@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -21,7 +21,7 @@ import {
 
 const BASE = "http://example.com";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let queryId = "";

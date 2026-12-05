@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.worktrees
+**/dist
+**/.wrangler
+data
+**/data
+.dev.vars
+**/.dev.vars
+.demo-reset-token
+.superpowers

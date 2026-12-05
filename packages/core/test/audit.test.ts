@@ -233,11 +233,11 @@ describe("audit_logs table", () => {
   });
 
   it("creates the tenant and project created_at indexes", async () => {
-    const result = (await db.run(sql`
+    const rows = await db.allSql<{ name: string }>(sql`
       SELECT name FROM sqlite_master
       WHERE type = 'index' AND tbl_name = 'audit_logs'
-    `)) as { results: { name: string }[] };
-    const names = result.results.map((r) => r.name);
+    `);
+    const names = rows.map((r) => r.name);
     expect(names).toContain("audit_logs_tenant_id_created_at_idx");
     expect(names).toContain("audit_logs_project_id_created_at_idx");
   });
@@ -717,7 +717,7 @@ describe("best-effort writes", () => {
   });
 
   it("keeps the business response at 200 when the audit insert fails", async () => {
-    await db.run(sql`
+    await db.runSql(sql`
       CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_logs
       BEGIN SELECT RAISE(ABORT, 'forced audit failure'); END
     `);
@@ -735,7 +735,7 @@ describe("best-effort writes", () => {
       const audits = await logsFor("project.update");
       expect(audits).toHaveLength(0);
     } finally {
-      await db.run(sql`DROP TRIGGER IF EXISTS fail_audit_insert`);
+      await db.runSql(sql`DROP TRIGGER IF EXISTS fail_audit_insert`);
     }
   });
 });

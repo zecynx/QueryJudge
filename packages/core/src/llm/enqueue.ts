@@ -17,7 +17,7 @@
 // main flow.
 
 import { and, eq, inArray } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import { evalRounds, llmConfigs, llmJobs, pairs } from "../db/schema";
 import type { JobQueue } from "../runtime/services";
 import type { LlmMessageBody } from "./annotate-consumer";
@@ -156,7 +156,7 @@ const SEND_CHUNK_SIZE = 100;
  * pairs considered (the rejudge hook passes the pairs it just transitioned).
  */
 export async function enqueueLlmJobs(
-  db: DrizzleDb,
+  db: QueryDb,
   queue: JobQueue<LlmMessageBody> | undefined,
   roundId: string,
   pairIds?: string[],

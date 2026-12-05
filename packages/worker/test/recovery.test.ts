@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, desc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { createDb, type Database } from "../src/db/client";
 import {
   ASSIGNMENT_TTL_HOURS,
   runHourlyRecovery,
@@ -43,7 +43,7 @@ const NOW = new Date("2026-11-30T12:00:00Z");
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 
 async function makeProject(): Promise<string> {

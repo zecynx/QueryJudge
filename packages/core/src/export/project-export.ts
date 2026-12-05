@@ -1,5 +1,5 @@
 import { eq, inArray } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   arbitrations,
   assignments,
@@ -98,7 +98,7 @@ export interface ProjectExport {
  * (pair-bound, round-bound, golden-task-bound) and are merged by id.
  */
 export async function buildProjectExport(
-  db: DrizzleDb,
+  db: QueryDb,
   projectId: string,
 ): Promise<ProjectExport> {
   const queryRows = await db

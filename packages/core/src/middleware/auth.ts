@@ -6,7 +6,7 @@ import {
   readSessionWithRenewal,
   type SessionReadResult,
 } from "../auth/session";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import {
   apiTokens,
   memberships,
@@ -21,12 +21,12 @@ export const SESSION_COOKIE = "re_session";
 export const SESSION_MAX_AGE_SECONDS = 604800;
 const API_TOKEN_USED_THROTTLE_MS = 60 * 60 * 1000;
 
-export function sessionCookie(token: string): string {
-  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+export function sessionCookie(token: string, secure = true): string {
+  return `${SESSION_COOKIE}=${token}; HttpOnly;${secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
 }
 
-export function clearedSessionCookie(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+export function clearedSessionCookie(secure = true): string {
+  return `${SESSION_COOKIE}=; HttpOnly;${secure ? " Secure;" : ""} SameSite=Lax; Path=/; Max-Age=0`;
 }
 
 function unauthorized(c: {
@@ -38,7 +38,7 @@ function unauthorized(c: {
 /** Shared users.active check for both credential types, so disabling a user
  * revokes sessions and API tokens identically. */
 async function isActiveUser(
-  db: DrizzleDb,
+  db: QueryDb,
   userId: string,
   tenantId: string,
 ): Promise<boolean> {
@@ -140,7 +140,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   }
 
   if (result.renewed) {
-    c.header("Set-Cookie", sessionCookie(token));
+    c.header("Set-Cookie", sessionCookie(token, services(c).config.secureCookies !== false));
   }
   c.set("session", result.session);
   c.set("authMethod", "session");

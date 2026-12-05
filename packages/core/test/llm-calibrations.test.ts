@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb, servicesFor, drainQueues } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -27,7 +27,7 @@ const BASE = "http://example.com";
 const HEX_KEY =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let adminCookie = "";
 

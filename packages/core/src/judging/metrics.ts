@@ -1,5 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
-import type { DrizzleDb } from "../db/database";
+import type { QueryDb } from "../db/database";
 import { judgments, pairs } from "../db/schema";
 
 /**
@@ -211,7 +211,7 @@ export function resolvePairFinal(
  * llm votes), llm (llm votes only), human_agreed (human votes only).
  */
 export async function resolveRoundGrades(
-  db: DrizzleDb,
+  db: QueryDb,
   roundId: string,
 ): Promise<PairGrade[]> {
   const rows = await db

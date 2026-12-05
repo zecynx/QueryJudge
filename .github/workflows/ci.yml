@@ -114,6 +114,7 @@ jobs:
       - run: pnpm --filter @queryjudge/core check:boundary:test
       - run: pnpm --filter @queryjudge/core exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
+      - run: pnpm --filter @queryjudge/server exec tsc --noEmit
       - run: pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 
   build-web:
@@ -142,6 +143,27 @@ jobs:
           name: web-dist
           path: packages/web/dist
           if-no-files-found: error
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build -t queryjudge:ci .
+          docker run -d --name queryjudge-ci -p 3000:3000 \
+            -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+            -v queryjudge-ci-data:/data queryjudge:ci
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 30); do curl -fsS http://localhost:3000/api/health && break; sleep 1; done
+          # The loop masks a never-ready container; this final probe is fatal.
+          curl -fsS http://localhost:3000/api/health
+          curl -fsS http://localhost:3000/ | grep -q '<div id="app"></div>'
+      - name: Show logs and clean up
+        if: always()
+        run: |
+          docker logs queryjudge-ci || true
+          docker rm -f queryjudge-ci || true
 
   deploy:
     needs: [preflight, test, build-web]

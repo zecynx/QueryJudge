@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb, drainQueues } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -28,7 +28,7 @@ const HEX_KEY =
 const PLAINTEXT = "sk-super-secret-key";
 const PLAINTEXT_2 = "sk-rotated-secret-key";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let project2Id = "";

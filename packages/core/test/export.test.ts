@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { count, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -39,7 +39,7 @@ const HEX_KEY =
 const SEARCH_SECRET = "search-basic-auth-plaintext";
 const LLM_SECRET = "sk-llm-plaintext-key";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let otherTenantId = "";
 let projectId = "";

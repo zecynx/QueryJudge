@@ -1,5 +1,5 @@
 import { SELF, applyD1Migrations, env, createDb } from "./helpers";
-import type { DrizzleDb, Env } from "./helpers";
+import type { Database, Env } from "./helpers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
@@ -27,7 +27,7 @@ const PLAINTEXT = "ApiKey super-secret-value";
 const PLAINTEXT_2 = "ApiKey rotated-secret-value";
 const QUERY_SECRET = "query-token-supersecret";
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let project2Id = "";
