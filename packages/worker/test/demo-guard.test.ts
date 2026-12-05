@@ -2,6 +2,7 @@
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
+import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
 import {
   DEMO_ADMIN_EMAIL,
@@ -42,7 +43,7 @@ describe("demo write guard", () => {
   beforeAll(async () => {
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
     const db = createDb(DEMO_ENV);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
   });
 
   it("blocks destructive endpoints for the demo admin in demo mode", async () => {
@@ -124,7 +125,7 @@ describe("demo write guard", () => {
 
   it("does not block when DEMO_MODE is off", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
     const cookie = await loginDemo(env as Env);
     const headers = { "Content-Type": "application/json", cookie };
 

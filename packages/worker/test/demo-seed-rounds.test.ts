@@ -3,6 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { and, asc, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
 import {
   assignments,
@@ -34,7 +35,7 @@ describe("demo seed rounds", () => {
 
   it("seeds five rounds with consistent metrics semantics", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     // Round statuses: done / done / rating / done / arbitrating.
     const rounds = await db.select().from(evalRounds).orderBy(asc(evalRounds.id));
@@ -94,7 +95,7 @@ describe("demo seed rounds", () => {
 
   it("seeds two calibrated AI judges with kappa, ECE and a passing gate", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     const configs = await db.select().from(llmConfigs);
     expect(configs).toHaveLength(2);
@@ -132,7 +133,7 @@ describe("demo seed rounds", () => {
 
   it("round 3 has claimable pending pairs for the demo account", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
     const pending = await db
       .select()
       .from(pairs)
@@ -142,7 +143,7 @@ describe("demo seed rounds", () => {
 
   it("attributes a deterministic subset of round-1 first votes to the demo rater", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     const demoAssignments = await db
       .select()
@@ -200,7 +201,7 @@ describe("demo seed rounds", () => {
 describe("demo seed round-3 work queues", () => {
   it("seeds arbitration-pending cases with two disagreeing votes and no admin vote", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     const pending = await db
       .select()
@@ -221,7 +222,7 @@ describe("demo seed round-3 work queues", () => {
 
   it("seeds invalidated pairs with staged previous data and a diffable previous snapshot", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     const invalidated = await db
       .select()

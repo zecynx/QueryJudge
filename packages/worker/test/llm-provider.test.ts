@@ -13,6 +13,7 @@ import {
   renderPrompt,
   type AnnotateContext,
 } from "../src/llm/prompt";
+import type { WorkersAiRunner } from "../src/runtime/services";
 
 async function llmErrorFrom(promise: Promise<unknown>): Promise<LlmError> {
   try {
@@ -397,7 +398,7 @@ describe("annotateWithWorkersAI", () => {
     const run = vi.fn(async () => ({
       response: '{"grade": 3, "reason": "完全相关"}',
     }));
-    const ai = { run } as unknown as Ai;
+    const ai = { run } as unknown as WorkersAiRunner;
     const result = await annotateWithWorkersAI(
       ai,
       "@cf/meta/llama-3.1-8b-instruct",
@@ -415,7 +416,9 @@ describe("annotateWithWorkersAI", () => {
   });
 
   it("maps a missing response field to invalid_response", async () => {
-    const ai = { run: async () => ({ unexpected: true }) } as unknown as Ai;
+    const ai = {
+      run: async () => ({ unexpected: true }),
+    } as unknown as WorkersAiRunner;
     const error = await llmErrorFrom(annotateWithWorkersAI(ai, "m", "P", 3));
     expect(error.code).toBe("invalid_response");
   });
@@ -425,7 +428,7 @@ describe("annotateWithWorkersAI", () => {
       run: async () => {
         throw new Error("model unavailable");
       },
-    } as unknown as Ai;
+    } as unknown as WorkersAiRunner;
     const error = await llmErrorFrom(annotateWithWorkersAI(ai, "m", "P", 3));
     expect(error.code).toBe("http_error");
     expect(error.message).toContain("model unavailable");

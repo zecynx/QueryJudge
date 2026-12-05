@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   evalRounds,
   fetchJobs,
@@ -38,6 +39,7 @@ import {
 } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor, services } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Db = ReturnType<typeof createDb>;
@@ -277,7 +279,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -316,7 +318,7 @@ app.post(
       if (sourceRows.length === 0) {
         return c.json({ error: "not_found" }, 404);
       }
-      const searchFetch = c.env.SEARCH_FETCH;
+      const searchFetch = services(c).queues.searchFetch;
       if (!searchFetch) {
         // wrangler.toml always binds SEARCH_FETCH; only a misconfigured
         // deployment (or a hand-rolled test env) can land here.
@@ -340,7 +342,7 @@ app.post(
           return c.json({ error: "empty_set" }, 409);
         }
         if (
-          isDemoMode(c.env) &&
+          isDemoMode(services(c).config) &&
           set.memberQueryIds.length > DEMO_ROUND_QUERY_CAP
         ) {
           return c.json({ error: "demo_round_too_large" }, 409);
@@ -454,7 +456,7 @@ app.post(
 );
 
 app.get("/projects/:id/rounds", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -548,7 +550,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", importSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -700,7 +702,7 @@ app.post(
     // M7: pairs that stayed pending through reuse detection get LLM
     // annotation jobs when the round's judging mode names configs (no-op
     // for human rounds and when the queue binding is missing).
-    await enqueueLlmJobs(db, c.env, roundId);
+    await enqueueLlmJobs(db, services(c).queues.llmAnnotate, roundId);
 
     return c.json(
       {
@@ -721,7 +723,7 @@ app.post(
  * URLs). Deliberately role-open; heavier detail stays on the gated
  * endpoints below. */
 app.get("/rounds/:id", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const roundId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -741,7 +743,7 @@ app.get("/rounds/:id", async (c) => {
 /** Round progress for the judging dashboard: pair counts by status plus an
  * integer completion percent (finalized / total, 0 for an empty round). */
 app.get("/rounds/:id/progress", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const roundId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -865,7 +867,7 @@ app.post(
   "/rounds/:id/fetch/retry",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -900,14 +902,18 @@ app.post(
     // untouched, while the former can return to draft (M6 final-review item).
     if (retryable.length === 0) {
       if (found.round.status === "collecting") {
-        await finalizeRoundIfComplete(db, c.env, roundId);
+        await finalizeRoundIfComplete(
+          db,
+          services(c).queues.llmAnnotate,
+          roundId,
+        );
       }
       return c.json({ retried: 0 });
     }
 
     // Checked BEFORE any reset: resetting jobs without a queue to dispatch
     // them would strand the round with pending jobs that never resolve.
-    const searchFetch = c.env.SEARCH_FETCH;
+    const searchFetch = services(c).queues.searchFetch;
     if (!searchFetch) {
       return c.json({ error: "queue_not_configured" }, 503);
     }
@@ -956,7 +962,7 @@ app.post(
   "/rounds/:id/annotate/retry",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -992,7 +998,7 @@ app.post(
 
     // Checked BEFORE any reset: resetting jobs without a queue to dispatch
     // them would strand the pairs with pending jobs that never resolve.
-    const llmAnnotate = c.env.LLM_ANNOTATE;
+    const llmAnnotate = services(c).queues.llmAnnotate;
     if (!llmAnnotate) {
       return c.json({ error: "queue_not_configured" }, 503);
     }
@@ -1066,7 +1072,7 @@ app.post(
   "/rounds/:id/annotate/fallback",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -1081,31 +1087,29 @@ app.post(
       .where(and(...fallbackPairConditions(db, roundId)));
     let demoted = 0;
     for (const candidate of candidates) {
-      const conditions = fallbackPairConditions(db, roundId, candidate.id);
-      const pairStillEligible = exists(
-        db
-          .select({ one: sql`1` })
-          .from(pairs)
-          .where(and(...fallbackPairConditions(db, roundId, candidate.id))),
-      );
-      const [updated] = await db.batch([
-        db
+      const [updated] = await unitOfWork(db, (tx) => [
+        tx
           .update(pairs)
           .set({
             humanVotesRequired: sql`(${HUMAN_PAIR_VOTES}) + (2 - (${TOTAL_PAIR_VOTES}))`,
           })
-          .where(and(...conditions)),
-        db
+          .where(and(...fallbackPairConditions(tx, roundId, candidate.id))),
+        tx
           .delete(llmJobs)
           .where(
             and(
               eq(llmJobs.roundId, roundId),
               eq(llmJobs.pairId, candidate.id),
-              pairStillEligible,
+              exists(
+                tx
+                  .select({ one: sql`1` })
+                  .from(pairs)
+                  .where(and(...fallbackPairConditions(tx, roundId, candidate.id))),
+              ),
             ),
           ),
       ]);
-      demoted += updated.meta.changes;
+      demoted += updated.changes;
     }
 
     return c.json({ demoted });
@@ -1116,7 +1120,7 @@ app.post(
   "/rounds/:id/start",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 

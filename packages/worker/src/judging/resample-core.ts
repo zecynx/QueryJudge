@@ -20,9 +20,10 @@ function shuffled<T>(items: readonly T[]): T[] {
 }
 
 // IN-list queries leave headroom for their other bind parameters. Assignment
-// rows bind six values each, so sixteen rows fit under D1's 100-variable cap.
+// rows bind seven values each (the application-generated assigned_at is now
+// sent on insert), so fourteen rows fit under D1's 100-variable cap.
 const ID_CHUNK_SIZE = 90;
-const ASSIGNMENT_INSERT_CHUNK_SIZE = 16;
+const ASSIGNMENT_INSERT_CHUNK_SIZE = 14;
 
 async function chunkedByIds<Row>(
   ids: readonly string[],

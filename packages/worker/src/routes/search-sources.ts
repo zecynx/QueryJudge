@@ -32,11 +32,12 @@ import {
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
 import { evalRounds, projects, searchSources } from "../db/schema";
-import type { Env } from "../env";
 import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor, services } from "../runtime/context";
+import type { CoreConfig } from "../runtime/services";
 
 type Db = ReturnType<typeof createDb>;
 type SearchSource = typeof searchSources.$inferSelect;
@@ -138,9 +139,9 @@ function serialize(row: SearchSource) {
 
 /** Loads the credential key; a missing OR malformed key both fail closed
  * (null → caller returns 503 encryption_not_configured). */
-async function credentialKey(env: Env): Promise<CryptoKey | null> {
+async function credentialKey(config: CoreConfig): Promise<CryptoKey | null> {
   try {
-    return await loadCredentialKey(env);
+    return await loadCredentialKey({ CREDENTIAL_KEY: config.credentialKey });
   } catch (error) {
     console.error("credential key rejected:", error);
     return null;
@@ -194,7 +195,7 @@ const testSchema = z
  *    no usable CREDENTIAL_KEY exists
  * `previous` is the currently stored auth (PATCH keep-old-value path). */
 async function buildStoredAuth(
-  env: Env,
+  config: CoreConfig,
   input: { type: "none" | "header" | "query"; name: string; value: string },
   previous: StoredAuth | null,
 ): Promise<{ auth: StoredAuth } | { error: string }> {
@@ -212,7 +213,7 @@ async function buildStoredAuth(
     }
     return { error: "invalid_auth_config" };
   }
-  const key = await credentialKey(env);
+  const key = await credentialKey(config);
   if (!key) {
     return { error: "encryption_not_configured" };
   }
@@ -227,7 +228,7 @@ async function buildStoredAuth(
 
 /** GET / — list the project's sources (auth_config masked). */
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -251,7 +252,7 @@ app.post(
   demoGuard,
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -260,7 +261,11 @@ app.post(
     }
 
     const body = c.req.valid("json");
-    const built = await buildStoredAuth(c.env, body.auth_config, null);
+    const built = await buildStoredAuth(
+      services(c).config,
+      body.auth_config,
+      null,
+    );
     if ("error" in built) {
       return c.json(
         { error: built.error },
@@ -304,7 +309,7 @@ app.patch(
   demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -334,7 +339,7 @@ app.patch(
     }
     if (body.auth_config !== undefined) {
       const built = await buildStoredAuth(
-        c.env,
+        services(c).config,
         body.auth_config,
         parseStoredAuth(row.authConfig),
       );
@@ -369,7 +374,7 @@ app.patch(
 
 /** DELETE /:sid — 409 source_in_use while any eval round references it. */
 app.delete("/:sid", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const sid = c.req.param("sid") ?? "";
   const tenantId = c.get("tenantId");
@@ -416,7 +421,7 @@ app.post(
   demoGuard,
   zValidator("json", testSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -438,7 +443,7 @@ app.post(
 
     let secret = "";
     if (authType !== "none") {
-      const key = await credentialKey(c.env);
+      const key = await credentialKey(services(c).config);
       if (!key) {
         return c.json({ error: "encryption_not_configured" }, 503);
       }

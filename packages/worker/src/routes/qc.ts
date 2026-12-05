@@ -23,6 +23,7 @@ import { cohensKappa } from "../judging/kappa";
 import { parseRoundJudging } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Round = typeof evalRounds.$inferSelect;
@@ -288,7 +289,7 @@ app.get(
   "/rounds/:id/qc",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 

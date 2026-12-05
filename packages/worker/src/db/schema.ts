@@ -11,12 +11,12 @@ import {
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 const updatedAt = () =>
   integer("updated_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 export const setupState = sqliteTable("setup_state", {
   id: text("id").primaryKey(),

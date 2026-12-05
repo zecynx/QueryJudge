@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   arbitrations,
   evalRounds,
@@ -19,6 +20,7 @@ import { jsonColumn } from "../judging/json";
 import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -127,7 +129,7 @@ app.get(
   "/projects/:id/arbitration/next",
   requireRole(...ARBITRATOR_ROLES),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
     const userId = c.get("session").userId;
@@ -215,7 +217,7 @@ app.post(
   "/arbitration/:pairId/submit",
   requireRole(...ARBITRATOR_ROLES),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const pairId = c.req.param("pairId") ?? "";
     const tenantId = c.get("tenantId");
     const userId = c.get("session").userId;
@@ -280,8 +282,8 @@ app.post(
 
     const arbitrationId = crypto.randomUUID();
     try {
-      await db.batch([
-        db.insert(arbitrations).values({
+      await unitOfWork(db, (tx) => [
+        tx.insert(arbitrations).values({
           id: arbitrationId,
           pairId,
           arbitratorId: userId,
@@ -289,7 +291,7 @@ app.post(
           reason,
           overruledAssignmentIds: JSON.stringify(overruled),
         }),
-        db.insert(judgments).values({
+        tx.insert(judgments).values({
           id: crypto.randomUUID(),
           pairId,
           assignmentId: null,

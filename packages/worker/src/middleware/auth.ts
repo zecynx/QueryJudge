@@ -4,31 +4,22 @@ import { createMiddleware } from "hono/factory";
 import { API_TOKEN_PREFIX, hashApiToken } from "../auth/api-token";
 import {
   readSessionWithRenewal,
-  type SessionData,
   type SessionReadResult,
 } from "../auth/session";
-import { createDb, type DrizzleDb } from "../db/client";
+import type { DrizzleDb } from "../db/client";
 import {
   apiTokens,
   memberships,
   users,
   type MembershipRole,
 } from "../db/schema";
-import type { Env } from "../env";
+import { dbFor, services, type AppEnv } from "../runtime/context";
+
+export type { AppEnv } from "../runtime/context";
 
 export const SESSION_COOKIE = "re_session";
 export const SESSION_MAX_AGE_SECONDS = 604800;
 const API_TOKEN_USED_THROTTLE_MS = 60 * 60 * 1000;
-
-export interface AuthVariables {
-  session: SessionData;
-  authMethod: "session" | "token";
-}
-
-export type AppEnv = {
-  Bindings: Env;
-  Variables: AuthVariables;
-};
 
 export function sessionCookie(token: string): string {
   return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
@@ -77,7 +68,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
       return unauthorized(c);
     }
 
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const rows = await db
       .select({
         id: apiTokens.id,
@@ -130,7 +121,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
   let result: SessionReadResult | null = null;
   try {
-    result = await readSessionWithRenewal(c.env.SESSIONS, token);
+    result = await readSessionWithRenewal(services(c).sessions, token);
   } catch {
     return unauthorized(c);
   }
@@ -138,9 +129,10 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return unauthorized(c);
   }
 
-  // KV only carries identity. Check the current D1 row on every protected
-  // request so disabling a user immediately revokes existing sessions.
-  const db = createDb(c.env);
+  // The session store only carries identity. Check the current D1 row on
+  // every protected request so disabling a user immediately revokes existing
+  // sessions.
+  const db = dbFor(c);
   if (
     !(await isActiveUser(db, result.session.userId, result.session.tenantId))
   ) {
@@ -171,7 +163,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
 export const requireRole = (...roles: MembershipRole[]) =>
   createMiddleware<AppEnv>(async (c, next) => {
     const session = c.get("session");
-    const db = createDb(c.env);
+    const db = dbFor(c);
 
     const rows = await db
       .select({ role: memberships.role })

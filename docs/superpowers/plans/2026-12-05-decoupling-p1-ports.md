@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 `packages/worker` 内引入平台中立的运行时服务端口（Database/SessionStore/PasswordHasher/JobQueue/WorkersAiRunner/Config）与 `createApp(buildServices)` 工厂，还清 `db.batch`、`unixepoch()`、原生 SQL 三笔技术债，行为零变化，现有 miniflare 测试全程保持绿。
+**Goal:** 在 `packages/worker` 内引入平台中立的运行时服务端口（Database/SessionStore/PasswordHasher/JobQueue/WorkersAiRunner/Config）与 `createApp(buildServices)` 工厂，还清 `db.batch` 与原生 SQL 两笔技术债，并把 schema 默认值里的 `unixepoch()` 改为应用层生成（`judging/reuse.ts`、`routes/invalidations.ts`、`db/dialect.ts` 的存量嵌入 SQL 延后到 Postgres 方言项目，见 spec §7），行为零变化，现有 miniflare 测试全程保持绿。
 
-**Architecture:** 适配器在请求入口用 `buildServices(env)` 把 Cloudflare 绑定装配成 `Services`；Hono 中间件把 `Services` 放进 `c.var`，路由与领域代码只经 `services(c)` / `dbFor(c)` 访问能力。端口接口定义在 `src/runtime/services.ts`，唯一的 Cloudflare 实现集中在 `src/adapters/cloudflare/`。P1 结束时除 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts` 外，代码不得出现 `@cloudflare/*`、`c.env.`、`db.batch`、`unixepoch()`。
+**Architecture:** 适配器在请求入口用 `buildServices(env)` 把 Cloudflare 绑定装配成 `Services`；Hono 中间件把 `Services` 放进 `c.var`，路由与领域代码只经 `services(c)` / `dbFor(c)` 访问能力。端口接口定义在 `src/runtime/services.ts`，唯一的 Cloudflare 实现集中在 `src/adapters/cloudflare/`。P1 结束时除 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts` 外，代码不得出现 `@cloudflare/*`、`c.env.`；`db.batch` 只允许在 `src/db/unit-of-work.ts`，原生 SQL 只允许在 `src/db/dialect.ts`；`unixepoch()` 的 schema 文件规则即时生效，`judging/reuse.ts`、`routes/invalidations.ts`、`db/dialect.ts` 的存量嵌入 SQL 延后到 Postgres 方言项目（spec §7）。
 
 **Tech Stack:** Hono 4、drizzle-orm 0.45（D1 driver，P1 不变）、argon2-wasm-edge、vitest 4 + @cloudflare/vitest-pool-workers（P1 测试基建不变）、TypeScript 5.9。
 
@@ -670,7 +670,7 @@ Expected: PASS（护栏就位；改造后必须仍 PASS）。
 
 - [ ] **Step 3: 验证并全量测试**
 
-Run: `grep -rn "unixepoch" packages/worker/src/db/*.ts`
+Run: `grep -rn "unixepoch" packages/worker/src/db/schema*.ts`
 Expected: 无输出。
 
 Run: `pnpm --filter worker test`
@@ -699,12 +699,14 @@ git commit -m "refactor(worker): generate timestamp defaults in the application 
 **Interfaces:**
 - `AppEnv = { Bindings: Record<string, unknown>; Variables: AuthVariables & { services: Services } }`
 - `src/index.ts` 保留唯一一处 `buildServices(bindings as unknown as Env)`。
-- `check-boundary.mjs` 规则（逐文件读 `src/**/*.ts`，跳过 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts`）：
-  1. 禁止 `@cloudflare/` 字符串；
-  2. 禁止 `c.env.`；
-  3. 禁止 `db.batch(`（`src/db/unit-of-work.ts` 豁免）；
-  4. 禁止 `unixepoch()`（`src/db/dialect.ts` 豁免）；
-  5. 有违规时打印 `file:line: rule` 并 `process.exit(1)`；无违规打印 `boundary check passed`。
+- `check-boundary.mjs` 规则（逐文件读 `src/**/*.ts`；`src/env.ts`、`src/index.ts` 整体跳过；`src/adapters/cloudflare/**` 仅豁免平台字面量规则）：
+  1. 禁止 `@cloudflare/`（`src/adapters/cloudflare/**` 豁免）；
+  2. 禁止 `c.env.`（`src/adapters/cloudflare/**` 豁免）；
+  3. 禁止 `db.batch(`（仅 `src/db/unit-of-work.ts` 豁免，适配器不豁免）；
+  4. 禁止 `.run(sql`（仅 `src/db/dialect.ts` 豁免，适配器不豁免）；
+  5. 禁止 `unixepoch()`：仅允许 `src/db/dialect.ts` 与两处存量嵌入 SQL（`src/judging/reuse.ts`、`src/routes/invalidations.ts`，Postgres 专项，见 spec §7）；其余任何位置新增即失败；
+  6. 有违规时打印 `file:line: rule` 并 `process.exit(1)`；无违规打印 `boundary check passed`。
+- 脚本需带 fixture 测试（`scripts/check-boundary.test.mjs`，`node --test`，无新依赖）。
 
 - [ ] **Step 1: 切换 Bindings 为中性类型**
 
@@ -712,7 +714,7 @@ git commit -m "refactor(worker): generate timestamp defaults in the application 
 
 - [ ] **Step 2: 加检查脚本并接入**
 
-创建脚本；`package.json` 增加 `"check:boundary": "node scripts/check-boundary.mjs"`；CI `.github/workflows/ci.yml` 的 `test` job 在 `pnpm -r test` 后增加一行 `- run: pnpm --filter worker check:boundary`。
+创建脚本；`package.json` 增加 `"check:boundary": "node scripts/check-boundary.mjs"` 与 `"check:boundary:test": "node --test scripts/check-boundary.test.mjs"`；CI `.github/workflows/ci.yml` 的 `test` 与 tag `deploy` job 均运行这两条命令。
 
 - [ ] **Step 3: 验证**
 
@@ -739,6 +741,6 @@ git commit -m "refactor(worker): enforce the platform boundary in ci"
 - `grep -rn "createDb(c.env)\|c.env\.\|@cloudflare/" packages/worker/src --include="*.ts"` 只命中 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts`。
 - `grep -rn "db.batch(" packages/worker/src` 只命中 `src/db/unit-of-work.ts`。
 - `grep -rn "\.run(sql" packages/worker/src` 只命中 `src/db/dialect.ts`。
-- `grep -rn "unixepoch" packages/worker/src/db` 无输出。
+- `grep -rn "unixepoch" packages/worker/src/db/schema*.ts` 无输出（`db/dialect.ts` 与 `judging/reuse.ts`、`routes/invalidations.ts` 的存量嵌入 SQL 豁免，留给 Postgres 专项）。
 - `pnpm -r test` 与 `pnpm --filter worker check:boundary` 全绿。
 - 线上 Demo 无需改动即可部署（无迁移、无 wrangler 配置变更）。

@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -12,7 +11,7 @@ import {
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 // A named, project-scoped collection of queries drawn from the library —
 // the unit later tasks sample evaluation rounds from. spec is the JSON

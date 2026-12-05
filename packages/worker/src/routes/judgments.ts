@@ -2,6 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { claimAssignmentSubmission } from "../db/dialect";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   arbitrations,
   assignments,
@@ -21,6 +23,7 @@ import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -47,22 +50,6 @@ async function loadAssignmentContext(db: Db, assignmentId: string, tenantId: str
     .where(and(eq(assignments.id, assignmentId), eq(projects.tenantId, tenantId)))
     .limit(1);
   return rows[0] ?? null;
-}
-
-/** Atomically marks the assignment submitted. The UPDATE only takes effect
- * while the row is still `assigned` for this user, so a duplicate (or
- * racing) submission changes 0 rows and never reaches the judgment INSERT.
- * Returns true when this call claimed the submission. */
-async function claimSubmission(
-  db: Db,
-  assignmentId: string,
-  userId: string,
-): Promise<boolean> {
-  const result = await db.run(sql`
-    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
-    WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
-  `);
-  return result.meta.changes > 0;
 }
 
 /** True when `err` is the D1 unique-constraint rejection from the resample
@@ -155,7 +142,7 @@ async function submitGolden(
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second result.
     const [current] = await db
@@ -332,7 +319,7 @@ async function submitResample(
 
   if (
     ctx.assignment.status === "assigned" &&
-    !(await claimSubmission(db, assignmentId, userId))
+    !(await claimAssignmentSubmission(db, assignmentId, userId))
   ) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
@@ -348,23 +335,6 @@ async function submitResample(
   }
 
   const overturned = grade !== original.grade;
-  const judgmentWrite = db.insert(judgments).values({
-    id: crypto.randomUUID(),
-    pairId: ctx.pairId,
-    assignmentId,
-    source: "resample",
-    grade,
-    reason,
-    judgeId: userId,
-  });
-  const recordWrite = db.insert(resampleRecords).values({
-    id: crypto.randomUUID(),
-    roundId: ctx.roundId,
-    pairId: ctx.pairId,
-    originalGrade: original.grade,
-    regrade: grade,
-    overturned: overturned ? 1 : 0,
-  });
 
   // The recovery path's existence check runs OUTSIDE this batch, so two
   // concurrent retries of a crashed claim can both reach the write. The
@@ -373,7 +343,25 @@ async function submitResample(
   // resample_records row together), and we answer the established duplicate
   // 409 instead of committing a second judgment/record or a bare 500.
   try {
-    if (overturned) {
+    await unitOfWork(db, (tx) => {
+      const judgmentWrite = tx.insert(judgments).values({
+        id: crypto.randomUUID(),
+        pairId: ctx.pairId,
+        assignmentId,
+        source: "resample",
+        grade,
+        reason,
+        judgeId: userId,
+      });
+      const recordWrite = tx.insert(resampleRecords).values({
+        id: crypto.randomUUID(),
+        roundId: ctx.roundId,
+        pairId: ctx.pairId,
+        originalGrade: original.grade,
+        regrade: grade,
+        overturned: overturned ? 1 : 0,
+      });
+      if (!overturned) return [judgmentWrite, recordWrite];
       // One D1 batch is one atomic commit: an overturned audit record can
       // never commit without both the pair reflow and the round reopening.
       // Keeping the known done→arbitrating transition here also removes the
@@ -384,22 +372,20 @@ async function submitResample(
       // re-arbitration write a fresh active row under the partial unique
       // index. A pair overturned before ever being arbitrated has no active
       // row, so the update is a harmless no-op there.
-      await db.batch([
+      return [
         judgmentWrite,
         recordWrite,
-        db
+        tx
           .update(arbitrations)
           .set({ active: 0 })
           .where(and(eq(arbitrations.pairId, ctx.pairId), eq(arbitrations.active, 1))),
-        db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
-        db
+        tx.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, ctx.pairId)),
+        tx
           .update(evalRounds)
           .set({ status: "arbitrating" })
           .where(and(eq(evalRounds.id, ctx.roundId), eq(evalRounds.status, "done"))),
-      ]);
-    } else {
-      await db.batch([judgmentWrite, recordWrite]);
-    }
+      ];
+    });
   } catch (error) {
     if (isResampleJudgmentConflict(error)) {
       return c.json({ error: "already_submitted" }, 409);
@@ -440,7 +426,7 @@ async function submitResample(
  * carries the peer judge's grade.
  */
 app.post("/tasks/:assignmentId/submit", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const assignmentId = c.req.param("assignmentId") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -494,7 +480,7 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
     const [current] = await db

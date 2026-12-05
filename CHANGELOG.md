@@ -4,6 +4,17 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.1.0] - 2026-12-05
+
+### 平台解耦（P1：运行时端口）
+
+- 引入平台中立的运行时服务端口（数据库与事务、会话、密码哈希、任务队列、调度入口、Workers AI、配置）；Cloudflare 绑定收拢到 `src/adapters/cloudflare/**`，核心路径不再依赖 Cloudflare 类型
+- `createApp(buildServices)` 统一应用装配，路由与领域代码经 `services(c)` / `dbFor(c)` 获取能力
+- `db.batch` 全部替换为 `unitOfWork` 端口；原生 SQL 收拢至 `db/dialect.ts`；schema 时间戳默认值改为应用层生成（无迁移、DDL 不变）
+- 新增边界门禁 `check:boundary` 与 fixture 测试，CI 的 test/deploy job 均执行，防止核心路径回退到 Cloudflare 绑定或绕过事务/SQL 收口
+- 行为冻结：HTTP、队列与定时任务契约不变；补齐缺失队列 `503 queue_not_configured` 的路由级测试
+- 为后续 Node/Docker 自部署（P3）与 Postgres 方言（P5）打基础
+
 ## [2.0.3] - 2026-12-05
 
 ### 修复

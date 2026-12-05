@@ -25,6 +25,7 @@ import {
   type LlmBatch,
   type LlmMessageBody,
 } from "../src/llm/annotate-consumer";
+import { servicesFor } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -865,7 +866,7 @@ describe("golden consumer messages", () => {
     const { batch, acked, retried } = mockBatch([
       goldenMessage(crypto.randomUUID(), crypto.randomUUID()),
     ]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
     expect(acked).toHaveLength(1);
     expect(retried).toEqual([]);
   });
@@ -883,7 +884,7 @@ describe("golden consumer messages", () => {
 
     const message = goldenMessage(runId, taskId);
     const first = mockBatch([message]);
-    await handleLlmBatch(env as Env, first.batch);
+    await handleLlmBatch(servicesFor(env as Env), first.batch);
     expect(first.acked).toEqual([taskId]);
     expect(first.retried).toEqual([]);
 
@@ -900,7 +901,7 @@ describe("golden consumer messages", () => {
 
     // Redelivery: the terminal item is not reprocessed — one LLM call total.
     const second = mockBatch([message]);
-    await handleLlmBatch(env as Env, second.batch);
+    await handleLlmBatch(servicesFor(env as Env), second.batch);
     expect(second.acked).toEqual([taskId]);
     expect(second.retried).toEqual([]);
     expect(calls).toHaveLength(1);
@@ -924,13 +925,13 @@ describe("golden consumer messages", () => {
     stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([goldenMessage(runId, t1.taskId)]).batch,
     );
     expect((await runOf(runId)).status).toBe("running");
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([goldenMessage(runId, t2.taskId)]).batch,
     );
     expect((await runOf(runId)).status).toBe("done");
@@ -946,7 +947,7 @@ describe("golden consumer messages", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked } = mockBatch([goldenMessage(runId, taskId)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
     expect(acked).toEqual([taskId]);
     expect(calls).toEqual([]); // no second LLM call
     expect((await runOf(runId)).status).toBe("done");
@@ -961,7 +962,7 @@ describe("golden consumer messages", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked, retried } = mockBatch([goldenMessage(runId, taskId)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
     expect(acked).toEqual([taskId]);
     expect(retried).toEqual([]);
     expect(calls).toEqual([]); // the LLM is never called
@@ -1004,7 +1005,7 @@ describe("golden consumer messages", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([goldenMessage(runId, taskId)]).batch,
     );
 
@@ -1054,7 +1055,7 @@ describe("golden consumer messages", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([goldenMessage(runId, taskId)]).batch,
     );
     expect(calls).toHaveLength(1);
@@ -1083,7 +1084,7 @@ describe("golden consumer messages", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { batch, acked, retried } = mockBatch([goldenMessage(runId, taskId)]);
-    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+    await handleLlmBatch(servicesFor({ ...env, DB: brokenDb } as Env), batch);
 
     expect(acked).toEqual([]);
     expect(retried).toEqual([taskId]);
@@ -1148,7 +1149,7 @@ describe("calibration metrics", () => {
     });
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch(seeded.map((t) => goldenMessage(runId, t.taskId))).batch,
     );
 
@@ -1224,7 +1225,7 @@ describe("calibration metrics", () => {
     });
 
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch(seeded.map((t) => goldenMessage(runId, t.taskId))).batch,
     );
 
@@ -1257,7 +1258,7 @@ describe("calibration metrics", () => {
     // A redelivered terminal item re-attempts run finalization without an
     // LLM call — the old run still completes, just without confidence data.
     await handleLlmBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([goldenMessage(runId, seeded[0].taskId)]).batch,
     );
 

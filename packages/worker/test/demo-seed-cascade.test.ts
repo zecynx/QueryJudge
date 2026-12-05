@@ -23,6 +23,7 @@ import {
   DEMO_ROUND_4_ID,
   DEMO_ROUND_5_ID,
 } from "../src/demo/constants";
+import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { seedDemoData } from "../src/demo/seed";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
@@ -61,7 +62,7 @@ describe("demo seed cascade rounds", () => {
 
   it("seeds two cascade rounds with routing-derived votes and labels", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     for (const [roundId, single, escalate, resolvedArb, pendingArb] of [
       [DEMO_ROUND_4_ID, 27, 12, 2, 0],
@@ -186,7 +187,7 @@ describe("demo seed cascade rounds", () => {
 
   it("keeps audit-triggered pairs agreeing and slice categories truthful", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
 
     for (const roundId of [DEMO_ROUND_4_ID, DEMO_ROUND_5_ID]) {
       const round = (
@@ -273,7 +274,7 @@ describe("demo seed cascade rounds", () => {
 
   it("serves cascade reports, calibration and query-set references through the API", async () => {
     const db = createDb(env as Env);
-    await seedDemoData(db);
+    await seedDemoData(db, argon2PasswordHasher);
     const cookie = await loginDemoAdmin();
     const headers = { cookie };
 

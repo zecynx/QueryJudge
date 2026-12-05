@@ -3,10 +3,9 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createSession, destroySession } from "../auth/session";
-import { createDb } from "../db/client";
 import { memberships, setupState, tenants, users } from "../db/schema";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   SESSION_COOKIE,
   clearedSessionCookie,
@@ -14,6 +13,7 @@ import {
   sessionCookie,
   type AppEnv,
 } from "../middleware/auth";
+import { dbFor, services } from "../runtime/context";
 
 const registerSchema = z.object({
   email: z.email(),
@@ -30,7 +30,7 @@ const auth = new Hono<AppEnv>();
 
 auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const { email, name, password } = c.req.valid("json");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   // First-user bootstrap: the sentinel closes registration and its primary
   // key arbitrates every concurrent attempt, regardless of email.
@@ -41,20 +41,20 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
 
   const tenantId = crypto.randomUUID();
   const userId = crypto.randomUUID();
-  const passwordHash = await hashPassword(password);
+  const passwordHash = await services(c).passwords.hash(password);
 
   try {
-    await db.batch([
-      db.insert(setupState).values({ id: "bootstrap" }),
-      db.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
-      db.insert(users).values({
+    await unitOfWork(db, (tx) => [
+      tx.insert(setupState).values({ id: "bootstrap" }),
+      tx.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
+      tx.insert(users).values({
         id: userId,
         tenantId,
         email,
         name,
         passwordHash,
       }),
-      db.insert(memberships).values({
+      tx.insert(memberships).values({
         id: crypto.randomUUID(),
         userId,
         tenantId,
@@ -73,7 +73,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
     throw err;
   }
 
-  const token = await createSession(c.env.SESSIONS, { userId, tenantId });
+  const token = await createSession(services(c).sessions, { userId, tenantId });
   c.header("Set-Cookie", sessionCookie(token));
   return c.json({
     user: { id: userId, email, name, roles: ["tenant_admin"] },
@@ -82,7 +82,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
 
 auth.post("/login", zValidator("json", loginSchema), async (c) => {
   const { email, password } = c.req.valid("json");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
   const user = rows[0];
@@ -91,12 +91,12 @@ auth.post("/login", zValidator("json", loginSchema), async (c) => {
   const ok =
     user !== undefined &&
     user.status === "active" &&
-    (await verifyPassword(user.passwordHash, password));
+    (await services(c).passwords.verify(user.passwordHash, password));
   if (!ok) {
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
-  const token = await createSession(c.env.SESSIONS, {
+  const token = await createSession(services(c).sessions, {
     userId: user.id,
     tenantId: user.tenantId,
   });
@@ -109,7 +109,7 @@ auth.post("/login", zValidator("json", loginSchema), async (c) => {
 auth.post("/logout", requireAuth, async (c) => {
   const token = getCookie(c, SESSION_COOKIE);
   if (token) {
-    await destroySession(c.env.SESSIONS, token);
+    await destroySession(services(c).sessions, token);
   }
   c.header("Set-Cookie", clearedSessionCookie());
   return c.json({ ok: true });
@@ -117,7 +117,7 @@ auth.post("/logout", requireAuth, async (c) => {
 
 auth.get("/me", requireAuth, async (c) => {
   const session = c.get("session");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   const rows = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
   const user = rows[0];

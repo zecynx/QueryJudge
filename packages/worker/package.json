@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "test": "vitest run",
+    "check:boundary": "node scripts/check-boundary.mjs",
+    "check:boundary:test": "node --test scripts/check-boundary.test.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

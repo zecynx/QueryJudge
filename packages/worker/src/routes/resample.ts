@@ -5,6 +5,7 @@ import { evalRounds, projects } from "../db/schema";
 import { runResample } from "../judging/resample-core";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Round = typeof evalRounds.$inferSelect;
@@ -53,7 +54,7 @@ app.post(
   "/rounds/:id/resample",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 

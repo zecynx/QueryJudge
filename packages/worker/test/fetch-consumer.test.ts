@@ -29,6 +29,7 @@ import {
   type FetchMessageBody,
 } from "../src/judging/fetch-consumer";
 import { productFingerprint, queryHash } from "../src/judging/fingerprint";
+import { servicesFor } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -226,7 +227,7 @@ describe("handleFetchBatch", () => {
       query_id,
     }));
     const { batch, acked, retried } = mockBatch(bodies);
-    await handleFetchBatch(env as Env, batch);
+    await handleFetchBatch(servicesFor(env as Env), batch);
 
     expect(acked.sort()).toEqual([...seed.queryIds].sort());
     expect(retried).toEqual([]);
@@ -298,7 +299,7 @@ describe("handleFetchBatch", () => {
     const { batch } = mockBatch([
       { round_id: seed.roundId, query_id: seed.queryIds[0] },
     ]);
-    await handleFetchBatch(env as Env, batch);
+    await handleFetchBatch(servicesFor(env as Env), batch);
     expect(await roundStatus(seed.roundId)).toBe("collecting");
 
     const jobs = await jobsOf(seed.roundId);
@@ -310,10 +311,10 @@ describe("handleFetchBatch", () => {
     stubFetch(() => [{ id: "p1", title: "Coffee Maker 2000" }]);
 
     const body = { round_id: seed.roundId, query_id: seed.queryIds[0] };
-    await handleFetchBatch(env as Env, mockBatch([body]).batch);
+    await handleFetchBatch(servicesFor(env as Env), mockBatch([body]).batch);
     // Redelivery of the same message (at-least-once): job already success.
     const second = mockBatch([body]);
-    await handleFetchBatch(env as Env, second.batch);
+    await handleFetchBatch(servicesFor(env as Env), second.batch);
     expect(second.acked).toEqual([seed.queryIds[0]]);
 
     const pairRows = await db
@@ -353,7 +354,7 @@ describe("handleFetchBatch", () => {
     ]);
 
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
 
@@ -380,7 +381,7 @@ describe("handleFetchBatch", () => {
     const { batch, acked, retried } = mockBatch([
       { round_id: seed.roundId, query_id: seed.queryIds[0] },
     ]);
-    await handleFetchBatch(env as Env, batch);
+    await handleFetchBatch(servicesFor(env as Env), batch);
     expect(acked).toEqual([seed.queryIds[0]]);
     expect(retried).toEqual([]); // outcome lives on the job row; no redelivery
 
@@ -401,7 +402,7 @@ describe("handleFetchBatch", () => {
 
     // First failure: attempts 1 → 2.
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
     let jobs = await db
@@ -422,7 +423,7 @@ describe("handleFetchBatch", () => {
       .where(eq(fetchJobs.id, jobs[0].id));
     const callsBefore = calls.length;
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
     expect(calls.length).toBe(callsBefore);
@@ -470,7 +471,7 @@ describe("handleFetchBatch", () => {
     stubFetch(() => [product]);
 
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
 
@@ -496,7 +497,7 @@ describe("handleFetchBatch", () => {
     ]);
 
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
 
@@ -531,7 +532,7 @@ describe("handleFetchBatch", () => {
     });
 
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
 
@@ -556,7 +557,7 @@ describe("handleFetchBatch", () => {
     const { calls } = stubFetch(() => [{ id: "p1", title: "X" }]);
 
     await handleFetchBatch(
-      env as Env,
+      servicesFor(env as Env),
       mockBatch([{ round_id: seed.roundId, query_id: seed.queryIds[0] }]).batch,
     );
 
@@ -573,7 +574,7 @@ describe("handleFetchBatch", () => {
     const { batch, acked } = mockBatch([
       { round_id: crypto.randomUUID(), query_id: crypto.randomUUID() },
     ]);
-    await handleFetchBatch(env as Env, batch);
+    await handleFetchBatch(servicesFor(env as Env), batch);
     expect(acked).toHaveLength(1);
   });
 
@@ -596,7 +597,7 @@ describe("handleFetchBatch", () => {
     const { batch, acked, retried } = mockBatch([
       { round_id: seed.roundId, query_id: seed.queryIds[0] },
     ]);
-    await handleFetchBatch({ ...env, DB: brokenDb } as Env, batch);
+    await handleFetchBatch(servicesFor({ ...env, DB: brokenDb } as Env), batch);
 
     // Handed back to the queue — not acked, so redelivery can recover.
     expect(acked).toEqual([]);
@@ -628,7 +629,7 @@ describe("handleFetchBatch", () => {
     const { batch, acked, retried } = mockBatch([
       { round_id: seed.roundId, query_id: seed.queryIds[0] },
     ]);
-    await handleFetchBatch(env as Env, batch);
+    await handleFetchBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.queryIds[0]]);
     expect(retried).toEqual([]);

@@ -8,6 +8,7 @@ import { queryHash } from "../judging/fingerprint";
 import { normalizeQueryRow, parseDelimited } from "../judging/parse";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Query = typeof queries.$inferSelect;
 
@@ -62,7 +63,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", importSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -132,7 +133,7 @@ app.post(
 );
 
 app.get("/", zValidator("query", listSchema), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 

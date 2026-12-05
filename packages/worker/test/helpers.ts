@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { buildServices } from "../src/adapters/cloudflare/services";
 import { createSession } from "../src/auth/session";
 import type { DrizzleDb } from "../src/db/client";
 import {
@@ -7,6 +8,15 @@ import {
   users,
   type MembershipRole,
 } from "../src/db/schema";
+import type { Env } from "../src/env";
+import type { Services } from "../src/runtime/services";
+
+/** Builds the runtime services from a test env, mirroring the Cloudflare
+ *  adapter entry. Workers-only binds (queues, AI) are optional and naturally
+ *  degrade the same way production does when absent. */
+export function servicesFor(env: Env): Services {
+  return buildServices(env);
+}
 
 /**
  * M4 test fixtures. The tasks/next dispatch gate requires a project

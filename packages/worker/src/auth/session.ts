@@ -1,3 +1,4 @@
+import type { SessionStore } from "../runtime/services";
 import { generateToken } from "./crypto";
 
 const SESSION_KEY_PREFIX = "sess:";
@@ -19,23 +20,23 @@ export interface SessionReadResult {
 }
 
 export async function createSession(
-  kv: KVNamespace,
+  store: SessionStore,
   data: SessionData,
 ): Promise<string> {
   const token = generateToken();
   const stored: StoredSessionData = { ...data, lastRenewedAt: Date.now() };
-  await kv.put(`${SESSION_KEY_PREFIX}${token}`, JSON.stringify(stored), {
+  await store.put(`${SESSION_KEY_PREFIX}${token}`, JSON.stringify(stored), {
     expirationTtl: SESSION_TTL_SECONDS,
   });
   return token;
 }
 
 export async function readSessionWithRenewal(
-  kv: KVNamespace,
+  store: SessionStore,
   token: string,
 ): Promise<SessionReadResult | null> {
   const key = `${SESSION_KEY_PREFIX}${token}`;
-  const value = await kv.get(key);
+  const value = await store.get(key);
   if (value === null) {
     return null;
   }
@@ -45,17 +46,17 @@ export async function readSessionWithRenewal(
   const now = Date.now();
   let renewed = false;
 
-  // KV permits only one write per key per second. Renew at most hourly,
-  // rather than turning every protected request into another write.
+  // Renew at most hourly: rewriting on every protected request would amplify
+  // writes without extending the session TTL by more than an hour.
   if (now - (stored.lastRenewedAt ?? 0) >= SESSION_RENEWAL_INTERVAL_MS) {
     try {
       const nextStored: StoredSessionData = { ...session, lastRenewedAt: now };
-      await kv.put(key, JSON.stringify(nextStored), {
+      await store.put(key, JSON.stringify(nextStored), {
         expirationTtl: SESSION_TTL_SECONDS,
       });
       renewed = true;
     } catch (err) {
-      // Renewal is best-effort: a KV write limit/backend failure must not
+      // Renewal is best-effort: a backend write limit/failure must not
       // invalidate an otherwise valid session.
       console.error("Failed to renew session", err);
     }
@@ -65,16 +66,16 @@ export async function readSessionWithRenewal(
 }
 
 export async function readSession(
-  kv: KVNamespace,
+  store: SessionStore,
   token: string,
 ): Promise<SessionData | null> {
-  const result = await readSessionWithRenewal(kv, token);
+  const result = await readSessionWithRenewal(store, token);
   return result?.session ?? null;
 }
 
 export async function destroySession(
-  kv: KVNamespace,
+  store: SessionStore,
   token: string,
 ): Promise<void> {
-  await kv.delete(`${SESSION_KEY_PREFIX}${token}`);
+  await store.delete(`${SESSION_KEY_PREFIX}${token}`);
 }

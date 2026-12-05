@@ -42,7 +42,7 @@ import {
   DEMO_QUERIES,
   type DemoProduct,
 } from "./fixtures";
-import { batchInChunks } from "./seed-base";
+import { batchInChunks, type StatementBuilder } from "./seed-base";
 
 /** Mirrors the project default (projects.fingerprint_fields). */
 const FINGERPRINT_FIELDS = ["title", "category", "image_url", "price"];
@@ -216,24 +216,23 @@ function emptyWrites(): RoundWrites {
 }
 
 async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
-  const statements = [
-    ...w.assignments.map((r) => db.insert(assignments).values(r)),
-    ...w.judgments.map((r) => db.insert(judgments).values(r)),
-    ...w.arbitrations.map((r) => db.insert(arbitrations).values(r)),
-    ...w.labels.map((r) => db.insert(goldLabels).values(r)),
-    ...w.routings.map((r) => db.insert(llmCascadeRoutings).values(r)),
-    ...w.jobs.map((r) => db.insert(llmJobs).values(r)),
-    ...w.finalizedPairIds.map((id) =>
-      db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, id)),
+  await batchInChunks(db, () => [
+    ...w.assignments.map((r) => (tx: DrizzleDb) => tx.insert(assignments).values(r)),
+    ...w.judgments.map((r) => (tx: DrizzleDb) => tx.insert(judgments).values(r)),
+    ...w.arbitrations.map((r) => (tx: DrizzleDb) => tx.insert(arbitrations).values(r)),
+    ...w.labels.map((r) => (tx: DrizzleDb) => tx.insert(goldLabels).values(r)),
+    ...w.routings.map((r) => (tx: DrizzleDb) => tx.insert(llmCascadeRoutings).values(r)),
+    ...w.jobs.map((r) => (tx: DrizzleDb) => tx.insert(llmJobs).values(r)),
+    ...w.finalizedPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, id)),
     ),
-    ...w.ratingPairIds.map((id) =>
-      db.update(pairs).set({ status: "rating" }).where(eq(pairs.id, id)),
+    ...w.ratingPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "rating" }).where(eq(pairs.id, id)),
     ),
-    ...w.arbitrationPairIds.map((id) =>
-      db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, id)),
+    ...w.arbitrationPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, id)),
     ),
-  ];
-  await batchInChunks(db, statements);
+  ]);
 }
 
 type SeedPair = typeof pairs.$inferSelect;
@@ -435,113 +434,115 @@ async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
   const step = Math.max(1, Math.floor(labels.length / 20));
   const picked = labels.filter((_, i) => i % step === 0).slice(0, 20);
 
-  const statements: unknown[] = picked.map((label, i) =>
-    db.insert(goldenTasks).values({
-      id: `demo-gt-${i + 1}`,
-      projectId: DEMO_PROJECT_ID,
-      queryId: label.queryId,
-      productId: label.productId,
-      grade: label.grade,
-      rationale:
-        label.grade >= 2
-          ? "黄金标准：商品与查询高度相关，可作为评分基准"
-          : "黄金标准：商品与查询不相关，用于识别宽松判分",
-    }),
-  );
-
-  const calibrationPlans = [
-    {
-      config: {
-        id: DEMO_LLM_CONFIG_ID,
-        name: "演示评分员 mini",
-        model: LLM_MODEL,
-        endpoint: "https://demo.invalid/v1",
-      },
-      runId: "demo-cal-run-1",
-      itemPrefix: "demo-cal-item-mini",
-      createdAt: daysAgo(6),
-      isCorrect: (i: number) => i % 5 !== 0,
-      confidence: (i: number, correct: boolean) =>
-        correct ? 0.88 + (i % 5) * 0.01 : 0.2 + (i % 3) * 0.03,
-    },
-    {
-      config: {
-        id: DEMO_LLM_CONFIG_PRO_ID,
-        name: "演示评分员 pro",
-        model: "demo-judge-pro",
-        endpoint: "https://demo-pro.invalid/v1",
-      },
-      runId: "demo-cal-run-2",
-      itemPrefix: "demo-cal-item-pro",
-      createdAt: daysAgo(5),
-      isCorrect: (i: number) => i !== 7,
-      confidence: (i: number, correct: boolean) =>
-        correct ? 0.94 + (i % 5) * 0.01 : 0.4,
-    },
-  ] as const;
-
-  for (const plan of calibrationPlans) {
-    statements.push(
-      db.insert(llmConfigs).values({
-        id: plan.config.id,
+  await batchInChunks(db, () => {
+    const statements: StatementBuilder[] = picked.map((label, i) => (tx: DrizzleDb) =>
+      tx.insert(goldenTasks).values({
+        id: `demo-gt-${i + 1}`,
         projectId: DEMO_PROJECT_ID,
-        name: plan.config.name,
-        provider: "openai_compatible",
-        endpoint: plan.config.endpoint,
-        model: plan.config.model,
-        apiKey: null,
-        enabled: 1,
-        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-        promptVersion: 1,
+        queryId: label.queryId,
+        productId: label.productId,
+        grade: label.grade,
+        rationale:
+          label.grade >= 2
+            ? "黄金标准：商品与查询高度相关，可作为评分基准"
+            : "黄金标准：商品与查询不相关，用于识别宽松判分",
       }),
     );
 
-    const items = picked.map((label, i) => {
-      const expected = label.grade;
-      const correct = plan.isCorrect(i);
-      return {
-        id: `${plan.itemPrefix}-${i + 1}`,
-        runId: plan.runId,
-        goldenTaskId: `demo-gt-${i + 1}`,
-        status: "done" as const,
-        attempts: 1,
-        expectedGrade: expected,
-        llmGrade: correct ? expected : differ(expected),
-        correct: correct ? 1 : 0,
-        reason:
-          LLM_REASONS[
-            hashInt(`cal-r|${plan.runId}|${i}`) % LLM_REASONS.length
-          ],
-        confidence: plan.confidence(i, correct),
-      };
-    });
-    const kappa = weightedCohensKappa(
-      items.map((item) => [item.expectedGrade, item.llmGrade]),
-      3,
-    );
-    const ece = computeEce(items);
-    const confidenceGate =
-      ece === null ? null : ece <= CONFIDENCE_GATE_MAX_ECE ? 1 : 0;
+    const calibrationPlans = [
+      {
+        config: {
+          id: DEMO_LLM_CONFIG_ID,
+          name: "演示评分员 mini",
+          model: LLM_MODEL,
+          endpoint: "https://demo.invalid/v1",
+        },
+        runId: "demo-cal-run-1",
+        itemPrefix: "demo-cal-item-mini",
+        createdAt: daysAgo(6),
+        isCorrect: (i: number) => i % 5 !== 0,
+        confidence: (i: number, correct: boolean) =>
+          correct ? 0.88 + (i % 5) * 0.01 : 0.2 + (i % 3) * 0.03,
+      },
+      {
+        config: {
+          id: DEMO_LLM_CONFIG_PRO_ID,
+          name: "演示评分员 pro",
+          model: "demo-judge-pro",
+          endpoint: "https://demo-pro.invalid/v1",
+        },
+        runId: "demo-cal-run-2",
+        itemPrefix: "demo-cal-item-pro",
+        createdAt: daysAgo(5),
+        isCorrect: (i: number) => i !== 7,
+        confidence: (i: number, correct: boolean) =>
+          correct ? 0.94 + (i % 5) * 0.01 : 0.4,
+      },
+    ] as const;
 
-    statements.push(
-      db.insert(llmCalibrationRuns).values({
-        id: plan.runId,
-        projectId: DEMO_PROJECT_ID,
-        llmConfigId: plan.config.id,
-        status: "done",
-        promptVersion: 1,
-        model: plan.config.model,
-        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-        kappa,
-        ece,
-        confidenceGate,
-        createdAt: plan.createdAt,
-      }),
-      ...items.map((item) => db.insert(llmCalibrationItems).values(item)),
-    );
-  }
+    for (const plan of calibrationPlans) {
+      const items = picked.map((label, i) => {
+        const expected = label.grade;
+        const correct = plan.isCorrect(i);
+        return {
+          id: `${plan.itemPrefix}-${i + 1}`,
+          runId: plan.runId,
+          goldenTaskId: `demo-gt-${i + 1}`,
+          status: "done" as const,
+          attempts: 1,
+          expectedGrade: expected,
+          llmGrade: correct ? expected : differ(expected),
+          correct: correct ? 1 : 0,
+          reason:
+            LLM_REASONS[
+              hashInt(`cal-r|${plan.runId}|${i}`) % LLM_REASONS.length
+            ],
+          confidence: plan.confidence(i, correct),
+        };
+      });
+      const kappa = weightedCohensKappa(
+        items.map((item) => [item.expectedGrade, item.llmGrade]),
+        3,
+      );
+      const ece = computeEce(items);
+      const confidenceGate =
+        ece === null ? null : ece <= CONFIDENCE_GATE_MAX_ECE ? 1 : 0;
 
-  await batchInChunks(db, statements);
+      statements.push(
+        (tx: DrizzleDb) =>
+          tx.insert(llmConfigs).values({
+            id: plan.config.id,
+            projectId: DEMO_PROJECT_ID,
+            name: plan.config.name,
+            provider: "openai_compatible",
+            endpoint: plan.config.endpoint,
+            model: plan.config.model,
+            apiKey: null,
+            enabled: 1,
+            promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+            promptVersion: 1,
+          }),
+        (tx: DrizzleDb) =>
+          tx.insert(llmCalibrationRuns).values({
+            id: plan.runId,
+            projectId: DEMO_PROJECT_ID,
+            llmConfigId: plan.config.id,
+            status: "done",
+            promptVersion: 1,
+            model: plan.config.model,
+            promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+            kappa,
+            ece,
+            confidenceGate,
+            createdAt: plan.createdAt,
+          }),
+        ...items.map((item) => (tx: DrizzleDb) =>
+          tx.insert(llmCalibrationItems).values(item),
+        ),
+      );
+    }
+    return statements;
+  });
 }
 
 async function seedRound2(db: DrizzleDb): Promise<void> {
@@ -622,20 +623,21 @@ async function seedRound2(db: DrizzleDb): Promise<void> {
   await flushRoundWrites(db, w);
 
   // llm_jobs rows for the fresh pairs (the LLM "voted" on exactly these).
-  const jobStatements = freshPairs.map((pair, p) =>
-    db.insert(llmJobs).values({
-      id: `demo-r2-llmjob-${p}`,
-      roundId: DEMO_ROUND_2_ID,
-      pairId: pair.id,
-      llmConfigId: DEMO_LLM_CONFIG_ID,
-      status: "success",
-      attempts: 1,
-      promptVersion: 1,
-      model: LLM_MODEL,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-    }),
+  await batchInChunks(db, () =>
+    freshPairs.map((pair, p) => (tx: DrizzleDb) =>
+      tx.insert(llmJobs).values({
+        id: `demo-r2-llmjob-${p}`,
+        roundId: DEMO_ROUND_2_ID,
+        pairId: pair.id,
+        llmConfigId: DEMO_LLM_CONFIG_ID,
+        status: "success",
+        attempts: 1,
+        promptVersion: 1,
+        model: LLM_MODEL,
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+      }),
+    ),
   );
-  await batchInChunks(db, jobStatements);
 
   await db
     .update(evalRounds)

@@ -1,18 +1,16 @@
 import { zValidator } from "../validation";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import {
-  API_TOKEN_LIMIT,
-  generateApiToken,
-  hashApiToken,
-} from "../auth/api-token";
+import { generateApiToken, hashApiToken } from "../auth/api-token";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { insertApiTokenWithinLimit } from "../db/dialect";
 import { apiTokens, memberships, users } from "../db/schema";
 import { requireAuth, requireSession } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(64),
@@ -45,7 +43,7 @@ async function isTenantAdmin(
 }
 
 tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
   const { name } = c.req.valid("json");
@@ -55,28 +53,16 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
   const id = crypto.randomUUID();
   const createdAt = new Date();
 
-  // Atomic cap: a single INSERT … SELECT counts active tokens and inserts in
-  // the same statement, so concurrent creates cannot both pass the check and
-  // exceed API_TOKEN_LIMIT. D1 applies the statement as one write transaction.
-  const inserted = await db.run(sql`
-    INSERT INTO "api_tokens"
-      ("id", "tenant_id", "user_id", "name", "token_hash", "prefix", "created_at")
-    SELECT
-      ${id},
-      ${tenantId},
-      ${session.userId},
-      ${name},
-      ${tokenHash},
-      ${prefix},
-      ${Math.floor(createdAt.getTime() / 1000)}
-    WHERE (
-      SELECT COUNT(*) FROM "api_tokens"
-      WHERE "tenant_id" = ${tenantId}
-        AND "user_id" = ${session.userId}
-        AND "revoked_at" IS NULL
-    ) < ${API_TOKEN_LIMIT}
-  `);
-  if (inserted.meta.changes === 0) {
+  const inserted = await insertApiTokenWithinLimit(db, {
+    id,
+    tenantId,
+    userId: session.userId,
+    name,
+    tokenHash,
+    prefix,
+    createdAtSeconds: Math.floor(createdAt.getTime() / 1000),
+  });
+  if (inserted === 0) {
     return c.json({ error: "token_limit_reached" }, 409);
   }
 
@@ -97,7 +83,7 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
 });
 
 tokens.get("/", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
 
@@ -145,7 +131,7 @@ tokens.get("/", async (c) => {
 });
 
 tokens.delete("/:id", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
   const id = c.req.param("id");

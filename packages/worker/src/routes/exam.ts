@@ -1,6 +1,7 @@
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createDb } from "../db/client";
+import { claimAssignmentSubmission } from "../db/dialect";
 import {
   assignments,
   goldenResults,
@@ -15,6 +16,7 @@ import { jsonColumn } from "../judging/json";
 import { parseExamConfig } from "../judging/qualification";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Project = typeof projects.$inferSelect;
@@ -127,7 +129,7 @@ function currentBatch(all: Assignment[]): Assignment[] {
  * size instead of drawing a new one.
  */
 app.post("/projects/:id/exam/start", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -199,7 +201,7 @@ app.post("/projects/:id/exam/start", async (c) => {
  * `{ question: null, result: null }`.
  */
 app.get("/projects/:id/exam/next", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -302,7 +304,7 @@ app.get("/projects/:id/exam/next", async (c) => {
  * conditional UPDATE below.
  */
 app.post("/exam/:assignmentId/submit", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const assignmentId = c.req.param("assignmentId") ?? "";
   const userId = c.get("session").userId;
 
@@ -344,11 +346,7 @@ app.post("/exam/:assignmentId/submit", async (c) => {
   // Atomic claim: the UPDATE only takes effect while the row is still
   // 'assigned' for this user, so a duplicate (or racing) submission changes
   // 0 rows and never reaches the golden_results INSERT.
-  const claim = await db.run(sql`
-    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
-    WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
-  `);
-  if (claim.meta.changes === 0) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
     const current = await db
       .select({ status: assignments.status })
       .from(assignments)

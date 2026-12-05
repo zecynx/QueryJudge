@@ -37,7 +37,6 @@ import {
   llmJobs,
   projects,
 } from "../db/schema";
-import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
 import {
   annotateWithOpenAI,
@@ -52,6 +51,8 @@ import {
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor, services } from "../runtime/context";
+import type { CoreConfig } from "../runtime/services";
 
 type Db = ReturnType<typeof createDb>;
 type LlmConfig = typeof llmConfigs.$inferSelect;
@@ -129,9 +130,9 @@ function serialize(row: LlmConfig) {
 
 /** Loads the credential key; a missing OR malformed key both fail closed
  * (null → caller returns 503 encryption_not_configured). */
-async function credentialKey(env: Env): Promise<CryptoKey | null> {
+async function credentialKey(config: CoreConfig): Promise<CryptoKey | null> {
   try {
-    return await loadCredentialKey(env);
+    return await loadCredentialKey({ CREDENTIAL_KEY: config.credentialKey });
   } catch (error) {
     console.error("credential key rejected:", error);
     return null;
@@ -221,7 +222,7 @@ const CALIBRATION_SEND_CHUNK_SIZE = 100;
 /** GET / — list the project's configs (api_key masked). Readable by any
  * authenticated role; writes are PM/admin only. */
 app.get("/", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -246,7 +247,7 @@ app.post(
   demoGuard,
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -257,7 +258,7 @@ app.post(
     const body = c.req.valid("json");
     let apiKey: string | null = null;
     if (body.api_key !== undefined && body.api_key !== "") {
-      const key = await credentialKey(c.env);
+      const key = await credentialKey(services(c).config);
       if (!key) {
         return c.json({ error: "encryption_not_configured" }, 503);
       }
@@ -305,7 +306,7 @@ app.patch(
   demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const cid = c.req.param("cid") ?? "";
     const tenantId = c.get("tenantId");
@@ -351,7 +352,7 @@ app.patch(
       patch.promptVersion = row.promptVersion + 1;
     }
     if (body.api_key !== undefined && body.api_key !== "") {
-      const key = await credentialKey(c.env);
+      const key = await credentialKey(services(c).config);
       if (!key) {
         return c.json({ error: "encryption_not_configured" }, 503);
       }
@@ -382,7 +383,7 @@ app.patch(
  *  the config (FK) or a non-done round names it in judging.llm_config_ids.
  *  Disable (enabled=false) is the way to retire an in-use config. */
 app.delete("/:cid", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const cid = c.req.param("cid") ?? "";
   const tenantId = c.get("tenantId");
@@ -466,7 +467,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   demoGuard,
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const cid = c.req.param("cid") ?? "";
     const tenantId = c.get("tenantId");
@@ -505,7 +506,7 @@ app.post(
       return c.json({ error: "no_golden_tasks" }, 400);
     }
 
-    const queue = c.env.LLM_ANNOTATE;
+    const queue = services(c).queues.llmAnnotate;
     if (!queue) {
       return c.json({ error: "queue_not_configured" }, 503);
     }
@@ -560,7 +561,7 @@ app.post(
   demoGuard,
   zValidator("json", testSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const cid = c.req.param("cid") ?? "";
     const tenantId = c.get("tenantId");
@@ -596,7 +597,7 @@ app.post(
         // The AI binding needs no api key; a stored one (e.g. left over from
         // a provider switch) is ignored rather than decrypted.
         result = await annotateWithWorkersAI(
-          c.env.AI,
+          services(c).workersAi,
           row.model,
           prompt,
           levels - 1,
@@ -618,7 +619,7 @@ app.post(
         }
         let apiKey: string | null = null;
         if (row.apiKey !== null) {
-          const key = await credentialKey(c.env);
+          const key = await credentialKey(services(c).config);
           if (!key) {
             return c.json({ error: "encryption_not_configured" }, 503);
           }

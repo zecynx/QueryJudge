@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   evalRounds,
   projects,
@@ -22,6 +23,7 @@ import {
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { zValidator } from "../validation";
+import { dbFor } from "../runtime/context";
 
 // Query-set sampling endpoints (query-sets + sampling feature, Tasks 5–6).
 //
@@ -92,8 +94,8 @@ const MAX_SET_MEMBERS = 50000;
  * keeps a chunk well under it. */
 const INSERT_CHUNK_SIZE = 12;
 
-/** db.batch() is itself statement-capped per call; slice the set+members
- * batch conservatively (same "well under the limit" convention as
+/** D1 statement-caps each batch call; slice the set+members writes
+ * conservatively (same "well under the limit" convention as
  * demo/seed-base.ts). */
 const BATCH_STATEMENT_LIMIT = 100;
 
@@ -342,7 +344,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", previewSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -365,7 +367,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -426,28 +428,32 @@ app.post(
       inclusionProb: m.inclusionProb,
       source: "sampled" as const,
     }));
-    // Set row + member chunks in one atomic db.batch: a mid-write failure
-    // rolls everything back instead of stranding a frozen set with
-    // silently incomplete members. All statements are built up front (set
-    // insert first, then the 12-row chunks) and the batch call itself is
-    // sliced under D1's per-batch statement cap. The audit write stays
-    // after the batch (audit-last convention), so a crash between the two
-    // remains detectable as a set with no audit row.
+    // Set row + member chunks are written through unitOfWork in slices capped
+    // by BATCH_STATEMENT_LIMIT. Each slice is atomic (all-or-nothing), but a
+    // failure between slices leaves a partially inserted set: the set row may
+    // exist with silently incomplete members. Statements are built inside
+    // each unitOfWork callback from its transaction handle, under D1's
+    // per-batch statement cap. The audit write stays after the slices
+    // (audit-last convention), so a crash between them remains detectable as
+    // a set with no audit row.
     const memberChunks: (typeof memberRows)[] = [];
     for (let i = 0; i < memberRows.length; i += INSERT_CHUNK_SIZE) {
       memberChunks.push(memberRows.slice(i, i + INSERT_CHUNK_SIZE));
     }
-    const statements: BatchItem<"sqlite">[] = [
-      db.insert(querySets).values(setRow),
-      ...memberChunks.map((chunk) => db.insert(querySetMembers).values(chunk)),
-    ];
-    for (let i = 0; i < statements.length; i += BATCH_STATEMENT_LIMIT) {
-      await db.batch(
-        statements.slice(i, i + BATCH_STATEMENT_LIMIT) as [
-          BatchItem<"sqlite">,
-          ...BatchItem<"sqlite">[],
-        ],
-      );
+    const statementCount = memberChunks.length + 1;
+    for (let i = 0; i < statementCount; i += BATCH_STATEMENT_LIMIT) {
+      const end = Math.min(i + BATCH_STATEMENT_LIMIT, statementCount);
+      await unitOfWork(db, (tx) => {
+        const statements: BatchItem<"sqlite">[] = [];
+        for (let k = i; k < end; k++) {
+          statements.push(
+            k === 0
+              ? tx.insert(querySets).values(setRow)
+              : tx.insert(querySetMembers).values(memberChunks[k - 1]),
+          );
+        }
+        return statements;
+      });
     }
 
     await auditLog(db, {
@@ -464,7 +470,7 @@ app.post(
 );
 
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -510,7 +516,7 @@ app.get(
   requireRole("tenant_admin", "project_manager"),
   zValidator("query", detailQuerySchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -560,7 +566,7 @@ app.patch(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -589,7 +595,7 @@ app.patch(
 );
 
 app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const sid = c.req.param("sid") ?? "";
   const tenantId = c.get("tenantId");

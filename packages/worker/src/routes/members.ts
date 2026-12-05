@@ -1,13 +1,15 @@
 import { zValidator } from "../validation";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { generateToken, hashPassword } from "../auth/crypto";
+import { generateToken } from "../auth/crypto";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
+import { disableMemberWithAdminGuard } from "../db/dialect";
 import { memberships, projects, users } from "../db/schema";
+import { unitOfWork } from "../db/unit-of-work";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor, services } from "../runtime/context";
 
 const ROLES = [
   "tenant_admin",
@@ -87,7 +89,7 @@ const members = new Hono<TenantAppEnv>();
 members.use("*", requireAuth, tenantScope);
 
 members.get("/", requireRole("tenant_admin"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const rows = await db
     .select({
       id: users.id,
@@ -109,7 +111,7 @@ members.post(
   zValidator("json", inviteSchema),
   async (c) => {
     const { email, name, role, projectId } = c.req.valid("json");
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const tenantId = c.get("tenantId");
 
     if (projectId !== undefined) {
@@ -133,19 +135,19 @@ members.post(
     }
 
     const initialPassword = newInitialPassword();
-    const passwordHash = await hashPassword(initialPassword);
+    const passwordHash = await services(c).passwords.hash(initialPassword);
     const userId = crypto.randomUUID();
 
     try {
-      await db.batch([
-        db.insert(users).values({
+      await unitOfWork(db, (tx) => [
+        tx.insert(users).values({
           id: userId,
           tenantId,
           email,
           name,
           passwordHash,
         }),
-        db.insert(memberships).values({
+        tx.insert(memberships).values({
           id: crypto.randomUUID(),
           userId,
           tenantId,
@@ -189,7 +191,7 @@ members.patch(
   requireRole("tenant_admin"),
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const id = c.req.param("id");
     const tenantId = c.get("tenantId");
 
@@ -204,37 +206,14 @@ members.patch(
 
     const body = c.req.valid("json");
     if (body.status === "disabled") {
-      // Atomic last-admin guard: one conditional UPDATE decides the disable.
-      // The update only takes effect when the target is not an active
-      // tenant-level tenant_admin, or when at least one OTHER active
-      // tenant-level tenant_admin exists. Because it is a single statement,
-      // two concurrent disables of the last two admins cannot both succeed.
-      const setName =
-        body.name !== undefined ? sql`"name" = ${body.name}, ` : sql``;
-      const result = await db.run(sql`
-        UPDATE "users" SET ${setName}"status" = 'disabled'
-        WHERE "users"."id" = ${id} AND (
-          "users"."status" != 'active'
-          OR NOT EXISTS (
-            SELECT 1 FROM "memberships"
-            WHERE "memberships"."user_id" = "users"."id"
-              AND "memberships"."tenant_id" = ${tenantId}
-              AND "memberships"."role" = 'tenant_admin'
-              AND "memberships"."project_id" IS NULL
-          )
-          OR EXISTS (
-            SELECT 1 FROM "memberships" INNER JOIN "users" AS "other_users"
-              ON "other_users"."id" = "memberships"."user_id"
-            WHERE "memberships"."tenant_id" = ${tenantId}
-              AND "memberships"."role" = 'tenant_admin'
-              AND "memberships"."project_id" IS NULL
-              AND "other_users"."tenant_id" = ${tenantId}
-              AND "other_users"."status" = 'active'
-              AND "memberships"."user_id" != "users"."id"
-          )
-        )
-      `);
-      if (result.meta.changes === 0) {
+      // Atomic last-admin guard (see disableMemberWithAdminGuard): two
+      // concurrent disables of the last two admins cannot both succeed.
+      const result = await disableMemberWithAdminGuard(db, {
+        id,
+        tenantId,
+        name: body.name,
+      });
+      if (result === 0) {
         // The guard rejected the write. Distinguish a vanished/cross-tenant
         // target (404, matching the pre-check contract) from the last-admin
         // case (409).
@@ -272,7 +251,7 @@ members.patch(
 );
 
 members.post("/:id/reset-password", requireRole("tenant_admin"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const id = c.req.param("id");
   const tenantId = c.get("tenantId");
 
@@ -288,7 +267,7 @@ members.post("/:id/reset-password", requireRole("tenant_admin"), async (c) => {
   const initialPassword = newInitialPassword();
   await db
     .update(users)
-    .set({ passwordHash: await hashPassword(initialPassword) })
+    .set({ passwordHash: await services(c).passwords.hash(initialPassword) })
     .where(eq(users.id, id));
 
   // The new password is never audited.

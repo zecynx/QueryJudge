@@ -1,5 +1,6 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
 
 /**
@@ -137,7 +138,7 @@ export async function finalizePair(
     const now = new Date();
     const version = previous ? previous.version + 1 : 1;
 
-    const insertLabel = db.insert(goldLabels).values({
+    const insertLabel = {
       id: goldLabelId,
       projectId: pair.projectId,
       queryId: pair.queryId,
@@ -148,17 +149,18 @@ export async function finalizePair(
       source,
       active: 1,
       updatedAt: now,
-    });
+    };
     if (previous) {
-      await db.batch([
-        db
+      const previousId = previous.id;
+      await unitOfWork(db, (tx) => [
+        tx
           .update(goldLabels)
           .set({ active: 0, supersededBy: goldLabelId, updatedAt: now })
-          .where(eq(goldLabels.id, previous.id)),
-        insertLabel,
+          .where(eq(goldLabels.id, previousId)),
+        tx.insert(goldLabels).values(insertLabel),
       ]);
     } else {
-      await db.batch([insertLabel]);
+      await unitOfWork(db, (tx) => [tx.insert(goldLabels).values(insertLabel)]);
     }
     return { goldLabelId, alreadyFinalized: false };
   } catch (error) {

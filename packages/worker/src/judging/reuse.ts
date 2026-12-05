@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   evalRounds,
   goldLabels,
@@ -127,59 +128,60 @@ export async function detectReuse(
 
   for (let i = 0; i < toReuse.length; i += INSERT_CHUNK_SIZE) {
     const chunk = toReuse.slice(i, i + INSERT_CHUNK_SIZE);
-    const statements = chunk.flatMap((r) => [
-      // Both statements run in one D1 batch. The conditional INSERT and the
-      // guarded UPDATE observe the same pre-transition state, so only the
-      // detection that wins status='pending' writes a reused judgment.
-      // NOTE: drizzle emits the target column list in SCHEMA-definition
-      // order (…, reason, confidence, judge_id, llm_config_id, created_at),
-      // so the SELECT's third NULL fills the M9 confidence — NULL for
-      // reused votes — and the second NULL fills the M7 llm_config_id.
-      db.insert(judgments).select(sql`
-        SELECT ${crypto.randomUUID()}, id, NULL, 'reused', ${r.grade},
-          ${`复用自第 ${r.version} 版标签`}, NULL, NULL, NULL, unixepoch()
-        FROM "pairs"
-        WHERE id = ${r.pairId} AND status = 'pending' AND skip_reuse_detection = 0
-      `),
-      db
-        .update(pairs)
-        .set({ status: "finalized", reuseFlag: 1 })
-        .where(
-          and(
-            eq(pairs.id, r.pairId),
-            eq(pairs.status, "pending"),
-            eq(pairs.skipReuseDetection, 0),
+    const results = await unitOfWork(db, (tx) =>
+      chunk.flatMap((r) => [
+        // Both statements run in one D1 batch. The conditional INSERT and the
+        // guarded UPDATE observe the same pre-transition state, so only the
+        // detection that wins status='pending' writes a reused judgment.
+        // NOTE: drizzle emits the target column list in SCHEMA-definition
+        // order (…, reason, confidence, judge_id, llm_config_id, created_at),
+        // so the SELECT's third NULL fills the M9 confidence — NULL for
+        // reused votes — and the second NULL fills the M7 llm_config_id.
+        tx.insert(judgments).select(sql`
+          SELECT ${crypto.randomUUID()}, id, NULL, 'reused', ${r.grade},
+            ${`复用自第 ${r.version} 版标签`}, NULL, NULL, NULL, unixepoch()
+          FROM "pairs"
+          WHERE id = ${r.pairId} AND status = 'pending' AND skip_reuse_detection = 0
+        `),
+        tx
+          .update(pairs)
+          .set({ status: "finalized", reuseFlag: 1 })
+          .where(
+            and(
+              eq(pairs.id, r.pairId),
+              eq(pairs.status, "pending"),
+              eq(pairs.skipReuseDetection, 0),
+            ),
           ),
-        ),
-    ]);
-    const [first, ...rest] = statements;
-    const results = await db.batch([first, ...rest]);
+      ]),
+    );
     for (let j = 0; j < chunk.length; j++) {
-      report.reused += results[j * 2 + 1].meta.changes;
+      report.reused += results[j * 2 + 1].changes;
     }
   }
 
   for (let i = 0; i < toInvalidate.length; i += INSERT_CHUNK_SIZE) {
-    const statements = toInvalidate.slice(i, i + INSERT_CHUNK_SIZE).map((r) =>
-      db
-        .update(pairs)
-        .set({
-          status: "invalidated",
-          prevGrade: r.prevGrade,
-          prevFingerprint: r.prevFingerprint,
-        })
-        .where(
-          and(
-            eq(pairs.id, r.pairId),
-            eq(pairs.status, "pending"),
-            eq(pairs.skipReuseDetection, 0),
+    const chunk = toInvalidate.slice(i, i + INSERT_CHUNK_SIZE);
+    const results = await unitOfWork(db, (tx) =>
+      chunk.map((r) =>
+        tx
+          .update(pairs)
+          .set({
+            status: "invalidated",
+            prevGrade: r.prevGrade,
+            prevFingerprint: r.prevFingerprint,
+          })
+          .where(
+            and(
+              eq(pairs.id, r.pairId),
+              eq(pairs.status, "pending"),
+              eq(pairs.skipReuseDetection, 0),
+            ),
           ),
-        ),
+      ),
     );
-    const [first, ...rest] = statements;
-    const results = await db.batch([first, ...rest]);
     report.invalidated += results.reduce(
-      (sum, result) => sum + result.meta.changes,
+      (sum, result) => sum + result.changes,
       0,
     );
   }

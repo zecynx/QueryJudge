@@ -1,13 +1,13 @@
 import { and, asc, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
 import { goldLabels, projects, queries } from "../db/schema";
 import { buildProjectExport, exportLimits } from "../export/project-export";
 import { buildTar } from "../export/tar";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { csvCell } from "./performance";
+import { dbFor } from "../runtime/context";
 
 const app = new Hono<TenantAppEnv>();
 
@@ -16,7 +16,7 @@ app.use("*", requireAuth, tenantScope);
 /** Both endpoints 404 on cross-tenant and unknown project ids alike —
  * cross-tenant access is indistinguishable from a missing row. */
 async function ownsProject(c: Context<TenantAppEnv>): Promise<boolean> {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const owned = await db
     .select({ id: projects.id })
     .from(projects)
@@ -57,7 +57,7 @@ app.get(
       return c.json({ error: "not_found" }, 404);
     }
     const projectId = c.req.param("id") ?? "";
-    const db = createDb(c.env);
+    const db = dbFor(c);
 
     const { files, counts } = await buildProjectExport(db, projectId);
     const tar = buildTar(files);
@@ -98,7 +98,7 @@ app.get("/projects/:id/labels.csv", async (c) => {
     return c.json({ error: "not_found" }, 404);
   }
   const projectId = c.req.param("id") ?? "";
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   const rows = await db
     .select({

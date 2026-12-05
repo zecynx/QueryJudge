@@ -2,7 +2,6 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { zValidator } from "../validation";
-import { createDb } from "../db/client";
 import {
   evalRounds,
   judgments,
@@ -19,6 +18,7 @@ import {
 } from "../judging/performance";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 const app = new Hono<TenantAppEnv>();
 
@@ -49,7 +49,7 @@ interface PerformanceParams {
 async function resolveFilter(
   c: Context<TenantAppEnv>,
 ): Promise<PerformanceParams | null> {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -100,7 +100,7 @@ app.get(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const report = await computePerformance(db, c.req.param("id") ?? "", filter);
     return c.json(report);
   },
@@ -190,7 +190,7 @@ app.get(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const report = await computePerformance(db, c.req.param("id") ?? "", filter);
     return c.body(toCsv(report), 200, {
       "Content-Type": "text/csv; charset=utf-8",
@@ -217,7 +217,7 @@ app.get(
   requireRole("tenant_admin", "project_manager"),
   zValidator("query", judgmentsQuerySchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
     const { user_id, round_id, limit, offset } = c.req.valid("query");

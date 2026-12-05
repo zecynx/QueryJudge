@@ -22,6 +22,7 @@ import {
 } from "../judging/metrics";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Round = typeof evalRounds.$inferSelect;
@@ -133,7 +134,7 @@ app.get(
   "/rounds/:id/metrics",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -269,7 +270,7 @@ app.get(
   "/rounds/:a/compare/:b",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const tenantId = c.get("tenantId");
     const aId = c.req.param("a") ?? "";
     const bId = c.req.param("b") ?? "";
@@ -423,7 +424,7 @@ app.get(
   "/rounds/:id/queries/:queryId/judgments",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const tenantId = c.get("tenantId");
     const roundId = c.req.param("id") ?? "";
     const queryId = c.req.param("queryId") ?? "";

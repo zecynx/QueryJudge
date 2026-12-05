@@ -3,6 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
 import { assignments, evalRounds, goldLabels, goldenTasks, judgments, pairs, projects, queries, querySetMembers, querySets, users } from "../src/db/schema";
 import { DEMO_ADMIN_USER_ID, DEMO_PROJECT_ID, DEMO_RATER_USER_ID, DEMO_TENANT_ID } from "../src/demo/constants";
@@ -51,7 +52,7 @@ describe("POST /api/demo/reset", () => {
 
   it("reseeds demo data and wipes visitor-created rows; idempotent counts", async () => {
     const db = createDb(DEMO_ENV);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
     // A visitor creates a project inside the demo tenant.
     await db.insert(projects).values({
       id: "visitor-project-1",
@@ -85,7 +86,7 @@ describe("POST /api/demo/reset", () => {
 
   it("ignores an unknown cron", async () => {
     const db = createDb(DEMO_ENV);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
     await wipeDemoTenant(db);
 
     const ctx = createExecutionContext();
@@ -97,7 +98,7 @@ describe("POST /api/demo/reset", () => {
 
   it("daily cron reseeds only in demo mode", async () => {
     const db = createDb(DEMO_ENV);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
     await wipeDemoTenant(db);
 
     const demoCtx = createExecutionContext();
@@ -126,7 +127,7 @@ describe("POST /api/demo/reset", () => {
 describe("wipeDemoTenant FK safety", () => {
   it("wipes cleanly when golden assignments exist", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
 
     // A visitor rating session claimed a golden task (assignments.golden_task_id
     // references golden_tasks — the wipe must delete assignments first).
@@ -157,7 +158,7 @@ describe("wipeDemoTenant FK safety", () => {
 
   it("wipes cleanly when a visitor created a query set referenced by a round", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
 
     // A visitor (the demo project_manager account) draws a set and creates
     // a round from it: query_set_members → query_sets → projects/queries
