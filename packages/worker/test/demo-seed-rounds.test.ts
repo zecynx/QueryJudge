@@ -32,14 +32,26 @@ describe("demo seed rounds", () => {
     await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   });
 
-  it("seeds three rounds with consistent metrics semantics", async () => {
+  it("seeds five rounds with consistent metrics semantics", async () => {
     const db = createDb(env as Env);
     await seedDemoData(db);
 
-    // Round statuses: done / done / rating.
+    // Round statuses: done / done / rating / done / arbitrating.
     const rounds = await db.select().from(evalRounds).orderBy(asc(evalRounds.id));
-    expect(rounds.map((r) => r.id)).toEqual(["demo-round-1", "demo-round-2", "demo-round-3"]);
-    expect(rounds.map((r) => r.status)).toEqual(["done", "done", "rating"]);
+    expect(rounds.map((r) => r.id)).toEqual([
+      "demo-round-1",
+      "demo-round-2",
+      "demo-round-3",
+      "demo-round-4",
+      "demo-round-5",
+    ]);
+    expect(rounds.map((r) => r.status)).toEqual([
+      "done",
+      "done",
+      "rating",
+      "done",
+      "arbitrating",
+    ]);
 
     // At most one active gold label per (query, product).
     const labels = await db.select().from(goldLabels).where(eq(goldLabels.active, 1));

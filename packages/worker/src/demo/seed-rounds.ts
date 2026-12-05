@@ -9,10 +9,12 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   pairs,
   productSnapshots,
+  querySetMembers,
 } from "../db/schema";
 import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
 import { productFingerprint } from "../judging/fingerprint";
@@ -25,13 +27,21 @@ import {
   DEMO_LLM_CONFIG_ID,
   DEMO_LLM_CONFIG_PRO_ID,
   DEMO_PROJECT_ID,
+  DEMO_QUERY_SET_BENCHMARK_ID,
   DEMO_RATER_IDS,
   DEMO_RATER_USER_ID,
   DEMO_ROUND_1_ID,
   DEMO_ROUND_2_ID,
   DEMO_ROUND_3_ID,
+  DEMO_ROUND_4_ID,
+  DEMO_ROUND_5_ID,
 } from "./constants";
-import { DEMO_PRODUCTS, DEMO_QUERIES, type DemoProduct } from "./fixtures";
+import {
+  DEMO_CASCADE_PRODUCTS,
+  DEMO_PRODUCTS,
+  DEMO_QUERIES,
+  type DemoProduct,
+} from "./fixtures";
 import { batchInChunks } from "./seed-base";
 
 /** Mirrors the project default (projects.fingerprint_fields). */
@@ -45,7 +55,17 @@ for (const p of DEMO_PRODUCTS) {
   PRODUCTS_BY_CATEGORY.set(p.category, list);
 }
 
+const CASCADE_PRODUCTS_BY_CATEGORY = new Map<string, DemoProduct[]>();
+for (const p of DEMO_CASCADE_PRODUCTS) {
+  const list = CASCADE_PRODUCTS_BY_CATEGORY.get(p.category) ?? [];
+  list.push(p);
+  CASCADE_PRODUCTS_BY_CATEGORY.set(p.category, list);
+}
+
 const QUERY_TEXT = new Map(DEMO_QUERIES.map((q, i) => [`demo-q-${i + 1}`, q.text]));
+const QUERY_CATEGORY = new Map(
+  DEMO_QUERIES.map((q, i) => [`demo-q-${i + 1}`, q.category]),
+);
 
 function daysAgo(n: number): Date {
   return new Date(Date.now() - n * 86_400_000);
@@ -97,23 +117,49 @@ function queryGlobalIndex(queryId: string): number {
  * detection is a faithful no-op), and round 2's overlap is fingerprint
  * identical (same fixture objects → automatic reuse).
  */
+function toPersistItem(p: DemoProduct, rank: number): PersistItem {
+  return {
+    product_id: p.productId,
+    title: p.title,
+    category: p.category,
+    image_url: null,
+    price: p.price,
+    attrs: p.attrs,
+    rank,
+  };
+}
+
 function itemsFor(queryId: string, offsets: number[]): PersistItem[] {
   const global = queryGlobalIndex(queryId);
   const category = DEMO_QUERIES[global].category;
   const pool = PRODUCTS_BY_CATEGORY.get(category)!;
   const k = DEMO_QUERIES.slice(0, global).filter((q) => q.category === category).length;
-  return offsets.map((o, j) => {
-    const p = pool[(k * 3 + o) % pool.length];
-    return {
-      product_id: p.productId,
-      title: p.title,
-      category: p.category,
-      image_url: null,
-      price: p.price,
-      attrs: p.attrs,
-      rank: j + 1,
-    };
-  });
+  return offsets.map((o, j) => toPersistItem(pool[(k * 3 + o) % pool.length], j + 1));
+}
+
+/** Three fresh products per benchmark query for the cascade rounds. The
+ * baseline variant reuses the two never-picked offsets (5, 10) plus the
+ * baseline-only fixture; the regression variant uses the three
+ * regression-only fixtures, so the two rounds can never share a
+ * (query, product) pair with each other or with rounds 1–3. */
+function cascadeItemsFor(
+  queryId: string,
+  variant: "baseline" | "regression",
+): PersistItem[] {
+  const global = queryGlobalIndex(queryId);
+  const category = DEMO_QUERIES[global].category;
+  const pool = PRODUCTS_BY_CATEGORY.get(category)!;
+  const cascadePool = CASCADE_PRODUCTS_BY_CATEGORY.get(category)!;
+  const k = DEMO_QUERIES.slice(0, global).filter((q) => q.category === category).length;
+  const products =
+    variant === "baseline"
+      ? [
+          pool[(k * 3 + 5) % pool.length],
+          pool[(k * 3 + 10) % pool.length],
+          cascadePool[0],
+        ]
+      : cascadePool.slice(1, 4);
+  return products.map((p, j) => toPersistItem(p, j + 1));
 }
 
 async function insertRound(
@@ -148,13 +194,25 @@ interface RoundWrites {
   judgments: (typeof judgments.$inferInsert)[];
   arbitrations: (typeof arbitrations.$inferInsert)[];
   labels: (typeof goldLabels.$inferInsert)[];
+  routings: (typeof llmCascadeRoutings.$inferInsert)[];
+  jobs: (typeof llmJobs.$inferInsert)[];
   finalizedPairIds: string[];
   ratingPairIds: string[];
   arbitrationPairIds: string[];
 }
 
 function emptyWrites(): RoundWrites {
-  return { assignments: [], judgments: [], arbitrations: [], labels: [], finalizedPairIds: [], ratingPairIds: [], arbitrationPairIds: [] };
+  return {
+    assignments: [],
+    judgments: [],
+    arbitrations: [],
+    labels: [],
+    routings: [],
+    jobs: [],
+    finalizedPairIds: [],
+    ratingPairIds: [],
+    arbitrationPairIds: [],
+  };
 }
 
 async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
@@ -163,6 +221,8 @@ async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
     ...w.judgments.map((r) => db.insert(judgments).values(r)),
     ...w.arbitrations.map((r) => db.insert(arbitrations).values(r)),
     ...w.labels.map((r) => db.insert(goldLabels).values(r)),
+    ...w.routings.map((r) => db.insert(llmCascadeRoutings).values(r)),
+    ...w.jobs.map((r) => db.insert(llmJobs).values(r)),
     ...w.finalizedPairIds.map((id) =>
       db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, id)),
     ),
@@ -825,6 +885,248 @@ async function seedInvalidations(db: DrizzleDb): Promise<void> {
   }
 }
 
+interface CascadeRoundSpec {
+  id: string;
+  name: string;
+  createdAt: Date;
+  finalStatus: "done" | "arbitrating";
+  variant: "baseline" | "regression";
+  escalate: (pairIndex: number) => boolean;
+  resolvedDisagreements: number;
+}
+
+const CASCADE_TRIGGER_CYCLE = ["audit", "confidence", "slice"] as const;
+
+/**
+ * One cascade round: three fresh products per benchmark query, one primary
+ * LLM vote per pair, a secondary vote for every escalated pair, and a
+ * routing row that makes single-vote finalizations auditable. Escalation
+ * triggers cycle audit → confidence → slice by escalated ordinal; the first
+ * two confidence escalations disagree, and `resolvedDisagreements` of them
+ * are finalized through arbitration (the rest stay pending).
+ */
+async function seedCascadeRound(
+  db: DrizzleDb,
+  spec: CascadeRoundSpec,
+): Promise<void> {
+  await db.insert(evalRounds).values({
+    id: spec.id,
+    projectId: DEMO_PROJECT_ID,
+    name: spec.name,
+    status: "draft",
+    config: "{}",
+    querySetId: DEMO_QUERY_SET_BENCHMARK_ID,
+    createdAt: spec.createdAt,
+  });
+
+  const members = await db
+    .select({ queryId: querySetMembers.queryId })
+    .from(querySetMembers)
+    .where(eq(querySetMembers.querySetId, DEMO_QUERY_SET_BENCHMARK_ID))
+    .orderBy(asc(querySetMembers.queryId));
+  for (const member of members) {
+    await persistQueryResults(
+      db,
+      { id: spec.id, projectId: DEMO_PROJECT_ID },
+      { id: member.queryId },
+      cascadeItemsFor(member.queryId, spec.variant),
+      FINGERPRINT_FIELDS,
+      0,
+    );
+  }
+  await detectReuse(db, spec.id);
+
+  const roundPairs = await db
+    .select()
+    .from(pairs)
+    .where(eq(pairs.roundId, spec.id))
+    .orderBy(asc(pairs.queryId), asc(pairs.rank));
+  const fingerprints = await snapshotFingerprints(db, spec.id);
+
+  const plans: Array<{
+    pair: SeedPair;
+    p: number;
+    ordinal: number;
+    trigger: (typeof CASCADE_TRIGGER_CYCLE)[number];
+    disagree: boolean;
+    resolved: boolean;
+  }> = [];
+  let disagreementOrdinal = 0;
+  for (const { pair, p } of roundPairs
+    .map((pair, p) => ({ pair, p }))
+    .filter(({ p }) => spec.escalate(p))) {
+    const ordinal = plans.length;
+    const disagree = ordinal === 1 || ordinal === 4;
+    plans.push({
+      pair,
+      p,
+      ordinal,
+      trigger: CASCADE_TRIGGER_CYCLE[ordinal % CASCADE_TRIGGER_CYCLE.length],
+      disagree,
+      resolved: disagree ? disagreementOrdinal++ < spec.resolvedDisagreements : false,
+    });
+  }
+  const planByPairId = new Map(plans.map((plan) => [plan.pair.id, plan]));
+  const sliceCategories = [
+    ...new Set(
+      plans
+        .filter((plan) => plan.trigger === "slice")
+        .map((plan) => QUERY_CATEGORY.get(plan.pair.queryId)!),
+    ),
+  ];
+
+  const w = emptyWrites();
+  for (let p = 0; p < roundPairs.length; p++) {
+    const pair = roundPairs[p];
+    const queryText = QUERY_TEXT.get(pair.queryId)!;
+    const fingerprint = fingerprints.get(pair.snapshotId)!;
+    const plan = planByPairId.get(pair.id);
+    const primaryGrade = baseGrade(queryText, pair.productId);
+    const primaryConfidence =
+      plan?.trigger === "confidence"
+        ? 0.55 + (p % 10) / 100
+        : 0.88 + (p % 10) / 100;
+    const secondaryGrade = plan?.disagree ? differ(primaryGrade) : primaryGrade;
+    const secondaryConfidence = 0.9 + (p % 5) / 100;
+    const secondaryJobId = `${spec.id}-job2-${p}`;
+
+    w.jobs.push({
+      id: `${spec.id}-job-${p}`,
+      roundId: spec.id,
+      pairId: pair.id,
+      llmConfigId: DEMO_LLM_CONFIG_ID,
+      status: "success",
+      attempts: 1,
+      promptVersion: 1,
+      model: LLM_MODEL,
+      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    });
+    w.judgments.push({
+      id: `${spec.id}-j-${p}-1`,
+      pairId: pair.id,
+      assignmentId: null,
+      source: "llm",
+      grade: primaryGrade,
+      reason:
+        LLM_REASONS[
+          hashInt(`cascade|${spec.id}|${p}|primary`) % LLM_REASONS.length
+        ],
+      confidence: primaryConfidence,
+      judgeId: null,
+      llmConfigId: DEMO_LLM_CONFIG_ID,
+    });
+
+    if (!plan) {
+      w.routings.push({
+        id: `${spec.id}-route-${p}`,
+        pairId: pair.id,
+        roundId: spec.id,
+        decision: "finalize_single",
+        triggers: "[]",
+        primaryConfidence,
+        secondaryJobId: null,
+        note: null,
+      });
+      w.labels.push({
+        id: `${spec.id}-label-${p}`,
+        projectId: DEMO_PROJECT_ID,
+        queryId: pair.queryId,
+        productId: pair.productId,
+        grade: primaryGrade,
+        fingerprint,
+        version: 1,
+        source: "llm",
+        active: 1,
+      });
+      w.finalizedPairIds.push(pair.id);
+      continue;
+    }
+
+    w.jobs.push({
+      id: secondaryJobId,
+      roundId: spec.id,
+      pairId: pair.id,
+      llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+      status: "success",
+      attempts: 1,
+      promptVersion: 1,
+      model: "demo-judge-pro",
+      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    });
+    w.judgments.push({
+      id: `${spec.id}-j-${p}-2`,
+      pairId: pair.id,
+      assignmentId: null,
+      source: "llm",
+      grade: secondaryGrade,
+      reason:
+        LLM_REASONS[
+          hashInt(`cascade|${spec.id}|${p}|secondary`) % LLM_REASONS.length
+        ],
+      confidence: secondaryConfidence,
+      judgeId: null,
+      llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+    });
+    w.routings.push({
+      id: `${spec.id}-route-${p}`,
+      pairId: pair.id,
+      roundId: spec.id,
+      decision: "escalate",
+      triggers: JSON.stringify([plan.trigger]),
+      primaryConfidence,
+      secondaryJobId,
+      note: null,
+    });
+
+    if (!plan.disagree) {
+      w.labels.push({
+        id: `${spec.id}-label-${p}`,
+        projectId: DEMO_PROJECT_ID,
+        queryId: pair.queryId,
+        productId: pair.productId,
+        grade: primaryGrade,
+        fingerprint,
+        version: 1,
+        source: "llm",
+        active: 1,
+      });
+      w.finalizedPairIds.push(pair.id);
+    } else if (plan.resolved) {
+      accumulateArbitration(
+        w,
+        pair,
+        fingerprint,
+        [],
+        primaryGrade,
+        secondaryGrade,
+        `${spec.id}-arb-${p}`,
+      );
+    } else {
+      w.arbitrationPairIds.push(pair.id);
+    }
+  }
+  await flushRoundWrites(db, w);
+
+  const config = {
+    top_n: 3,
+    judging: {
+      mode: "llm_cascade",
+      llm_config_ids: [DEMO_LLM_CONFIG_ID, DEMO_LLM_CONFIG_PRO_ID],
+      routing: {
+        confidence_threshold: 0.8,
+        audit_ratio: 0.1,
+        confidence_trigger: true,
+        new_category_ratio: 1.0,
+        slice_categories: sliceCategories,
+      },
+    },
+  };
+  await db
+    .update(evalRounds)
+    .set({ config: JSON.stringify(config), status: spec.finalStatus })
+    .where(eq(evalRounds.id, spec.id));
+}
+
 const R1_OFFSETS = [0, 2, 4, 6, 8];
 const R2_OFFSETS = [0, 2, 4, 9, 11]; // first three repeat round 1 (reuse)
 const R3_OFFSETS = [1, 3, 7]; // never labeled in rounds 1–2
@@ -834,4 +1136,22 @@ export async function seedDemoRounds(db: DrizzleDb): Promise<void> {
   await seedGoldenAndLlm(db);
   await seedRound2(db);
   await seedRound3(db);
+  await seedCascadeRound(db, {
+    id: DEMO_ROUND_4_ID,
+    name: "第 4 轮 · AI 级联（基线）",
+    createdAt: daysAgo(3),
+    finalStatus: "done",
+    variant: "baseline",
+    escalate: (p) => p % 5 === 1,
+    resolvedDisagreements: 2,
+  });
+  await seedCascadeRound(db, {
+    id: DEMO_ROUND_5_ID,
+    name: "第 5 轮 · AI 级联（回归）",
+    createdAt: new Date(),
+    finalStatus: "arbitrating",
+    variant: "regression",
+    escalate: (p) => p % 4 === 1,
+    resolvedDisagreements: 1,
+  });
 }
