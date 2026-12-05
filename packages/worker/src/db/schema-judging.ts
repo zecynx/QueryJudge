@@ -11,22 +11,22 @@ import {
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 const updatedAt = () =>
   integer("updated_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 const capturedAt = () =>
   integer("captured_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 const assignedAt = () =>
   integer("assigned_at", { mode: "timestamp" })
     .notNull()
-    .default(sql`(unixepoch())`);
+    .$defaultFn(() => new Date());
 
 export const queries = sqliteTable(
   "queries",
@@ -337,7 +337,7 @@ export const raterQualifications = sqliteTable(
     examScore: real("exam_score"),
     qualifiedAt: integer("qualified_at", { mode: "timestamp" })
       .notNull()
-      .default(sql`(unixepoch())`),
+      .$defaultFn(() => new Date()),
     suspendedAt: integer("suspended_at", { mode: "timestamp" }),
     suspendReason: text("suspend_reason"),
   },

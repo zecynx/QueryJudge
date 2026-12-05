@@ -1299,7 +1299,7 @@ describe("cascade automatic stratified resample", () => {
     expect(await roundStatus(roundId)).toBe("done");
     expect(await resampleAssignmentsForRound(roundId)).toHaveLength(200);
     // Includes round transition/context reads, three 90-id read chunks and
-    // sixteen-row insert chunks; crucially it does not scale at 5+ reads/pair.
+    // fourteen-row insert chunks; crucially it does not scale at 5+ reads/pair.
     expect(queries.length).toBeLessThanOrEqual(40);
   });
 
@@ -1316,7 +1316,7 @@ describe("cascade automatic stratified resample", () => {
         SELECT COUNT(*) FROM "assignments" AS "existing"
         INNER JOIN "pairs" ON "pairs"."id" = "existing"."pair_id"
         WHERE "pairs"."round_id" = '${roundId}' AND "existing"."kind" = 'resample'
-      ) >= 16
+      ) >= 14
       BEGIN
         SELECT RAISE(ABORT, 'forced later resample chunk failure');
       END
@@ -1327,10 +1327,10 @@ describe("cascade automatic stratified resample", () => {
       await expect(syncRoundStatus(db, roundId)).resolves.toBeUndefined();
       expect(await roundStatus(roundId)).toBe("done");
       const rows = await resampleAssignmentsForRound(roundId);
-      // The first sixteen-row INSERT committed; the failing statement is
+      // The first fourteen-row INSERT committed; the failing statement is
       // atomic, so it cannot leave a partial second chunk or duplicate rows.
-      expect(rows).toHaveLength(16);
-      expect(new Set(rows.map((row) => row.pairId)).size).toBe(16);
+      expect(rows).toHaveLength(14);
+      expect(new Set(rows.map((row) => row.pairId)).size).toBe(14);
       expect(rows.every((row) => row.seq === 1 && row.status === "assigned")).toBe(true);
       const pairRows = await db
         .select({ status: pairs.status })
