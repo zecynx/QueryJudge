@@ -4,6 +4,14 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.3.0] - 2026-12-05
+
+- 新增 `packages/server`：Node 22 + `@hono/node-server` + better-sqlite3，进程内自带 API、队列执行器、调度器与静态资源服务
+- 平台中立 `Database` 端口收窄，隐藏 Drizzle 裸 `run`/`all`（core）
+- Node 会话存储（SQLite，适配器自建表）、argon2 跨实现兼容（固定向量测试）、崩溃后启动重投 pending 作业
+- 根级多阶段 Dockerfile：`docker run -v queryjudge-data:/data -p 3000:3000` 一条命令自部署；CI 增加镜像构建与容器健康检查
+- Cloudflare 部署保持不变，仅作为官方 Demo
+
 ## [2.2.1] - 2026-12-05
 
 ### 修复
