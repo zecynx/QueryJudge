@@ -1,7 +1,7 @@
 // LLM annotation queue consumer (M7 Task 5).
 //
-// Wired to the LLM_ANNOTATE queue in wrangler.toml; index.ts forwards the
-// exported `queue` handler by batch.queue. Each pair message is
+// Wired to the LLM_ANNOTATE queue in wrangler.toml; the Cloudflare entry
+// adapter dispatches batches by batch.queue. Each pair message is
 // `{ kind: 'pair', round_id, pair_id, llm_config_id, job_id }` and
 // corresponds to one llm_jobs row created by enqueueLlmJobs (Task 4).
 //
@@ -50,7 +50,7 @@ import {
   decryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
-import { createDb } from "../db/client";
+import type { DrizzleDb } from "../db/client";
 import {
   evalRounds,
   goldenTasks,
@@ -63,11 +63,11 @@ import {
   projects,
   queries,
 } from "../db/schema";
-import type { Env } from "../env";
 import { parseLevels } from "../judging/grading";
 import { weightedCohensKappa } from "../judging/kappa";
 import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
+import type { Services } from "../runtime/services";
 import { computeEce, CONFIDENCE_GATE_MAX_ECE } from "./calibration-metrics";
 import {
   parseRoundJudging,
@@ -82,7 +82,7 @@ import {
 import { buildAnnotateVars, renderPrompt } from "./prompt";
 import { routeCascadePrimaryVote } from "./routing";
 
-type Db = ReturnType<typeof createDb>;
+type Db = DrizzleDb;
 
 interface PairAnnotationResult {
   grade: number;
@@ -114,7 +114,7 @@ export function setLlmFetchImpl(impl: typeof fetch | null): void {
 
 // ---------------------------------------------------------------------------
 // batch types (structural — no @cloudflare/workers-types dependency needed
-// at import time; index.ts passes the real MessageBatch through)
+// at import time; the entry adapter passes the real batch object through)
 // ---------------------------------------------------------------------------
 
 export interface LlmGoldenMessageBody {
@@ -202,7 +202,7 @@ async function markJob(
  *  business errors (LlmError / CredentialError /
  *  LlmAnnotationBusinessError) — callers record them on the job/item row. */
 async function callProvider(
-  env: Env,
+  services: Services,
   config: typeof llmConfigs.$inferSelect,
   prompt: string,
   maxGrade: number,
@@ -211,7 +211,7 @@ async function callProvider(
   // model/prompt come from the job/run snapshot. endpoint/api_key/provider
   // deliberately remain live: credentials are never copied into queued work.
   if (config.provider === "workers_ai") {
-    return annotateWithWorkersAI(env.AI, model, prompt, maxGrade);
+    return annotateWithWorkersAI(services.workersAi, model, prompt, maxGrade);
   }
   // Unreachable through the API (create/patch enforce endpoint), but a
   // hand-edited row must fail as a business error, not a crash.
@@ -220,7 +220,9 @@ async function callProvider(
   }
   let apiKey: string | null = null;
   if (config.apiKey !== null) {
-    const key = await loadCredentialKey(env);
+    const key = await loadCredentialKey({
+      CREDENTIAL_KEY: services.config.credentialKey,
+    });
     if (!key) {
       throw new LlmAnnotationBusinessError("encryption_not_configured");
     }
@@ -241,7 +243,7 @@ async function callProvider(
  *  Throws business errors (recorded on the job row by the caller). */
 async function annotatePair(
   db: Db,
-  env: Env,
+  services: Services,
   job: typeof llmJobs.$inferSelect,
 ): Promise<PairAnnotationResult | null> {
   const configRows = await db
@@ -303,7 +305,7 @@ async function annotatePair(
   );
 
   const result = await callProvider(
-    env,
+    services,
     config,
     prompt,
     maxGrade,
@@ -352,7 +354,7 @@ async function annotatePair(
 }
 
 async function processPairMessage(
-  env: Env,
+  services: Services,
   db: Db,
   body: LlmPairMessageBody,
   knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
@@ -399,7 +401,7 @@ async function processPairMessage(
   let vote: PairAnnotationResult | null = null;
   let failure: string | null = null;
   try {
-    vote = await annotatePair(db, env, job);
+    vote = await annotatePair(db, services, job);
   } catch (error) {
     if (
       !(error instanceof LlmError) &&
@@ -424,7 +426,7 @@ async function processPairMessage(
   if (vote?.cascade) {
     await routeCascadePrimaryVote(
       db,
-      env,
+      services.queues.llmAnnotate,
       job,
       vote.cascade,
       knownCategoriesCache,
@@ -447,7 +449,7 @@ async function processPairMessage(
  *  row by the caller). */
 async function annotateGoldenItem(
   db: Db,
-  env: Env,
+  services: Services,
   config: typeof llmConfigs.$inferSelect,
   run: typeof llmCalibrationRuns.$inferSelect,
   item: typeof llmCalibrationItems.$inferSelect,
@@ -508,7 +510,7 @@ async function annotateGoldenItem(
       levels,
     }),
   );
-  return callProvider(env, config, prompt, levels - 1, run.model);
+  return callProvider(services, config, prompt, levels - 1, run.model);
 }
 
 /** Flips the run to done once no pending items remain and stores the run's
@@ -582,7 +584,7 @@ async function finalizeRunIfComplete(db: Db, runId: string): Promise<void> {
 }
 
 async function processGoldenMessage(
-  env: Env,
+  services: Services,
   db: Db,
   body: LlmGoldenMessageBody,
 ): Promise<void> {
@@ -641,7 +643,7 @@ async function processGoldenMessage(
   } | null = null;
   let failure: string | null = null;
   try {
-    result = await annotateGoldenItem(db, env, config, run, item);
+    result = await annotateGoldenItem(db, services, config, run, item);
   } catch (error) {
     if (
       !(error instanceof LlmError) &&
@@ -679,7 +681,7 @@ async function processGoldenMessage(
 }
 
 async function processMessage(
-  env: Env,
+  services: Services,
   db: Db,
   body: LlmMessageBody,
   knownCategoriesCache: Map<string, Promise<ReadonlySet<string>>>,
@@ -687,7 +689,7 @@ async function processMessage(
   const kind = (body as { kind?: unknown }).kind;
   if (kind === "pair") {
     await processPairMessage(
-      env,
+      services,
       db,
       body as LlmPairMessageBody,
       knownCategoriesCache,
@@ -695,7 +697,7 @@ async function processMessage(
     return;
   }
   if (kind === "golden") {
-    await processGoldenMessage(env, db, body as LlmGoldenMessageBody);
+    await processGoldenMessage(services, db, body as LlmGoldenMessageBody);
     return;
   }
   console.warn("llm consumer: unknown message kind", kind);
@@ -712,16 +714,16 @@ async function processMessage(
  *  jobs left pending after the queue exhausts max_retries are rescued by
  *  the annotate/retry endpoint's stale-pending sweep (Task 7). */
 export async function handleLlmBatch(
-  env: Env,
+  services: Services,
   batch: LlmBatch,
 ): Promise<void> {
-  const db = createDb(env);
+  const db = services.db;
   // Historical categories are immutable for the duration of this batch. Cache
   // their in-flight load per (project, round), shared only by these messages.
   const knownCategoriesCache = new Map<string, Promise<ReadonlySet<string>>>();
   for (const message of batch.messages) {
     try {
-      await processMessage(env, db, message.body, knownCategoriesCache);
+      await processMessage(services, db, message.body, knownCategoriesCache);
     } catch (error) {
       // processMessage catches its own business failures; anything reaching
       // this guard is systemic (e.g. D1 unavailable inside markJob or the
@@ -741,10 +743,3 @@ export async function handleLlmBatch(
     message.ack();
   }
 }
-
-/** Cloudflare Worker queue handler — bound in index.ts. */
-export const queue = {
-  async queue(batch: MessageBatch<LlmMessageBody>, env: Env): Promise<void> {
-    await handleLlmBatch(env, batch);
-  },
-};

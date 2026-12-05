@@ -36,7 +36,8 @@ import {
   enqueueLlmJobs,
   type CascadeRouting,
 } from "../src/llm/enqueue";
-import { makeQualifiedRater } from "./helpers";
+import type { JobQueue, Services } from "../src/runtime/services";
+import { makeQualifiedRater, servicesFor } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -455,8 +456,23 @@ function capturingQueue() {
     sendBatch: async (messages: Iterable<{ body: LlmMessageBody }>) => {
       for (const message of messages) outbound.push(message.body);
     },
-  } as unknown as Queue;
+  } as unknown as JobQueue<LlmMessageBody>;
   return { queue, outbound };
+}
+
+/** Request services with test-specific ports (failing db / capturing queue). */
+function servicesWith(overrides: {
+  DB?: D1Database;
+  llmAnnotate?: JobQueue<LlmMessageBody>;
+} = {}): Services {
+  const base = servicesFor({ ...env, ...overrides } as unknown as Env);
+  return {
+    ...base,
+    queues:
+      overrides.llmAnnotate === undefined
+        ? base.queues
+        : { ...base.queues, llmAnnotate: overrides.llmAnnotate },
+  };
 }
 
 function dbWithInjectedFailure(shouldFail: (query: string) => boolean): D1Database {
@@ -825,7 +841,7 @@ describe("handleLlmBatch", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 3, reason: "完全相关" }));
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(retried).toEqual([]);
@@ -852,9 +868,9 @@ describe("handleLlmBatch", () => {
     stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
     const message = pairMessage(seed);
 
-    await handleLlmBatch(env as Env, mockBatch([message]).batch);
+    await handleLlmBatch(servicesFor(env as Env), mockBatch([message]).batch);
     const second = mockBatch([message]);
-    await handleLlmBatch(env as Env, second.batch);
+    await handleLlmBatch(servicesFor(env as Env), second.batch);
 
     expect(second.acked).toEqual([seed.jobId]);
     expect(second.retried).toEqual([]);
@@ -868,7 +884,7 @@ describe("handleLlmBatch", () => {
     stubLlmFetch(() => jsonResponse({ error: "boom" }, 500));
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(retried).toEqual([]); // outcome lives on the job row; no redelivery
@@ -886,7 +902,7 @@ describe("handleLlmBatch", () => {
       stubLlmFetch(() => ({ grade: 2, reason: "bad confidence", confidence }));
 
       const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-      await handleLlmBatch(env as Env, batch);
+      await handleLlmBatch(servicesFor(env as Env), batch);
 
       expect(acked).toEqual([seed.jobId]);
       expect(retried).toEqual([]);
@@ -906,7 +922,7 @@ describe("handleLlmBatch", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(retried).toEqual([]);
@@ -924,7 +940,7 @@ describe("handleLlmBatch", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(calls).toEqual([]);
@@ -938,7 +954,7 @@ describe("handleLlmBatch", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(calls).toEqual([]);
@@ -954,7 +970,7 @@ describe("handleLlmBatch", () => {
     const envNoKey = { ...env, CREDENTIAL_KEY: undefined } as Env;
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(envNoKey, batch);
+    await handleLlmBatch(servicesFor(envNoKey), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(retried).toEqual([]);
@@ -982,7 +998,7 @@ describe("handleLlmBatch", () => {
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
     const { batch, acked } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     const job = await jobOf(seed.jobId);
@@ -1007,13 +1023,9 @@ describe("handleLlmBatch", () => {
       sendBatch: async (messages: Iterable<{ body: LlmMessageBody }>) => {
         for (const message of messages) outbound.push(message.body);
       },
-    } as unknown as Queue;
+    } as unknown as JobQueue<LlmMessageBody>;
     expect(
-      await enqueueLlmJobs(
-        db,
-        { ...env, LLM_ANNOTATE: queue } as Env,
-        seed.roundId,
-      ),
+      await enqueueLlmJobs(db, queue, seed.roundId),
     ).toBe(1);
     expect(outbound).toHaveLength(1);
     const [enqueuedJob] = await jobsOf(seed.roundId);
@@ -1036,7 +1048,7 @@ describe("handleLlmBatch", () => {
     });
     const { calls } = stubLlmFetch(() => ({ grade: 2, reason: "相关" }));
 
-    await handleLlmBatch(env as Env, mockBatch(outbound).batch);
+    await handleLlmBatch(servicesFor(env as Env), mockBatch(outbound).batch);
 
     expect(calls).toHaveLength(1);
     expect(calls[0].body.model).toBe("snapshot-old-model");
@@ -1062,7 +1074,7 @@ describe("handleLlmBatch", () => {
     } as unknown as Ai;
 
     const { batch, acked } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
 
     expect(acked).toEqual([seed.jobId]);
     expect(aiCalls).toHaveLength(1);
@@ -1086,7 +1098,7 @@ describe("handleLlmBatch", () => {
         job_id: crypto.randomUUID(),
       },
     ]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
     expect(acked).toHaveLength(1);
   });
 
@@ -1100,7 +1112,7 @@ describe("handleLlmBatch", () => {
       },
       { kind: "bogus" } as unknown as LlmMessageBody,
     ]);
-    await handleLlmBatch(env as Env, batch);
+    await handleLlmBatch(servicesFor(env as Env), batch);
     expect(acked).toHaveLength(2);
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
@@ -1115,7 +1127,7 @@ describe("handleLlmBatch", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+    await handleLlmBatch(servicesWith({ DB: brokenDb }), batch);
 
     expect(acked).toEqual([]);
     expect(retried).toEqual([seed.jobId]);
@@ -1138,7 +1150,7 @@ describe("handleLlmBatch", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+    await handleLlmBatch(servicesWith({ DB: brokenDb }), batch);
 
     expect(acked).toEqual([]);
     expect(retried).toEqual([seed.jobId]);
@@ -1167,7 +1179,7 @@ describe("handleLlmBatch", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch({ ...env, DB: brokenDb } as Env, batch);
+    await handleLlmBatch(servicesWith({ DB: brokenDb }), batch);
 
     expect(acked).toEqual([]);
     expect(retried).toEqual([seed.jobId]);
@@ -1193,7 +1205,7 @@ describe("llm_cascade consumer routing", () => {
     }));
 
     const primary = mockBatch([pairMessage(seed)]);
-    await handleLlmBatch({ ...env, LLM_ANNOTATE: queue } as Env, primary.batch);
+    await handleLlmBatch(servicesWith({ llmAnnotate: queue }), primary.batch);
 
     expect(primary.acked).toEqual([seed.jobId]);
     expect(primary.retried).toEqual([]);
@@ -1233,7 +1245,7 @@ describe("llm_cascade consumer routing", () => {
     });
 
     const secondary = mockBatch(outbound);
-    await handleLlmBatch(env as Env, secondary.batch);
+    await handleLlmBatch(servicesFor(env as Env), secondary.batch);
 
     expect(secondary.acked).toEqual([secondaryJob!.id]);
     expect(secondary.retried).toEqual([]);
@@ -1255,7 +1267,7 @@ describe("llm_cascade consumer routing", () => {
     stubLlmFetch(() => ({ grade: 3, reason: "confident", confidence: 0.95 }));
 
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       mockBatch([pairMessage(seed)]).batch,
     );
 
@@ -1284,7 +1296,7 @@ describe("llm_cascade consumer routing", () => {
     stubLlmFetch(() => ({ grade: 1, reason: "uncertain", confidence: 0.1 }));
 
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       mockBatch([pairMessage(seed)]).batch,
     );
 
@@ -1314,7 +1326,7 @@ describe("llm_cascade consumer routing", () => {
     const queries: string[] = [];
 
     await handleLlmBatch(
-      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      servicesWith({ DB: dbWithQueryLog(queries), llmAnnotate: queue }),
       mockBatch([pairMessage(seed)]).batch,
     );
 
@@ -1346,7 +1358,7 @@ describe("llm_cascade consumer routing", () => {
     });
 
     await handleLlmBatch(
-      { ...env, DB: dbWithQueryLog(queries), LLM_ANNOTATE: queue } as Env,
+      servicesWith({ DB: dbWithQueryLog(queries), llmAnnotate: queue }),
       mockBatch([pairMessage(seed), secondMessage]).batch,
     );
 
@@ -1387,7 +1399,7 @@ describe("llm_cascade consumer routing", () => {
 
     const afterVote = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ DB: brokenDb, llmAnnotate: queue }),
       afterVote.batch,
     );
     expect(afterVote.retried).toEqual([seed.jobId]);
@@ -1397,7 +1409,7 @@ describe("llm_cascade consumer routing", () => {
 
     const afterSecondary = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ DB: brokenDb, llmAnnotate: queue }),
       afterSecondary.batch,
     );
     expect(afterSecondary.retried).toEqual([seed.jobId]);
@@ -1407,7 +1419,7 @@ describe("llm_cascade consumer routing", () => {
 
     const converged = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ DB: brokenDb, llmAnnotate: queue }),
       converged.batch,
     );
 
@@ -1444,7 +1456,7 @@ describe("llm_cascade consumer routing", () => {
         if (sendAttempts === 1) throw new Error("queue unavailable before send");
         for (const message of messages) outbound.push(message.body);
       },
-    } as unknown as Queue;
+    } as unknown as JobQueue<LlmMessageBody>;
     let providerCalls = 0;
     stubLlmFetch(() => {
       providerCalls += 1;
@@ -1457,7 +1469,7 @@ describe("llm_cascade consumer routing", () => {
 
     const stranded = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       stranded.batch,
     );
     expect(stranded.retried).toEqual([seed.jobId]);
@@ -1466,7 +1478,7 @@ describe("llm_cascade consumer routing", () => {
 
     const replayed = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       replayed.batch,
     );
 
@@ -1498,13 +1510,13 @@ describe("llm_cascade consumer routing", () => {
     }));
     const message = pairMessage(seed);
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       mockBatch([message]).batch,
     );
 
     const redelivered = mockBatch([message]);
     await handleLlmBatch(
-      { ...env, LLM_ANNOTATE: queue } as Env,
+      servicesWith({ llmAnnotate: queue }),
       redelivered.batch,
     );
 
@@ -1540,7 +1552,7 @@ describe("llm_cascade consumer routing", () => {
     try {
       const interrupted = mockBatch([message]);
       await handleLlmBatch(
-        { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+        servicesWith({ DB: brokenDb, llmAnnotate: queue }),
         interrupted.batch,
       );
       expect(interrupted.retried).toEqual([seed.jobId]);
@@ -1550,7 +1562,7 @@ describe("llm_cascade consumer routing", () => {
 
       const replayed = mockBatch([message]);
       await handleLlmBatch(
-        { ...env, LLM_ANNOTATE: queue } as Env,
+        servicesWith({ llmAnnotate: queue }),
         replayed.batch,
       );
       expect(replayed.acked).toEqual([seed.jobId]);
@@ -1584,7 +1596,7 @@ describe("llm_cascade consumer routing", () => {
     try {
       const interrupted = mockBatch([message]);
       await handleLlmBatch(
-        { ...env, DB: brokenDb, LLM_ANNOTATE: queue } as Env,
+        servicesWith({ DB: brokenDb, llmAnnotate: queue }),
         interrupted.batch,
       );
       expect(interrupted.retried).toEqual([seed.jobId]);
@@ -1593,7 +1605,7 @@ describe("llm_cascade consumer routing", () => {
 
       const replayed = mockBatch([message]);
       await handleLlmBatch(
-        { ...env, LLM_ANNOTATE: queue } as Env,
+        servicesWith({ llmAnnotate: queue }),
         replayed.batch,
       );
       expect(replayed.acked).toEqual([seed.jobId]);
@@ -1607,9 +1619,9 @@ describe("llm_cascade consumer routing", () => {
     expect(outbound).toHaveLength(2);
     expect(outbound[0]).toEqual(outbound[1]);
     const firstDelivery = mockBatch([outbound[0]]);
-    await handleLlmBatch(env as Env, firstDelivery.batch);
+    await handleLlmBatch(servicesFor(env as Env), firstDelivery.batch);
     const duplicateDelivery = mockBatch([outbound[1]]);
-    await handleLlmBatch(env as Env, duplicateDelivery.batch);
+    await handleLlmBatch(servicesFor(env as Env), duplicateDelivery.batch);
     expect(await jobsOf(seed.roundId)).toHaveLength(2);
     expect(await votesOf(seed.pairId)).toHaveLength(2);
     expect((await routingOf(seed.pairId))[0].secondaryJobId).toBe(
@@ -1668,7 +1680,7 @@ describe("llm_cascade consumer routing", () => {
       const { queue, outbound } = capturingQueue();
       const replay = mockBatch([pairMessage(seed)]);
       const processing = handleLlmBatch(
-        { ...env, LLM_ANNOTATE: queue } as Env,
+        servicesWith({ llmAnnotate: queue }),
         replay.batch,
       );
       await started;
@@ -2128,7 +2140,7 @@ describe("POST /api/rounds/:id/annotate/fallback", () => {
       return { grade: 2, reason: "late LLM vote" };
     });
     const { batch, acked, retried } = mockBatch([pairMessage(seed)]);
-    const processing = handleLlmBatch(env as Env, batch);
+    const processing = handleLlmBatch(servicesFor(env as Env), batch);
     await started;
 
     const fallback = await api(`/api/rounds/${seed.roundId}/annotate/fallback`, {

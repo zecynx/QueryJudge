@@ -1,8 +1,8 @@
 // Search-fetch queue consumer (M6 Task 5).
 //
-// Wired to the SEARCH_FETCH queue in wrangler.toml; index.ts forwards the
-// exported `queue` handler. Each message is `{ round_id, query_id }` and
-// corresponds to one fetch_jobs row created when the round was created
+// Wired to the SEARCH_FETCH queue in wrangler.toml; the Cloudflare entry
+// adapter dispatches batches here. Each message is `{ round_id, query_id }`
+// and corresponds to one fetch_jobs row created when the round was created
 // against a search source.
 //
 // Per message:
@@ -35,7 +35,7 @@ import {
   decryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
-import { createDb } from "../db/client";
+import type { DrizzleDb } from "../db/client";
 import {
   evalRounds,
   fetchJobs,
@@ -43,12 +43,13 @@ import {
   queries,
   searchSources,
 } from "../db/schema";
-import type { Env } from "../env";
+import type { LlmMessageBody } from "../llm/annotate-consumer";
 import { enqueueLlmJobs, parseRoundJudging } from "../llm/enqueue";
+import type { JobQueue, Services } from "../runtime/services";
 import { persistQueryResults } from "./persist-pairs";
 import { detectReuse } from "./reuse";
 
-type Db = ReturnType<typeof createDb>;
+type Db = DrizzleDb;
 
 /** Schema-level retry policy (see fetch_jobs in db/schema-judging.ts): a job
  *  whose attempts reach the cap is permanently failed — the consumer refuses
@@ -69,7 +70,7 @@ export function setConsumerFetchImpl(impl: typeof fetch | null): void {
 
 // ---------------------------------------------------------------------------
 // batch types (structural — no @cloudflare/workers-types dependency needed
-// at import time; index.ts passes the real MessageBatch through)
+// at import time; the entry adapter passes the real batch object through)
 // ---------------------------------------------------------------------------
 
 export interface FetchMessageBody {
@@ -176,7 +177,7 @@ async function markJob(
  *  so the endpoint re-runs this finalize directly (M6 final-review item). */
 export async function finalizeRoundIfComplete(
   db: Db,
-  env: Env,
+  llmQueue: JobQueue<LlmMessageBody> | undefined,
   roundId: string,
 ): Promise<void> {
   const pending = await db
@@ -195,7 +196,7 @@ export async function finalizeRoundIfComplete(
   if (roundRows[0]?.status !== "collecting") return;
 
   await detectReuse(db, roundId);
-  await enqueueLlmJobs(db, env, roundId);
+  await enqueueLlmJobs(db, llmQueue, roundId);
   await db
     .update(evalRounds)
     .set({ status: "draft" })
@@ -207,7 +208,7 @@ export async function finalizeRoundIfComplete(
 // ---------------------------------------------------------------------------
 
 async function processMessage(
-  env: Env,
+  services: Services,
   db: Db,
   body: FetchMessageBody,
 ): Promise<void> {
@@ -225,7 +226,11 @@ async function processMessage(
     // finalize IS re-attempted: a systemic failure during the first
     // finalize (job already resolved, round stuck collecting) is exactly
     // the scenario queue redelivery must recover.
-    await finalizeRoundIfComplete(db, env, body.round_id);
+    await finalizeRoundIfComplete(
+      db,
+      services.queues.llmAnnotate,
+      body.round_id,
+    );
     return;
   }
 
@@ -239,7 +244,11 @@ async function processMessage(
       job.attempts,
       `Fetch attempts exhausted (${MAX_FETCH_ATTEMPTS})`,
     );
-    await finalizeRoundIfComplete(db, env, body.round_id);
+    await finalizeRoundIfComplete(
+      db,
+      services.queues.llmAnnotate,
+      body.round_id,
+    );
     return;
   }
 
@@ -280,7 +289,9 @@ async function processMessage(
         : "none";
     let secret = "";
     if (authType !== "none") {
-      const key = await loadCredentialKey(env);
+      const key = await loadCredentialKey({
+        CREDENTIAL_KEY: services.config.credentialKey,
+      });
       if (!key) {
         throw new CredentialError("Credential key is not configured");
       }
@@ -329,7 +340,11 @@ async function processMessage(
   } catch (error) {
     await markJob(db, job.id, "failed", attempts, sanitizedErrorMessage(error));
   } finally {
-    await finalizeRoundIfComplete(db, env, body.round_id);
+    await finalizeRoundIfComplete(
+      db,
+      services.queues.llmAnnotate,
+      body.round_id,
+    );
   }
 }
 
@@ -345,13 +360,13 @@ async function processMessage(
  *  after the queue exhausts max_retries are rescued by the fetch/retry
  *  endpoint's stale-pending sweep. */
 export async function handleFetchBatch(
-  env: Env,
+  services: Services,
   batch: FetchBatch,
 ): Promise<void> {
-  const db = createDb(env);
+  const db = services.db;
   for (const message of batch.messages) {
     try {
-      await processMessage(env, db, message.body);
+      await processMessage(services, db, message.body);
     } catch (error) {
       // processMessage catches its own business failures; anything reaching
       // this guard is systemic (e.g. D1 unavailable inside markJob or
@@ -371,10 +386,3 @@ export async function handleFetchBatch(
     message.ack();
   }
 }
-
-/** Cloudflare Worker queue handler — bound in index.ts. */
-export const queue = {
-  async queue(batch: MessageBatch<FetchMessageBody>, env: Env): Promise<void> {
-    await handleFetchBatch(env, batch);
-  },
-};

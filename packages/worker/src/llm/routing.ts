@@ -10,7 +10,8 @@ import {
   pairs,
   productSnapshots,
 } from "../db/schema";
-import type { Env } from "../env";
+import type { JobQueue } from "../runtime/services";
+import type { LlmMessageBody } from "./annotate-consumer";
 import type { CascadeRouting, RoundJudging } from "./enqueue";
 
 export type RoutingTrigger = "confidence" | "slice" | "audit";
@@ -160,7 +161,7 @@ async function knownCategoriesForRouting(
  *  (round, pair, config) key, so every pre-success crash can converge. */
 export async function routeCascadePrimaryVote(
   db: DrizzleDb,
-  env: Env,
+  queue: JobQueue<LlmMessageBody> | undefined,
   job: {
     id: string;
     pairId: string;
@@ -275,7 +276,6 @@ export async function routeCascadePrimaryVote(
     pairId: string;
     llmConfigId: string;
   }) => {
-    const queue = env.LLM_ANNOTATE;
     if (!queue) {
       throw new Error("LLM_ANNOTATE binding missing for cascade escalation");
     }

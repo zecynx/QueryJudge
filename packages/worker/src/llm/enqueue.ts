@@ -19,7 +19,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
 import { evalRounds, llmConfigs, llmJobs, pairs } from "../db/schema";
-import type { Env } from "../env";
+import type { JobQueue } from "../runtime/services";
+import type { LlmMessageBody } from "./annotate-consumer";
 
 /** Queue message produced here; Task 5's annotate consumer parses it. */
 export interface LlmPairMessageBody {
@@ -156,7 +157,7 @@ const SEND_CHUNK_SIZE = 100;
  */
 export async function enqueueLlmJobs(
   db: DrizzleDb,
-  env: Env,
+  queue: JobQueue<LlmMessageBody> | undefined,
   roundId: string,
   pairIds?: string[],
 ): Promise<number> {
@@ -172,7 +173,6 @@ export async function enqueueLlmJobs(
     return 0;
   }
 
-  const queue = env.LLM_ANNOTATE;
   if (!queue) {
     console.warn(
       `llm enqueue: LLM_ANNOTATE binding missing; skipping round ${roundId}`,

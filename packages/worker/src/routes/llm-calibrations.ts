@@ -29,7 +29,7 @@ import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import { perGradeAccuracy } from "../llm/calibration-metrics";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Run = typeof llmCalibrationRuns.$inferSelect;
@@ -249,7 +249,7 @@ app.post(
       return c.json({ retried: 0 });
     }
 
-    const queue = c.env.LLM_ANNOTATE;
+    const queue = services(c).queues.llmAnnotate;
     if (!queue) {
       return c.json({ error: "queue_not_configured" }, 503);
     }

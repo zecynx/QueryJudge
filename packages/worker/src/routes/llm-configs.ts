@@ -506,7 +506,7 @@ app.post(
       return c.json({ error: "no_golden_tasks" }, 400);
     }
 
-    const queue = c.env.LLM_ANNOTATE;
+    const queue = services(c).queues.llmAnnotate;
     if (!queue) {
       return c.json({ error: "queue_not_configured" }, 503);
     }
@@ -597,7 +597,7 @@ app.post(
         // The AI binding needs no api key; a stored one (e.g. left over from
         // a provider switch) is ignored rather than decrypted.
         result = await annotateWithWorkersAI(
-          c.env.AI,
+          services(c).workersAi,
           row.model,
           prompt,
           levels - 1,

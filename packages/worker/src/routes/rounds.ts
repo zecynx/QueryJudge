@@ -318,7 +318,7 @@ app.post(
       if (sourceRows.length === 0) {
         return c.json({ error: "not_found" }, 404);
       }
-      const searchFetch = c.env.SEARCH_FETCH;
+      const searchFetch = services(c).queues.searchFetch;
       if (!searchFetch) {
         // wrangler.toml always binds SEARCH_FETCH; only a misconfigured
         // deployment (or a hand-rolled test env) can land here.
@@ -702,7 +702,7 @@ app.post(
     // M7: pairs that stayed pending through reuse detection get LLM
     // annotation jobs when the round's judging mode names configs (no-op
     // for human rounds and when the queue binding is missing).
-    await enqueueLlmJobs(db, c.env, roundId);
+    await enqueueLlmJobs(db, services(c).queues.llmAnnotate, roundId);
 
     return c.json(
       {
@@ -902,14 +902,18 @@ app.post(
     // untouched, while the former can return to draft (M6 final-review item).
     if (retryable.length === 0) {
       if (found.round.status === "collecting") {
-        await finalizeRoundIfComplete(db, c.env, roundId);
+        await finalizeRoundIfComplete(
+          db,
+          services(c).queues.llmAnnotate,
+          roundId,
+        );
       }
       return c.json({ retried: 0 });
     }
 
     // Checked BEFORE any reset: resetting jobs without a queue to dispatch
     // them would strand the round with pending jobs that never resolve.
-    const searchFetch = c.env.SEARCH_FETCH;
+    const searchFetch = services(c).queues.searchFetch;
     if (!searchFetch) {
       return c.json({ error: "queue_not_configured" }, 503);
     }
@@ -994,7 +998,7 @@ app.post(
 
     // Checked BEFORE any reset: resetting jobs without a queue to dispatch
     // them would strand the pairs with pending jobs that never resolve.
-    const llmAnnotate = c.env.LLM_ANNOTATE;
+    const llmAnnotate = services(c).queues.llmAnnotate;
     if (!llmAnnotate) {
       return c.json({ error: "queue_not_configured" }, 503);
     }

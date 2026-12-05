@@ -17,7 +17,7 @@ import { jsonColumn } from "../judging/json";
 import { enqueueLlmJobs } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Snapshot = typeof productSnapshots.$inferSelect;
@@ -376,7 +376,12 @@ app.post(
     // M7: a rejudged pair is pending again — enqueue its LLM annotation
     // jobs when the round's judging mode names configs (no-op for human
     // rounds and when the queue binding is missing).
-    await enqueueLlmJobs(db, c.env, roundId, rejudgedPairIds);
+    await enqueueLlmJobs(
+      db,
+      services(c).queues.llmAnnotate,
+      roundId,
+      rejudgedPairIds,
+    );
     await auditLog(db, {
       tenantId,
       projectId: found.round.projectId,

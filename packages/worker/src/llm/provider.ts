@@ -5,6 +5,8 @@
 // AbortController, no Node APIs. The api key never appears in error
 // messages (same scrubbing policy as the search connector).
 
+import type { WorkersAiRunner } from "../runtime/services";
+
 export type LlmErrorCode =
   // Non-2xx from an openai_compatible endpoint (carries httpStatus), or a
   // Workers AI binding call that itself failed.
@@ -266,7 +268,7 @@ function extractAiContent(result: unknown): string | null {
  * missing binding is a business error (not_configured), never a crash.
  */
 export async function annotateWithWorkersAI(
-  ai: Ai | undefined,
+  ai: WorkersAiRunner | undefined,
   model: string,
   prompt: string,
   maxGrade: number,

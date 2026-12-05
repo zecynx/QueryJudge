@@ -27,6 +27,7 @@ import {
   enqueueLlmJobs,
   parseRoundJudging,
 } from "../src/llm/enqueue";
+import { servicesFor } from "./helpers";
 
 declare global {
   namespace Cloudflare {
@@ -252,7 +253,11 @@ describe("round judging modes", () => {
     }
 
     // Re-running the hook is a no-op: every (pair, config) job already exists.
-    const again = await enqueueLlmJobs(db, env as Env, roundId);
+    const again = await enqueueLlmJobs(
+      db,
+      servicesFor(env as Env).queues.llmAnnotate,
+      roundId,
+    );
     expect(again).toBe(0);
     expect(await roundJobs(roundId)).toHaveLength(2);
   });
@@ -563,18 +568,16 @@ coffee maker,rj-stale,Rejudge Product,kitchen,http://img/rj-stale.jpg,40,1
       });
     }
 
-    const envNoQueue = {
-      DB: env.DB,
-      SESSIONS: env.SESSIONS,
-      ASSETS: env.ASSETS,
-      MASTER_KEY: env.MASTER_KEY,
-    } as Env;
-    const enqueued = await enqueueLlmJobs(db, envNoQueue, roundId);
+    const enqueued = await enqueueLlmJobs(db, undefined, roundId);
     expect(enqueued).toBe(0);
     expect(await roundJobs(roundId)).toHaveLength(0);
 
     // With the binding present the same call enqueues both jobs.
-    const withQueue = await enqueueLlmJobs(db, env as Env, roundId);
+    const withQueue = await enqueueLlmJobs(
+      db,
+      servicesFor(env as Env).queues.llmAnnotate,
+      roundId,
+    );
     expect(withQueue).toBe(2);
     expect(await roundJobs(roundId)).toHaveLength(2);
   });
@@ -832,7 +835,11 @@ describe("llm_cascade enqueue", () => {
     }
 
     // Re-running the hook is a no-op: every (pair, primary) job already exists.
-    const again = await enqueueLlmJobs(db, env as Env, roundId);
+    const again = await enqueueLlmJobs(
+      db,
+      servicesFor(env as Env).queues.llmAnnotate,
+      roundId,
+    );
     expect(again).toBe(0);
     expect(await roundJobs(roundId)).toHaveLength(2);
   });
@@ -873,7 +880,11 @@ describe("llm_cascade enqueue", () => {
       });
     }
 
-    const enqueued = await enqueueLlmJobs(db, env as Env, roundId);
+    const enqueued = await enqueueLlmJobs(
+      db,
+      servicesFor(env as Env).queues.llmAnnotate,
+      roundId,
+    );
     expect(enqueued).toBe(0);
     expect(await roundJobs(roundId)).toHaveLength(0);
   });
