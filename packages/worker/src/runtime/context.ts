@@ -2,7 +2,6 @@ import { createMiddleware } from "hono/factory";
 import type { Context, Env as HonoEnv } from "hono";
 import type { SessionData } from "../auth/session";
 import type { DrizzleDb } from "../db/client";
-import type { Env } from "../env";
 import type { Services } from "./services";
 
 export interface AuthVariables {
@@ -11,7 +10,7 @@ export interface AuthVariables {
 }
 
 export interface AppEnv {
-  Bindings: Env; // transitional: Task 10 switches to Record<string, unknown>
+  Bindings: Record<string, unknown>;
   Variables: AuthVariables & { services: Services };
 }
 
@@ -43,10 +42,7 @@ export function withServices(
   ) => Services | Promise<Services>,
 ) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    c.set(
-      "services",
-      await buildServices(c.env as unknown as Record<string, unknown>),
-    );
+    c.set("services", await buildServices(c.env));
     await next();
   });
 }

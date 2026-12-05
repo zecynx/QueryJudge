@@ -69,8 +69,8 @@ export function setConsumerFetchImpl(impl: typeof fetch | null): void {
 }
 
 // ---------------------------------------------------------------------------
-// batch types (structural — no @cloudflare/workers-types dependency needed
-// at import time; the entry adapter passes the real batch object through)
+// batch types (structural — the entry adapter passes the real batch object
+// through, so no platform batch type declarations are needed at import time)
 // ---------------------------------------------------------------------------
 
 export interface FetchMessageBody {
