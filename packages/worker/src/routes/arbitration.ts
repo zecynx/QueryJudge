@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   arbitrations,
   evalRounds,
@@ -281,8 +282,8 @@ app.post(
 
     const arbitrationId = crypto.randomUUID();
     try {
-      await db.batch([
-        db.insert(arbitrations).values({
+      await unitOfWork(db, (tx) => [
+        tx.insert(arbitrations).values({
           id: arbitrationId,
           pairId,
           arbitratorId: userId,
@@ -290,7 +291,7 @@ app.post(
           reason,
           overruledAssignmentIds: JSON.stringify(overruled),
         }),
-        db.insert(judgments).values({
+        tx.insert(judgments).values({
           id: crypto.randomUUID(),
           pairId,
           assignmentId: null,

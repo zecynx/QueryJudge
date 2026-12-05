@@ -5,6 +5,7 @@ import { z } from "zod";
 import { generateToken } from "../auth/crypto";
 import { auditLog } from "../audit/log";
 import { memberships, projects, users } from "../db/schema";
+import { unitOfWork } from "../db/unit-of-work";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
@@ -137,15 +138,15 @@ members.post(
     const userId = crypto.randomUUID();
 
     try {
-      await db.batch([
-        db.insert(users).values({
+      await unitOfWork(db, (tx) => [
+        tx.insert(users).values({
           id: userId,
           tenantId,
           email,
           name,
           passwordHash,
         }),
-        db.insert(memberships).values({
+        tx.insert(memberships).values({
           id: crypto.randomUUID(),
           userId,
           tenantId,

@@ -29,7 +29,7 @@ import {
   DEMO_ROUND_3_ID,
 } from "./constants";
 import { DEMO_PRODUCTS, DEMO_QUERIES, type DemoProduct } from "./fixtures";
-import { batchInChunks } from "./seed-base";
+import { batchInChunks, type StatementBuilder } from "./seed-base";
 
 /** Mirrors the project default (projects.fingerprint_fields). */
 const FINGERPRINT_FIELDS = ["title", "category", "image_url", "price"];
@@ -155,22 +155,21 @@ function emptyWrites(): RoundWrites {
 }
 
 async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
-  const statements = [
-    ...w.assignments.map((r) => db.insert(assignments).values(r)),
-    ...w.judgments.map((r) => db.insert(judgments).values(r)),
-    ...w.arbitrations.map((r) => db.insert(arbitrations).values(r)),
-    ...w.labels.map((r) => db.insert(goldLabels).values(r)),
-    ...w.finalizedPairIds.map((id) =>
-      db.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, id)),
+  await batchInChunks(db, () => [
+    ...w.assignments.map((r) => (tx: DrizzleDb) => tx.insert(assignments).values(r)),
+    ...w.judgments.map((r) => (tx: DrizzleDb) => tx.insert(judgments).values(r)),
+    ...w.arbitrations.map((r) => (tx: DrizzleDb) => tx.insert(arbitrations).values(r)),
+    ...w.labels.map((r) => (tx: DrizzleDb) => tx.insert(goldLabels).values(r)),
+    ...w.finalizedPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "finalized" }).where(eq(pairs.id, id)),
     ),
-    ...w.ratingPairIds.map((id) =>
-      db.update(pairs).set({ status: "rating" }).where(eq(pairs.id, id)),
+    ...w.ratingPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "rating" }).where(eq(pairs.id, id)),
     ),
-    ...w.arbitrationPairIds.map((id) =>
-      db.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, id)),
+    ...w.arbitrationPairIds.map((id) => (tx: DrizzleDb) =>
+      tx.update(pairs).set({ status: "arbitration" }).where(eq(pairs.id, id)),
     ),
-  ];
-  await batchInChunks(db, statements);
+  ]);
 }
 
 type SeedPair = typeof pairs.$inferSelect;
@@ -372,64 +371,67 @@ async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
   const step = Math.max(1, Math.floor(labels.length / 20));
   const picked = labels.filter((_, i) => i % step === 0).slice(0, 20);
 
-  const statements: unknown[] = picked.map((label, i) =>
-    db.insert(goldenTasks).values({
-      id: `demo-gt-${i + 1}`,
-      projectId: DEMO_PROJECT_ID,
-      queryId: label.queryId,
-      productId: label.productId,
-      grade: label.grade,
-      rationale:
-        label.grade >= 2
-          ? "黄金标准：商品与查询高度相关，可作为评分基准"
-          : "黄金标准：商品与查询不相关，用于识别宽松判分",
-    }),
-  );
-
-  statements.push(
-    db.insert(llmConfigs).values({
-      id: DEMO_LLM_CONFIG_ID,
-      projectId: DEMO_PROJECT_ID,
-      name: "演示评分员 mini",
-      provider: "openai_compatible",
-      endpoint: "https://demo.invalid/v1",
-      model: LLM_MODEL,
-      apiKey: null,
-      enabled: 1,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-      promptVersion: 1,
-    }),
-    db.insert(llmCalibrationRuns).values({
-      id: "demo-cal-run-1",
-      projectId: DEMO_PROJECT_ID,
-      llmConfigId: DEMO_LLM_CONFIG_ID,
-      status: "done",
-      promptVersion: 1,
-      model: LLM_MODEL,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-    }),
-  );
-
-  for (let i = 0; i < picked.length; i++) {
-    const expected = picked[i].grade;
-    const correct = hashInt(`cal|${i}`) % 100 < 80;
-    const llmGrade = correct ? expected : differ(expected);
-    statements.push(
-      db.insert(llmCalibrationItems).values({
-        id: `demo-cal-item-${i + 1}`,
-        runId: "demo-cal-run-1",
-        goldenTaskId: `demo-gt-${i + 1}`,
-        status: "done",
-        attempts: 1,
-        expectedGrade: expected,
-        llmGrade,
-        correct: correct ? 1 : 0,
-        reason: LLM_REASONS[hashInt(`cal-r|${i}`) % LLM_REASONS.length],
+  await batchInChunks(db, () => {
+    const statements: StatementBuilder[] = picked.map((label, i) => (tx: DrizzleDb) =>
+      tx.insert(goldenTasks).values({
+        id: `demo-gt-${i + 1}`,
+        projectId: DEMO_PROJECT_ID,
+        queryId: label.queryId,
+        productId: label.productId,
+        grade: label.grade,
+        rationale:
+          label.grade >= 2
+            ? "黄金标准：商品与查询高度相关，可作为评分基准"
+            : "黄金标准：商品与查询不相关，用于识别宽松判分",
       }),
     );
-  }
 
-  await batchInChunks(db, statements);
+    statements.push(
+      (tx: DrizzleDb) =>
+        tx.insert(llmConfigs).values({
+          id: DEMO_LLM_CONFIG_ID,
+          projectId: DEMO_PROJECT_ID,
+          name: "演示评分员 mini",
+          provider: "openai_compatible",
+          endpoint: "https://demo.invalid/v1",
+          model: LLM_MODEL,
+          apiKey: null,
+          enabled: 1,
+          promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+          promptVersion: 1,
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(llmCalibrationRuns).values({
+          id: "demo-cal-run-1",
+          projectId: DEMO_PROJECT_ID,
+          llmConfigId: DEMO_LLM_CONFIG_ID,
+          status: "done",
+          promptVersion: 1,
+          model: LLM_MODEL,
+          promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+        }),
+    );
+
+    for (let i = 0; i < picked.length; i++) {
+      const expected = picked[i].grade;
+      const correct = hashInt(`cal|${i}`) % 100 < 80;
+      const llmGrade = correct ? expected : differ(expected);
+      statements.push((tx: DrizzleDb) =>
+        tx.insert(llmCalibrationItems).values({
+          id: `demo-cal-item-${i + 1}`,
+          runId: "demo-cal-run-1",
+          goldenTaskId: `demo-gt-${i + 1}`,
+          status: "done",
+          attempts: 1,
+          expectedGrade: expected,
+          llmGrade,
+          correct: correct ? 1 : 0,
+          reason: LLM_REASONS[hashInt(`cal-r|${i}`) % LLM_REASONS.length],
+        }),
+      );
+    }
+    return statements;
+  });
 }
 
 async function seedRound2(db: DrizzleDb): Promise<void> {
@@ -510,20 +512,21 @@ async function seedRound2(db: DrizzleDb): Promise<void> {
   await flushRoundWrites(db, w);
 
   // llm_jobs rows for the fresh pairs (the LLM "voted" on exactly these).
-  const jobStatements = freshPairs.map((pair, p) =>
-    db.insert(llmJobs).values({
-      id: `demo-r2-llmjob-${p}`,
-      roundId: DEMO_ROUND_2_ID,
-      pairId: pair.id,
-      llmConfigId: DEMO_LLM_CONFIG_ID,
-      status: "success",
-      attempts: 1,
-      promptVersion: 1,
-      model: LLM_MODEL,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-    }),
+  await batchInChunks(db, () =>
+    freshPairs.map((pair, p) => (tx: DrizzleDb) =>
+      tx.insert(llmJobs).values({
+        id: `demo-r2-llmjob-${p}`,
+        roundId: DEMO_ROUND_2_ID,
+        pairId: pair.id,
+        llmConfigId: DEMO_LLM_CONFIG_ID,
+        status: "success",
+        attempts: 1,
+        promptVersion: 1,
+        model: LLM_MODEL,
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+      }),
+    ),
   );
-  await batchInChunks(db, jobStatements);
 
   await db
     .update(evalRounds)

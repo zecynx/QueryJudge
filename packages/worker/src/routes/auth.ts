@@ -5,6 +5,7 @@ import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { createSession, destroySession } from "../auth/session";
 import { memberships, setupState, tenants, users } from "../db/schema";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   SESSION_COOKIE,
   clearedSessionCookie,
@@ -43,17 +44,17 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const passwordHash = await services(c).passwords.hash(password);
 
   try {
-    await db.batch([
-      db.insert(setupState).values({ id: "bootstrap" }),
-      db.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
-      db.insert(users).values({
+    await unitOfWork(db, (tx) => [
+      tx.insert(setupState).values({ id: "bootstrap" }),
+      tx.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
+      tx.insert(users).values({
         id: userId,
         tenantId,
         email,
         name,
         passwordHash,
       }),
-      db.insert(memberships).values({
+      tx.insert(memberships).values({
         id: crypto.randomUUID(),
         userId,
         tenantId,

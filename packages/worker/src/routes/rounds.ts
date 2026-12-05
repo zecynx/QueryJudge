@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   evalRounds,
   fetchJobs,
@@ -1082,31 +1083,29 @@ app.post(
       .where(and(...fallbackPairConditions(db, roundId)));
     let demoted = 0;
     for (const candidate of candidates) {
-      const conditions = fallbackPairConditions(db, roundId, candidate.id);
-      const pairStillEligible = exists(
-        db
-          .select({ one: sql`1` })
-          .from(pairs)
-          .where(and(...fallbackPairConditions(db, roundId, candidate.id))),
-      );
-      const [updated] = await db.batch([
-        db
+      const [updated] = await unitOfWork(db, (tx) => [
+        tx
           .update(pairs)
           .set({
             humanVotesRequired: sql`(${HUMAN_PAIR_VOTES}) + (2 - (${TOTAL_PAIR_VOTES}))`,
           })
-          .where(and(...conditions)),
-        db
+          .where(and(...fallbackPairConditions(tx, roundId, candidate.id))),
+        tx
           .delete(llmJobs)
           .where(
             and(
               eq(llmJobs.roundId, roundId),
               eq(llmJobs.pairId, candidate.id),
-              pairStillEligible,
+              exists(
+                tx
+                  .select({ one: sql`1` })
+                  .from(pairs)
+                  .where(and(...fallbackPairConditions(tx, roundId, candidate.id))),
+              ),
             ),
           ),
       ]);
-      demoted += updated.meta.changes;
+      demoted += updated.changes;
     }
 
     return c.json({ demoted });

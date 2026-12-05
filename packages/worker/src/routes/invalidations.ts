@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { createDb } from "../db/client";
+import { unitOfWork } from "../db/unit-of-work";
 import {
   evalRounds,
   judgments,
@@ -299,35 +300,35 @@ app.post(
       let resolved = 0;
       for (let i = 0; i < exempt.length; i += INSERT_CHUNK_SIZE) {
         const chunk = exempt.slice(i, i + INSERT_CHUNK_SIZE);
-        const statements = chunk.flatMap((p) => [
-          // The INSERT runs first and only while the pair is still queued;
-          // the guarded UPDATE then claims the transition. Both are in one
-          // D1 batch, so a losing request writes neither judgment nor state.
-          // NOTE: drizzle emits the target column list in SCHEMA-definition
-          // order (…, reason, confidence, judge_id, llm_config_id, created_at),
-          // so the SELECT's third NULL fills the M9 confidence — NULL for
-          // exempt votes — and the second NULL fills the M7 llm_config_id.
-          db.insert(judgments).select(sql`
-            SELECT ${crypto.randomUUID()}, id, NULL, 'reused', prev_grade,
-              ${judgmentReason}, NULL, NULL, NULL, unixepoch()
-            FROM "pairs"
-            WHERE id = ${p.id} AND status = 'invalidated' AND prev_grade IS NOT NULL
-          `),
-          db
-            .update(pairs)
-            .set({ status: "finalized", reuseFlag: 1 })
-            .where(
-              and(
-                eq(pairs.id, p.id),
-                eq(pairs.status, "invalidated"),
-                isNotNull(pairs.prevGrade),
+        const results = await unitOfWork(db, (tx) =>
+          chunk.flatMap((p) => [
+            // The INSERT runs first and only while the pair is still queued;
+            // the guarded UPDATE then claims the transition. Both are in one
+            // D1 batch, so a losing request writes neither judgment nor state.
+            // NOTE: drizzle emits the target column list in SCHEMA-definition
+            // order (…, reason, confidence, judge_id, llm_config_id, created_at),
+            // so the SELECT's third NULL fills the M9 confidence — NULL for
+            // exempt votes — and the second NULL fills the M7 llm_config_id.
+            tx.insert(judgments).select(sql`
+              SELECT ${crypto.randomUUID()}, id, NULL, 'reused', prev_grade,
+                ${judgmentReason}, NULL, NULL, NULL, unixepoch()
+              FROM "pairs"
+              WHERE id = ${p.id} AND status = 'invalidated' AND prev_grade IS NOT NULL
+            `),
+            tx
+              .update(pairs)
+              .set({ status: "finalized", reuseFlag: 1 })
+              .where(
+                and(
+                  eq(pairs.id, p.id),
+                  eq(pairs.status, "invalidated"),
+                  isNotNull(pairs.prevGrade),
+                ),
               ),
-            ),
-        ]);
-        const [first, ...rest] = statements;
-        const results = await db.batch([first, ...rest]);
+          ]),
+        );
         for (let j = 0; j < chunk.length; j++) {
-          resolved += results[j * 2 + 1].meta.changes;
+          resolved += results[j * 2 + 1].changes;
         }
       }
       await auditLog(db, {
@@ -354,22 +355,22 @@ app.post(
     const rejudgedPairIds: string[] = [];
     for (let i = 0; i < queued.length; i += INSERT_CHUNK_SIZE) {
       const chunk = queued.slice(i, i + INSERT_CHUNK_SIZE);
-      const statements = chunk.map((p) =>
-        db
-          .update(pairs)
-          .set({
-            status: "pending",
-            prevGrade: null,
-            prevFingerprint: null,
-            skipReuseDetection: 1,
-          })
-          .where(and(eq(pairs.id, p.id), eq(pairs.status, "invalidated"))),
+      const results = await unitOfWork(db, (tx) =>
+        chunk.map((p) =>
+          tx
+            .update(pairs)
+            .set({
+              status: "pending",
+              prevGrade: null,
+              prevFingerprint: null,
+              skipReuseDetection: 1,
+            })
+            .where(and(eq(pairs.id, p.id), eq(pairs.status, "invalidated"))),
+        ),
       );
-      const [first, ...rest] = statements;
-      const results = await db.batch([first, ...rest]);
       results.forEach((result, j) => {
-        resolved += result.meta.changes;
-        if (result.meta.changes > 0) rejudgedPairIds.push(chunk[j].id);
+        resolved += result.changes;
+        if (result.changes > 0) rejudgedPairIds.push(chunk[j].id);
       });
     }
     // M7: a rejudged pair is pending again — enqueue its LLM annotation

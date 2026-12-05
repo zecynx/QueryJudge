@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import { memberships, projects } from "../db/schema";
+import { unitOfWork } from "../db/unit-of-work";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -149,11 +150,11 @@ app.delete("/:id", requireRole("tenant_admin", "project_manager"), demoGuard, as
     return c.json({ error: "not_found" }, 404);
   }
 
-  await db.batch([
-    db
-      .delete(memberships)
-      .where(and(eq(memberships.projectId, id), eq(memberships.tenantId, tenantId))),
-    db.delete(projects).where(and(eq(projects.id, id), eq(projects.tenantId, tenantId))),
+  await unitOfWork(db, (tx) => [
+    tx.delete(memberships).where(
+      and(eq(memberships.projectId, id), eq(memberships.tenantId, tenantId)),
+    ),
+    tx.delete(projects).where(and(eq(projects.id, id), eq(projects.tenantId, tenantId))),
   ]);
   return c.body(null, 204);
 });
