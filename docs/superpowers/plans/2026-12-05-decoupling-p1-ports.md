@@ -670,7 +670,7 @@ Expected: PASS（护栏就位；改造后必须仍 PASS）。
 
 - [ ] **Step 3: 验证并全量测试**
 
-Run: `grep -rn "unixepoch" packages/worker/src/db/*.ts`
+Run: `grep -rn "unixepoch" packages/worker/src/db/schema*.ts`
 Expected: 无输出。
 
 Run: `pnpm --filter worker test`
@@ -703,7 +703,7 @@ git commit -m "refactor(worker): generate timestamp defaults in the application 
   1. 禁止 `@cloudflare/` 字符串；
   2. 禁止 `c.env.`；
   3. 禁止 `db.batch(`（`src/db/unit-of-work.ts` 豁免）；
-  4. 禁止 `unixepoch()`（`src/db/dialect.ts` 豁免）；
+  4. 禁止 `unixepoch()`：仅检查 `src/db/schema.ts`、`src/db/schema-judging.ts`、`src/db/schema-query-sets.ts`（`src/db/dialect.ts` 与存量嵌入 SQL 豁免——后者属于 Postgres 专项，见 spec §7）；
   5. 有违规时打印 `file:line: rule` 并 `process.exit(1)`；无违规打印 `boundary check passed`。
 
 - [ ] **Step 1: 切换 Bindings 为中性类型**
@@ -739,6 +739,6 @@ git commit -m "refactor(worker): enforce the platform boundary in ci"
 - `grep -rn "createDb(c.env)\|c.env\.\|@cloudflare/" packages/worker/src --include="*.ts"` 只命中 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts`。
 - `grep -rn "db.batch(" packages/worker/src` 只命中 `src/db/unit-of-work.ts`。
 - `grep -rn "\.run(sql" packages/worker/src` 只命中 `src/db/dialect.ts`。
-- `grep -rn "unixepoch" packages/worker/src/db` 无输出。
+- `grep -rn "unixepoch" packages/worker/src/db/schema*.ts` 无输出（`db/dialect.ts` 与 `judging/reuse.ts`、`routes/invalidations.ts` 的存量嵌入 SQL 豁免，留给 Postgres 专项）。
 - `pnpm -r test` 与 `pnpm --filter worker check:boundary` 全绿。
 - 线上 Demo 无需改动即可部署（无迁移、无 wrangler 配置变更）。
