@@ -12,7 +12,7 @@ describe("landing in-page navigation", () => {
     );
     const sectionIds = [...source.matchAll(/<section id="([\w-]+)"/g)].map((match) => match[1]);
 
-    expect(navTargets).toEqual(["modes", "run"]);
+    expect(navTargets).toEqual(["modes", "results", "qc", "ai"]);
     for (const target of navTargets) {
       expect(sectionIds).toContain(target);
     }

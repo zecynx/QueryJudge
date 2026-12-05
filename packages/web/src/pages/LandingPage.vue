@@ -4,12 +4,13 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import HeroBoard from "../components/landing/HeroBoard.vue";
+import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
 import { resolveLandingCta } from "../landing-cta";
 import { useAuthStore } from "../stores/auth";
 import { useCurrentProjectStore } from "../stores/currentProject";
-import { AppButton, CascadeFunnel, CoverageBar } from "../ui";
+import { AppButton } from "../ui";
 
 const { t, tm } = useI18n();
 const router = useRouter();
@@ -52,93 +53,20 @@ interface ModeStep {
   humanLoad: number;
   fit: string;
 }
-interface Feature {
+interface Pillar {
   title: string;
   desc: string;
+  comingSoon?: boolean;
 }
 
+const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
+const pains = computed(() => tm("page.landing.pains") as Pillar[]);
 const modes = computed(() => tm("page.landing.modes") as ModeStep[]);
 const flowSteps = computed(() => tm("page.landing.flow") as FlowStep[]);
-const features = computed(() => tm("page.landing.features") as Feature[]);
+const qc = computed(() => tm("page.landing.qc") as Pillar[]);
+const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
-/** Static sample report: round 2 of the demo dataset. Counts are chosen so
- * the KPI strip, coverage bar and funnel all reconcile to 1,284 pairs. */
-const kpis = computed(() => [
-  {
-    key: "aiOnly",
-    label: t("page.landing.report.kpi.aiOnly"),
-    value: "87%",
-    hint: t("page.landing.report.kpi.aiOnlyHint"),
-  },
-  {
-    key: "escalated",
-    label: t("page.landing.report.kpi.escalated"),
-    value: "13%",
-    hint: t("page.landing.report.kpi.escalatedHint"),
-  },
-  {
-    key: "arbitration",
-    label: t("page.landing.report.kpi.arbitration"),
-    value: "19",
-    hint: t("page.landing.report.kpi.arbitrationHint"),
-  },
-  {
-    key: "tokens",
-    label: t("page.landing.report.kpi.tokens"),
-    value: "64%",
-    hint: t("page.landing.report.kpi.tokensHint"),
-  },
-]);
-
-const coverageSegments = computed(() => [
-  {
-    key: "aiOnly",
-    label: t("page.landing.report.coverage.aiOnly"),
-    count: 1118,
-    tone: "accent" as const,
-  },
-  {
-    key: "fallback",
-    label: t("page.landing.report.coverage.fallback"),
-    count: 147,
-    tone: "grade-3" as const,
-  },
-  {
-    key: "arbitration",
-    label: t("page.landing.report.coverage.arbitration"),
-    count: 19,
-    tone: "grade-1" as const,
-  },
-]);
-
-const funnelStages = computed(() => [
-  { key: "total", label: t("page.landing.report.funnel.total"), count: 1284 },
-  { key: "single", label: t("page.landing.report.funnel.single"), count: 1118, detail: "87%" },
-  {
-    key: "escalated",
-    label: t("page.landing.report.funnel.escalated"),
-    count: 166,
-    detail: t("page.landing.report.funnel.triggerDetail", {
-      confidence: 102,
-      slice: 41,
-      audit: 23,
-    }),
-  },
-  {
-    key: "twoVote",
-    label: t("page.landing.report.funnel.twoVote"),
-    count: 147,
-    detail: t("page.landing.report.funnel.twoVoteDetail"),
-  },
-  {
-    key: "human",
-    label: t("page.landing.report.funnel.human"),
-    count: 19,
-    detail: t("page.landing.report.funnel.humanDetail"),
-  },
-]);
-
-const deployStack = ["单 Worker", "D1", "Queues", "AGPL-3.0"];
+const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -196,7 +124,9 @@ async function enterAs(role: DemoRole): Promise<void> {
         <span class="wordmark">QueryJudge</span>
         <nav class="nav-links" :aria-label="t('page.landing.navAria')">
           <a class="nav-link" href="#modes">{{ t("page.landing.navModes") }}</a>
-          <a class="nav-link" href="#run">{{ t("page.landing.navRuns") }}</a>
+          <a class="nav-link" href="#results">{{ t("page.landing.navResults") }}</a>
+          <a class="nav-link" href="#qc">{{ t("page.landing.navQc") }}</a>
+          <a class="nav-link" href="#ai">{{ t("page.landing.navAi") }}</a>
           <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
         </nav>
         <div class="nav-actions">
@@ -225,7 +155,7 @@ async function enterAs(role: DemoRole): Promise<void> {
         <div class="hero-copy">
           <p class="hero-eyebrow">{{ t("page.landing.heroEyebrow") }}</p>
           <h1 class="hero-title">{{ t("page.landing.heroTitle") }}</h1>
-          <p class="hero-sub">{{ t("page.landing.heroSub") }}</p>
+          <p v-for="(line, index) in heroSubLines" :key="index" class="hero-sub">{{ line }}</p>
           <div class="hero-actions">
             <template v-if="cta.kind === 'demo'">
               <AppButton variant="primary" :loading="entering" @click="enterAs('rater')">
@@ -252,83 +182,24 @@ async function enterAs(role: DemoRole): Promise<void> {
         <HeroBoard class="hero-panel" />
       </section>
 
-      <section id="modes" class="section">
+      <section id="pains" class="section">
         <header class="section-head">
           <span class="section-index" aria-hidden="true">01</span>
           <div class="section-head-main">
-            <h2 class="section-title">{{ t("page.landing.modesTitle") }}</h2>
-            <p class="section-note">{{ t("page.landing.modesNote") }}</p>
+            <h2 class="section-title">{{ t("page.landing.painsTitle") }}</h2>
           </div>
         </header>
-        <ol class="mode-ladder">
-          <li
-            v-for="(mode, index) in modes"
-            :key="mode.key"
-            class="mode-row"
-            :class="{ 'mode-row--default': index === 0 }"
-          >
-            <div class="mode-main">
-              <span class="mode-index" aria-hidden="true">{{ pad(index + 1) }}</span>
-              <div class="mode-copy">
-                <div class="mode-name-line">
-                  <span class="mode-name">{{ mode.name }}</span>
-                  <span v-if="index === 0" class="mode-default">
-                    {{ t("page.landing.modesDefault") }}
-                  </span>
-                </div>
-                <p class="mode-desc">{{ mode.desc }}</p>
-              </div>
-            </div>
-            <div class="mode-load">
-              <div class="mode-load-head">
-                <span>{{ t("page.landing.modesHumanLoad") }}</span>
-                <span class="mode-load-value">{{ mode.humanLoad }}%</span>
-              </div>
-              <div class="mode-load-track" aria-hidden="true">
-                <span class="mode-load-fill" :style="{ width: `${mode.humanLoad}%` }" />
-              </div>
-            </div>
-            <div class="mode-fit">
-              <span class="mode-fit-label">{{ t("page.landing.modesFit") }}</span>
-              <span>{{ mode.fit }}</span>
-            </div>
+        <ul class="pillar-grid pillar-grid--pains">
+          <li v-for="pain in pains" :key="pain.title" class="pillar">
+            <h3 class="pillar-title">{{ pain.title }}</h3>
+            <p class="pillar-desc">{{ pain.desc }}</p>
           </li>
-        </ol>
+        </ul>
       </section>
 
-      <section class="section">
+      <section id="how" class="section">
         <header class="section-head">
           <span class="section-index" aria-hidden="true">02</span>
-          <div class="section-head-main">
-            <h2 class="section-title">{{ t("page.landing.reportTitle") }}</h2>
-            <p class="section-note">{{ t("page.landing.reportNote") }}</p>
-          </div>
-        </header>
-        <div class="report">
-          <dl class="kpi-strip">
-            <div v-for="kpi in kpis" :key="kpi.key" class="kpi">
-              <dt class="kpi-label">{{ kpi.label }}</dt>
-              <dd class="kpi-value">{{ kpi.value }}</dd>
-              <dd class="kpi-hint">{{ kpi.hint }}</dd>
-            </div>
-          </dl>
-          <div class="report-grid">
-            <div class="report-block">
-              <h3 class="block-title">{{ t("page.landing.report.coverageTitle") }}</h3>
-              <CoverageBar :segments="coverageSegments" />
-            </div>
-            <div class="report-block">
-              <h3 class="block-title">{{ t("page.landing.report.funnelTitle") }}</h3>
-              <CascadeFunnel :stages="funnelStages" />
-            </div>
-          </div>
-          <p class="report-drill">{{ t("page.landing.report.drillNote") }}</p>
-        </div>
-      </section>
-
-      <section id="run" class="section">
-        <header class="section-head">
-          <span class="section-index" aria-hidden="true">03</span>
           <div class="section-head-main">
             <h2 class="section-title">{{ t("page.landing.flowTitle") }}</h2>
             <p class="section-note">{{ t("page.landing.flowNote") }}</p>
@@ -343,23 +214,93 @@ async function enterAs(role: DemoRole): Promise<void> {
             </div>
           </li>
         </ol>
+
+        <section id="modes" class="modes-block">
+          <div class="subsection-head">
+            <h3 class="subsection-title">{{ t("page.landing.modesTitle") }}</h3>
+            <p class="section-note">{{ t("page.landing.modesNote") }}</p>
+          </div>
+          <ol class="mode-ladder">
+            <li
+              v-for="(mode, index) in modes"
+              :key="mode.key"
+              class="mode-row"
+              :class="{ 'mode-row--default': index === 0 }"
+            >
+              <div class="mode-main">
+                <span class="mode-index" aria-hidden="true">{{ pad(index + 1) }}</span>
+                <div class="mode-copy">
+                  <div class="mode-name-line">
+                    <span class="mode-name">{{ mode.name }}</span>
+                    <span v-if="index === 0" class="mode-default">
+                      {{ t("page.landing.modesDefault") }}
+                    </span>
+                  </div>
+                  <p class="mode-desc">{{ mode.desc }}</p>
+                </div>
+              </div>
+              <div class="mode-load">
+                <div class="mode-load-head">
+                  <span>{{ t("page.landing.modesHumanLoad") }}</span>
+                  <span class="mode-load-value">{{ mode.humanLoad }}%</span>
+                </div>
+                <div class="mode-load-track" aria-hidden="true">
+                  <span class="mode-load-fill" :style="{ width: `${mode.humanLoad}%` }" />
+                </div>
+              </div>
+              <div class="mode-fit">
+                <span class="mode-fit-label">{{ t("page.landing.modesFit") }}</span>
+                <span>{{ mode.fit }}</span>
+              </div>
+            </li>
+          </ol>
+        </section>
       </section>
 
-      <section class="section">
+      <section id="results" class="section">
+        <header class="section-head">
+          <span class="section-index" aria-hidden="true">03</span>
+          <div class="section-head-main">
+            <h2 class="section-title">{{ t("page.landing.resultsTitle") }}</h2>
+            <p class="section-note">{{ t("page.landing.resultsNote") }}</p>
+          </div>
+        </header>
+        <ResultsShowcase />
+        <p class="results-drill">{{ t("page.landing.resultsDrillNote") }}</p>
+      </section>
+
+      <section id="qc" class="section">
         <header class="section-head">
           <span class="section-index" aria-hidden="true">04</span>
           <div class="section-head-main">
-            <h2 class="section-title">{{ t("page.landing.featuresTitle") }}</h2>
-            <p class="section-note">{{ t("page.landing.featuresNote") }}</p>
+            <h2 class="section-title">{{ t("page.landing.qcTitle") }}</h2>
           </div>
         </header>
-        <ul class="capabilities">
-          <li v-for="(feature, index) in features" :key="feature.title" class="capability">
-            <span class="capability-index" aria-hidden="true">{{ pad(index + 1) }}</span>
-            <div>
-              <h3 class="capability-title">{{ feature.title }}</h3>
-              <p class="capability-desc">{{ feature.desc }}</p>
+        <ul class="pillar-grid">
+          <li v-for="item in qc" :key="item.title" class="pillar">
+            <h3 class="pillar-title">{{ item.title }}</h3>
+            <p class="pillar-desc">{{ item.desc }}</p>
+          </li>
+        </ul>
+      </section>
+
+      <section id="ai" class="section">
+        <header class="section-head">
+          <span class="section-index" aria-hidden="true">05</span>
+          <div class="section-head-main">
+            <h2 class="section-title">{{ t("page.landing.aiTitle") }}</h2>
+            <p class="section-note">{{ t("page.landing.aiNote") }}</p>
+          </div>
+        </header>
+        <ul class="pillar-grid">
+          <li v-for="item in ai" :key="item.title" class="pillar">
+            <div class="pillar-title-line">
+              <h3 class="pillar-title">{{ item.title }}</h3>
+              <span v-if="item.comingSoon" class="pillar-badge">
+                {{ t("page.landing.aiComingSoon") }}
+              </span>
             </div>
+            <p class="pillar-desc">{{ item.desc }}</p>
           </li>
         </ul>
       </section>
@@ -367,7 +308,7 @@ async function enterAs(role: DemoRole): Promise<void> {
       <section id="deploy" class="section section--deploy">
         <div class="deploy-grid">
           <div class="deploy-main">
-            <span class="section-index" aria-hidden="true">05</span>
+            <span class="section-index" aria-hidden="true">06</span>
             <div>
               <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
               <p class="deploy-note">{{ t("page.landing.deployNote") }}</p>
@@ -386,6 +327,28 @@ async function enterAs(role: DemoRole): Promise<void> {
     </main>
 
     <footer class="landing-footer">
+      <div class="footer-cta">
+        <div class="footer-cta-copy">
+          <p class="footer-cta-title">{{ t("page.landing.footerCta") }}</p>
+          <p class="footer-cta-note">{{ t("page.landing.footerNote") }}</p>
+          <p v-if="isDemoInstance" class="footer-demo-note">
+            {{ t("page.landing.heroDemoNote") }}
+          </p>
+        </div>
+        <div class="footer-cta-actions">
+          <template v-if="cta.kind === 'demo'">
+            <AppButton variant="primary" :loading="entering" @click="enterAs('rater')">
+              {{ t("page.landing.navDemoRater") }}
+            </AppButton>
+            <AppButton :loading="entering" @click="enterAs('admin')">
+              {{ t("page.landing.navDemoAdmin") }}
+            </AppButton>
+          </template>
+          <AppButton v-else variant="primary" :loading="entering" @click="onCta">
+            {{ ctaLabel }}
+          </AppButton>
+        </div>
+      </div>
       <div class="footer-inner">
         <span class="footer-word">QueryJudge</span>
         <div class="footer-meta">
@@ -524,6 +487,10 @@ main {
   color: var(--text-muted);
   font-size: 16px;
   line-height: 1.85;
+}
+
+.hero-sub + .hero-sub {
+  margin-top: 6px;
 }
 
 .hero-actions {
@@ -758,81 +725,27 @@ section[id] {
   font-size: 11px;
 }
 
-.report {
-  display: flex;
-  flex-direction: column;
-  gap: 32px;
+.modes-block {
+  margin-top: 48px;
+  padding-top: 40px;
+  border-top: 1px solid var(--line);
 }
 
-.kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
+.subsection-head {
+  margin-bottom: 24px;
+}
+
+.subsection-title {
   margin: 0;
-  padding: 1px;
-  border: 1px solid var(--line);
-  background: var(--line);
-}
-
-.kpi {
-  min-width: 0;
-  padding: 16px;
-  background: var(--surface);
-}
-
-.kpi-label {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.kpi-value {
-  margin: 8px 0 0;
   color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 28px;
-  font-variant-numeric: tabular-nums;
+  font-size: clamp(20px, 2.2vw, 26px);
   font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
 }
 
-.kpi-hint {
-  margin: 6px 0 0;
-  color: var(--text-faint);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.report-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.report-block {
-  min-width: 0;
-  padding: 24px;
-}
-
-.report-block + .report-block {
-  border-left: 1px solid var(--line);
-}
-
-.block-title {
-  margin: 0 0 16px;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.4;
-  text-transform: uppercase;
-}
-
-.report-drill {
-  margin: 0;
+.results-drill {
+  margin: 12px 0 0;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -863,8 +776,7 @@ section[id] {
   font-variant-numeric: tabular-nums;
 }
 
-.flow-title,
-.capability-title {
+.flow-title {
   margin: 0;
   color: var(--text);
   font-size: 17px;
@@ -879,7 +791,7 @@ section[id] {
   line-height: 1.75;
 }
 
-.capabilities {
+.pillar-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 48px;
@@ -888,24 +800,41 @@ section[id] {
   list-style: none;
 }
 
-.capability {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
+.pillar-grid--pains {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pillar {
   min-width: 0;
   padding: 18px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--line-strong);
 }
 
-.capability-index {
-  flex-shrink: 0;
-  color: var(--text-faint);
+.pillar-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pillar-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.pillar-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.9;
+  font-size: 10px;
+  line-height: 1.5;
 }
 
-.capability-desc {
+.pillar-desc {
   margin: 6px 0 0;
   color: var(--text-muted);
   font-size: 13px;
@@ -982,6 +911,53 @@ section[id] {
   color: var(--accent);
 }
 
+.footer-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 24px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 40px 24px;
+}
+
+.footer-cta-copy {
+  min-width: 0;
+}
+
+.footer-cta-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+
+.footer-cta-note {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.footer-demo-note {
+  max-width: 44em;
+  margin: 10px 0 0;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.footer-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .landing-footer {
   border-top: 1px solid var(--line);
 }
@@ -995,6 +971,7 @@ section[id] {
   max-width: 1120px;
   margin: 0 auto;
   padding: 24px;
+  border-top: 1px solid var(--line);
 }
 
 .footer-word {
@@ -1055,19 +1032,6 @@ section[id] {
     padding: 22px 0 22px 14px;
   }
 
-  .kpi-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .report-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .report-block + .report-block {
-    border-top: 1px solid var(--line);
-    border-left: none;
-  }
-
   .flow {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -1082,8 +1046,13 @@ section[id] {
     border-top-color: var(--line-strong);
   }
 
-  .capabilities {
+  .pillar-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modes-block {
+    margin-top: 40px;
+    padding-top: 32px;
   }
 
   .deploy-grid {
@@ -1145,10 +1114,6 @@ section[id] {
     gap: 16px;
   }
 
-  .kpi-strip {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .deploy-main {
     gap: 16px;
   }
@@ -1161,6 +1126,20 @@ section[id] {
 
   .deploy-stack li:first-child {
     border-top: none;
+  }
+
+  .footer-cta {
+    align-items: flex-start;
+    padding: 32px 16px;
+  }
+
+  .footer-cta-actions {
+    width: 100%;
+  }
+
+  .footer-cta-actions :deep(.app-button) {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 
   .footer-inner {
