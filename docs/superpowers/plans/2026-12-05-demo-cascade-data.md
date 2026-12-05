@@ -348,7 +348,6 @@ interface CascadeRoundSpec {
   createdAt: Date;
   finalStatus: "done" | "arbitrating";
   variant: "baseline" | "regression";
-  escalate: (pairIndex: number) => boolean;
   resolvedDisagreements: number;
 }
 
@@ -361,10 +360,10 @@ async function seedCascadeRound(db: DrizzleDb, spec: CascadeRoundSpec): Promise<
 2. 从 `querySetMembers` 取 `DEMO_QUERY_SET_BENCHMARK_ID` 的 queryId（按 queryId asc），对每个 query `persistQueryResults(..., cascadeItemsFor(q, spec.variant), FINGERPRINT_FIELDS, 0)`。
 3. `detectReuse`（预期 no-op）。
 4. 按 `queryId, rank` 读 pairs；按 `spec.escalate(p)` 选升级 pair。
-5. 触发器按升级 ordinal 固定循环：
-   - `["audit", "confidence", "slice"][ordinal % 3]`
-   - 分歧 ordinal 固定为 `1` 和 `4`（两者都会落在 `confidence`）；`ordinal < spec.resolvedDisagreements` 的为已仲裁，其余为待仲裁。
-   - `slice_categories` = 所有 slice 升级 pair 的 query 类目去重集合；round config 在算完后用 `db.update(evalRounds).set({ config, status })` 写入。
+5. 触发器按真实路由语义生成：
+   - 选出基准集里 pair 数最少的类目作为重点 slice；该类目的**全部** pair 升级（生产对 slice 类目是 100% 升级），保证 config 与路由行可互换。
+   - 另外从非 slice pair 中挑 2 对做 confidence 升级（均分歧），1 对做 audit 升级（一致）；`resolvedDisagreements` 控制前几对 confidence 分歧已仲裁，其余待仲裁。
+   - `slice_categories` = `[sliceCategory]`；round config 在算完后用 `db.update(evalRounds).set({ config, status })` 写入。
 6. 每个 pair：
    - 主票 `grade = baseGrade(queryText, productId)`；`confidence = trigger === "confidence" ? 0.55 + (p % 10) / 100 : 0.88 + (p % 10) / 100`。
    - 升级 pair 的次票 `grade = disagree ? differ(primary) : primary`；`confidence = 0.9 + (p % 5) / 100`。
@@ -404,7 +403,6 @@ await seedCascadeRound(db, {
   createdAt: daysAgo(3),
   finalStatus: "done",
   variant: "baseline",
-  escalate: (p) => p % 5 === 1,
   resolvedDisagreements: 2,
 });
 await seedCascadeRound(db, {
@@ -413,14 +411,13 @@ await seedCascadeRound(db, {
   createdAt: new Date(),
   finalStatus: "arbitrating",
   variant: "regression",
-  escalate: (p) => p % 4 === 1,
   resolvedDisagreements: 1,
 });
 ```
 
 预期结果：
-- 第 4 轮：39 对 / 31 单票 / 8 升级（audit 3、confidence 3、slice 2）/ 2 仲裁定稿 / done / Token 节省 79.5%。
-- 第 5 轮：39 对 / 29 单票 / 10 升级（audit 4、confidence 3、slice 3）/ 1 仲裁定稿 + 1 待仲裁 / arbitrating / Token 节省 74.4%。
+- 第 4 轮：39 对 / 27 单票 / 12 升级（audit 1、confidence 2、slice 9）/ 2 仲裁定稿 / done / Token 节省 69.2%。
+- 第 5 轮：39 对 / 27 单票 / 12 升级（audit 1、confidence 2、slice 9）/ 1 仲裁定稿 + 1 待仲裁 / arbitrating / Token 节省 69.2%。
 
 - [ ] **Step 5: 跑测试确认通过**
 
@@ -589,10 +586,10 @@ git commit -m "docs: document demo cascade rounds"
 
 1. 部署 demo 环境并调用一次 `POST /api/demo/reset`（Bearer `DEMO_RESET_TOKEN`）。
 2. 用 `demo-admin@queryjudge.dev / demo2026` 登录：
-   - 运行台焦点应是「第 5 轮 · AI 级联（回归）」；KPI：AI 独立定稿 37、仲裁 1、Token 节省约 74.4%。
-   - 第 5 轮「路由」Tab：单票 29、升级 10、触发器 3/3/4、第二票一致率 80%、审计流分歧率 0%。
+   - 运行台焦点应是「第 5 轮 · AI 级联（回归）」；KPI：AI 独立定稿 37、仲裁 1、Token 节省约 69.2%。
+   - 第 5 轮「路由」Tab：单票 27、升级 12、触发器 2/9/1、第二票一致率 83.3%、审计流分歧率 0%。
    - 仲裁台应有第 5 轮待仲裁案例；提交后轮次转 done，并可能触发一次自动抽样重评。
-   - 第 4 轮详情：done，Token 节省约 79.5%，覆盖率 AI 37 / 仲裁 2；可与第 5 轮对比。
+   - 第 4 轮详情：done，Token 节省约 69.2%，覆盖率 AI 37 / 仲裁 2；可与第 5 轮对比。
    - AI 评分员页：两张卡，门禁均「通过」，κ / ECE 有值；新建轮次向导默认 AI 级联可用且无「主力未校准」警告。
    - 查询集页：「核心基准集（分层）」引用轮次数 = 2。
 3. 用 `demo-rater@queryjudge.dev / demo2026` 登录：第 3 轮仍有可领取的 pending pair，标注流程不受级联轮影响。

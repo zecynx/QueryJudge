@@ -64,8 +64,8 @@ describe("demo seed cascade rounds", () => {
     await seedDemoData(db);
 
     for (const [roundId, single, escalate, resolvedArb, pendingArb] of [
-      [DEMO_ROUND_4_ID, 31, 8, 2, 0],
-      [DEMO_ROUND_5_ID, 29, 10, 1, 1],
+      [DEMO_ROUND_4_ID, 27, 12, 2, 0],
+      [DEMO_ROUND_5_ID, 27, 12, 1, 1],
     ] as const) {
       const round = (
         await db.select().from(evalRounds).where(eq(evalRounds.id, roundId))
@@ -201,27 +201,27 @@ describe("demo seed cascade rounds", () => {
         .select()
         .from(llmCascadeRoutings)
         .where(eq(llmCascadeRoutings.roundId, roundId));
-      expect(routings.filter((r) => r.decision === "finalize_single")).toHaveLength(
-        roundId === DEMO_ROUND_4_ID ? 31 : 29,
-      );
-      expect(routings.filter((r) => r.decision === "escalate")).toHaveLength(
-        roundId === DEMO_ROUND_4_ID ? 8 : 10,
-      );
+      expect(
+        routings.filter((r) => r.decision === "finalize_single"),
+      ).toHaveLength(27);
+      expect(
+        routings.filter((r) => r.decision === "escalate"),
+      ).toHaveLength(12);
       expect(
         routings.filter((r) =>
           (JSON.parse(r.triggers) as string[]).includes("audit"),
         ),
-      ).toHaveLength(roundId === DEMO_ROUND_4_ID ? 3 : 4);
+      ).toHaveLength(1);
       expect(
         routings.filter((r) =>
           (JSON.parse(r.triggers) as string[]).includes("confidence"),
         ),
-      ).toHaveLength(3);
+      ).toHaveLength(2);
       expect(
         routings.filter((r) =>
           (JSON.parse(r.triggers) as string[]).includes("slice"),
         ),
-      ).toHaveLength(roundId === DEMO_ROUND_4_ID ? 2 : 3);
+      ).toHaveLength(9);
 
       for (const routing of routings) {
         const triggers = JSON.parse(routing.triggers) as string[];
@@ -248,6 +248,26 @@ describe("demo seed cascade rounds", () => {
           expect(sliceCategories.has(query.category!)).toBe(true);
         }
       }
+
+      // The reverse must hold too: production routes EVERY pair whose
+      // category is in slice_categories, not just the rows we sampled.
+      const roundPairs = await db
+        .select()
+        .from(pairs)
+        .where(eq(pairs.roundId, roundId));
+      const routingByPair = new Map(
+        routings.map((routing) => [routing.pairId, routing]),
+      );
+      for (const pair of roundPairs) {
+        const query = (
+          await db.select().from(queries).where(eq(queries.id, pair.queryId))
+        )[0];
+        if (!sliceCategories.has(query.category!)) continue;
+        const triggers = JSON.parse(
+          routingByPair.get(pair.id)!.triggers,
+        ) as string[];
+        expect(triggers).toContain("slice");
+      }
     }
   });
 
@@ -266,13 +286,13 @@ describe("demo seed cascade rounds", () => {
     const report = await routing.json();
     expect(report.mode).toBe("llm_cascade");
     expect(report.total_pairs).toBe(39);
-    expect(report.single_vote).toBe(29);
-    expect(report.escalated).toBe(10);
-    expect(report.two_vote).toBe(10);
-    expect(report.triggers).toEqual({ confidence: 3, slice: 3, audit: 4 });
-    expect(report.second_vote_agreement_rate).toBeCloseTo(0.8);
+    expect(report.single_vote).toBe(27);
+    expect(report.escalated).toBe(12);
+    expect(report.two_vote).toBe(12);
+    expect(report.triggers).toEqual({ confidence: 2, slice: 9, audit: 1 });
+    expect(report.second_vote_agreement_rate).toBeCloseTo(10 / 12);
     expect(report.audit_disagreement_rate).toBe(0);
-    expect(report.token_savings).toBeCloseTo(29 / 39);
+    expect(report.token_savings).toBeCloseTo(27 / 39);
 
     const round4Routing = await app.request(
       `${BASE}/api/rounds/${DEMO_ROUND_4_ID}/routing-report`,
@@ -281,12 +301,12 @@ describe("demo seed cascade rounds", () => {
     );
     expect(round4Routing.status).toBe(200);
     const report4 = await round4Routing.json();
-    expect(report4.single_vote).toBe(31);
-    expect(report4.escalated).toBe(8);
-    expect(report4.triggers).toEqual({ confidence: 3, slice: 2, audit: 3 });
-    expect(report4.second_vote_agreement_rate).toBeCloseTo(0.75);
+    expect(report4.single_vote).toBe(27);
+    expect(report4.escalated).toBe(12);
+    expect(report4.triggers).toEqual({ confidence: 2, slice: 9, audit: 1 });
+    expect(report4.second_vote_agreement_rate).toBeCloseTo(10 / 12);
     expect(report4.audit_disagreement_rate).toBe(0);
-    expect(report4.token_savings).toBeCloseTo(31 / 39);
+    expect(report4.token_savings).toBeCloseTo(27 / 39);
 
     const metrics = await app.request(
       `${BASE}/api/rounds/${DEMO_ROUND_5_ID}/metrics`,

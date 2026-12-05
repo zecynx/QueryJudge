@@ -891,19 +891,18 @@ interface CascadeRoundSpec {
   createdAt: Date;
   finalStatus: "done" | "arbitrating";
   variant: "baseline" | "regression";
-  escalate: (pairIndex: number) => boolean;
   resolvedDisagreements: number;
 }
-
-const CASCADE_TRIGGER_CYCLE = ["audit", "confidence", "slice"] as const;
 
 /**
  * One cascade round: three fresh products per benchmark query, one primary
  * LLM vote per pair, a secondary vote for every escalated pair, and a
- * routing row that makes single-vote finalizations auditable. Escalation
- * triggers cycle audit → confidence → slice by escalated ordinal; the first
- * two confidence escalations disagree, and `resolvedDisagreements` of them
- * are finalized through arbitration (the rest stay pending).
+ * routing row that makes single-vote finalizations auditable. The smallest
+ * category in the benchmark set is marked as the high-risk slice and ALL of
+ * its pairs escalate (matching production's 100% slice rule); two more
+ * pairs escalate on low confidence and disagree, and one escalates on the
+ * audit stream. `resolvedDisagreements` of the confidence disagreements are
+ * finalized through arbitration (the rest stay pending).
  */
 async function seedCascadeRound(
   db: DrizzleDb,
@@ -943,37 +942,56 @@ async function seedCascadeRound(
     .orderBy(asc(pairs.queryId), asc(pairs.rank));
   const fingerprints = await snapshotFingerprints(db, spec.id);
 
+  // Pick the smallest category in the benchmark set as the explicit
+  // high-risk slice. Production escalates every pair in a sliced category,
+  // so the seed must do the same to keep the visible config and the stored
+  // routing rows interchangeable.
+  const categoryCounts = new Map<string, number>();
+  for (const pair of roundPairs) {
+    const category = QUERY_CATEGORY.get(pair.queryId)!;
+    categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1);
+  }
+  const sliceCategory = [...categoryCounts.entries()].sort(
+    ([a, countA], [b, countB]) =>
+      countA - countB || (a < b ? -1 : a > b ? 1 : 0),
+  )[0][0];
+
   const plans: Array<{
     pair: SeedPair;
     p: number;
-    ordinal: number;
-    trigger: (typeof CASCADE_TRIGGER_CYCLE)[number];
+    trigger: "audit" | "confidence" | "slice";
     disagree: boolean;
     resolved: boolean;
   }> = [];
-  let disagreementOrdinal = 0;
-  for (const { pair, p } of roundPairs
-    .map((pair, p) => ({ pair, p }))
-    .filter(({ p }) => spec.escalate(p))) {
-    const ordinal = plans.length;
-    const disagree = ordinal === 1 || ordinal === 4;
+  const otherPairs: Array<{ pair: SeedPair; p: number }> = [];
+  for (let p = 0; p < roundPairs.length; p++) {
+    const pair = roundPairs[p];
+    if (QUERY_CATEGORY.get(pair.queryId) === sliceCategory) {
+      plans.push({ pair, p, trigger: "slice", disagree: false, resolved: false });
+    } else {
+      otherPairs.push({ pair, p });
+    }
+  }
+  otherPairs.slice(0, 2).forEach(({ pair, p }, index) => {
     plans.push({
       pair,
       p,
-      ordinal,
-      trigger: CASCADE_TRIGGER_CYCLE[ordinal % CASCADE_TRIGGER_CYCLE.length],
-      disagree,
-      resolved: disagree ? disagreementOrdinal++ < spec.resolvedDisagreements : false,
+      trigger: "confidence",
+      disagree: true,
+      resolved: index < spec.resolvedDisagreements,
     });
-  }
+  });
+  const auditPair = otherPairs[2];
+  plans.push({
+    pair: auditPair.pair,
+    p: auditPair.p,
+    trigger: "audit",
+    disagree: false,
+    resolved: false,
+  });
+
   const planByPairId = new Map(plans.map((plan) => [plan.pair.id, plan]));
-  const sliceCategories = [
-    ...new Set(
-      plans
-        .filter((plan) => plan.trigger === "slice")
-        .map((plan) => QUERY_CATEGORY.get(plan.pair.queryId)!),
-    ),
-  ];
+  const sliceCategories = [sliceCategory];
 
   const w = emptyWrites();
   for (let p = 0; p < roundPairs.length; p++) {
@@ -1142,7 +1160,6 @@ export async function seedDemoRounds(db: DrizzleDb): Promise<void> {
     createdAt: daysAgo(3),
     finalStatus: "done",
     variant: "baseline",
-    escalate: (p) => p % 5 === 1,
     resolvedDisagreements: 2,
   });
   await seedCascadeRound(db, {
@@ -1151,7 +1168,6 @@ export async function seedDemoRounds(db: DrizzleDb): Promise<void> {
     createdAt: new Date(),
     finalStatus: "arbitrating",
     variant: "regression",
-    escalate: (p) => p % 4 === 1,
     resolvedDisagreements: 1,
   });
 }
