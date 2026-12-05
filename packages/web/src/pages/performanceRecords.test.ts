@@ -148,7 +148,8 @@ describe("performance page", () => {
     expect(el.querySelector(".page-header__subtitle")?.textContent).toContain("判分表现");
     expect(el.querySelector(".filter-bar .app-date-picker")).not.toBeNull();
     expect(el.querySelector(".filter-bar .round-select")).not.toBeNull();
-    expect(el.querySelector(".filter-bar__actions")?.textContent).toContain("下载 CSV");
+    expect(el.querySelector(".page-header__actions")?.textContent).toContain("下载 CSV");
+    expect(el.querySelector(".filter-bar__actions")).toBeNull();
 
     const tables = el.querySelectorAll<HTMLElement>(".data-table");
     expect(tables).toHaveLength(4);
@@ -210,7 +211,7 @@ describe("performance page", () => {
       expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/performance?round_id=r1"),
     );
 
-    el.querySelector<HTMLButtonElement>(".filter-bar__actions .app-button")!.click();
+    el.querySelector<HTMLButtonElement>(".page-header__actions .app-button")!.click();
 
     await vi.waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(

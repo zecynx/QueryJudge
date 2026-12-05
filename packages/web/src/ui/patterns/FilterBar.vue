@@ -6,9 +6,6 @@
     <div class="filter-bar__fields">
       <slot />
     </div>
-    <div v-if="$slots.actions" class="filter-bar__actions">
-      <slot name="actions" />
-    </div>
   </section>
 </template>
 
@@ -33,21 +30,10 @@
   min-width: 0;
 }
 
-.filter-bar__actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: var(--space-2);
-}
-
 @media (max-width: 960px) {
   .filter-bar {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .filter-bar__actions {
-    justify-content: flex-end;
   }
 }
 </style>

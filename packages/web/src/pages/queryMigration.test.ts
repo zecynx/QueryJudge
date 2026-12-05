@@ -110,6 +110,8 @@ describe("query library and query sets dark shell", () => {
 
     await vi.waitFor(() => expect(el.querySelector(".filter-bar")).not.toBeNull());
     expect(el.querySelector(".page-header__title")?.textContent).toContain("查询库");
+    expect(el.querySelector(".page-header__actions")?.textContent).toContain("导入查询");
+    expect(el.querySelector(".filter-bar__actions")).toBeNull();
     expect(el.querySelector(".empty-state")?.textContent).toContain("暂无查询");
   });
 
@@ -119,6 +121,8 @@ describe("query library and query sets dark shell", () => {
 
     await vi.waitFor(() => expect(el.querySelector(".filter-bar")).not.toBeNull());
     expect(el.querySelector(".page-header__title")?.textContent).toContain("查询集");
+    expect(el.querySelector(".page-header__actions")?.textContent).toContain("抽样建集");
+    expect(el.querySelector(".filter-bar__actions")).toBeNull();
     expect(el.querySelector(".empty-state")?.textContent).toContain("暂无查询集");
   });
 

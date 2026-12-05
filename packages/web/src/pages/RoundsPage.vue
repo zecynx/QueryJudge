@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import RoundCreateWizard from "../components/RoundCreateWizard.vue";
+import { AppButton, PageHeader } from "../ui";
 import { roundProgress } from "../utils/roundProgress";
 
 const { t } = useI18n();
@@ -72,20 +73,15 @@ onMounted(loadRounds);
 
 <template>
   <div class="rounds-page">
-    <div class="page-header">
-      <div class="page-header-main">
-        <h1 class="page-title">{{ t("page.rounds.title") }}</h1>
-        <p class="page-subtitle">{{ t("page.rounds.subtitle") }}</p>
-      </div>
-    </div>
+    <PageHeader :title="t('page.rounds.title')" :subtitle="t('page.rounds.subtitle')">
+      <template #actions>
+        <AppButton variant="primary" size="sm" @click="wizardVisible = true">
+          {{ t("page.projectDetail.rounds.create") }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
     <el-card>
-      <div class="tab-toolbar">
-        <span></span>
-        <el-button type="primary" @click="wizardVisible = true">
-          {{ t("page.projectDetail.rounds.create") }}
-        </el-button>
-      </div>
       <el-alert v-if="roundsError" type="error" :title="roundsError" class="tab-error" />
       <el-table v-loading="roundsLoading" :data="rounds" @row-click="openRound">
         <el-table-column prop="name" :label="t('page.projectDetail.rounds.colName')" min-width="220" class-name="clickable-cell" />
@@ -117,28 +113,12 @@ onMounted(loadRounds);
 </template>
 
 <style scoped>
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-}
-.tab-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
 .tab-error {
   margin-bottom: 12px;
 }
 .pairs-text {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-muted);
 }
 :deep(.clickable-cell) {
   cursor: pointer;

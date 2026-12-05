@@ -408,7 +408,22 @@ onMounted(() => {
     <PageHeader
       :title="t('page.performance.title')"
       :subtitle="t('page.performance.subtitle')"
-    />
+    >
+      <template #actions>
+        <AppButton
+          variant="primary"
+          :loading="downloading"
+          :disabled="downloading"
+          @click="downloadCsv"
+        >
+          {{
+            downloading
+              ? t("page.performance.filter.downloading")
+              : t("page.performance.filter.downloadCsv")
+          }}
+        </AppButton>
+      </template>
+    </PageHeader>
 
     <FilterBar>
       <AppDatePicker
@@ -425,20 +440,6 @@ onMounted(() => {
         clearable
         class="round-select"
       />
-      <template #actions>
-        <AppButton
-          variant="primary"
-          :loading="downloading"
-          :disabled="downloading"
-          @click="downloadCsv"
-        >
-          {{
-            downloading
-              ? t("page.performance.filter.downloading")
-              : t("page.performance.filter.downloadCsv")
-          }}
-        </AppButton>
-      </template>
     </FilterBar>
 
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />

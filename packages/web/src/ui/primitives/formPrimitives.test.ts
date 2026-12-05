@@ -379,20 +379,19 @@ describe("AppAlert", () => {
 });
 
 describe("FilterBar", () => {
-  it("renders default and action slots", async () => {
+  it("renders filters only; page actions belong in PageHeader", async () => {
     const el = mount(
       FilterBar,
       {},
       {
         default: () => "筛选控件",
-        actions: () => "查询",
       },
     );
     await nextTick();
 
     expect(el.querySelector(".filter-bar")).not.toBeNull();
     expect(el.querySelector(".filter-bar__fields")?.textContent).toContain("筛选控件");
-    expect(el.querySelector(".filter-bar__actions")?.textContent).toContain("查询");
+    expect(el.querySelector(".filter-bar__actions")).toBeNull();
   });
 });
 

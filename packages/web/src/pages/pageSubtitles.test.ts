@@ -100,4 +100,12 @@ describe("page subtitles render below their titles", () => {
     expect(el.querySelector(".page-header > p.page-subtitle")).toBeNull();
     expect(el.querySelector(".page-header-left > p.page-subtitle")).toBeNull();
   });
+
+  it("RoundsPage puts its primary action in PageHeader actions", async () => {
+    mockApi();
+    const el = await mountPage(RoundsPage);
+
+    await vi.waitFor(() => expect(el.querySelector(".page-header__actions")).not.toBeNull());
+    expect(el.querySelector(".page-header__actions")?.textContent).toContain("新建评测轮次");
+  });
 });

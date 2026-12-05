@@ -153,12 +153,7 @@ onMounted(() => {
 
 <template>
   <div class="queries-page">
-    <PageHeader :title="t('page.queries.title')" :subtitle="t('page.queries.subtitle')" />
-
-    <FilterBar>
-      <span class="total-text">
-        {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
-      </span>
+    <PageHeader :title="t('page.queries.title')" :subtitle="t('page.queries.subtitle')">
       <template #actions>
         <AppButton v-if="canManage" variant="secondary" size="sm" @click="goQuerySets">
           {{ t("page.queries.sets") }}
@@ -175,6 +170,12 @@ onMounted(() => {
           {{ t("page.projectDetail.queries.import") }}
         </AppButton>
       </template>
+    </PageHeader>
+
+    <FilterBar>
+      <span class="total-text">
+        {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
+      </span>
     </FilterBar>
 
     <ErrorState
