@@ -2,12 +2,12 @@ import { zValidator } from "../validation";
 import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { generateToken, hashPassword } from "../auth/crypto";
+import { generateToken } from "../auth/crypto";
 import { auditLog } from "../audit/log";
 import { memberships, projects, users } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 const ROLES = [
   "tenant_admin",
@@ -133,7 +133,7 @@ members.post(
     }
 
     const initialPassword = newInitialPassword();
-    const passwordHash = await hashPassword(initialPassword);
+    const passwordHash = await services(c).passwords.hash(initialPassword);
     const userId = crypto.randomUUID();
 
     try {
@@ -288,7 +288,7 @@ members.post("/:id/reset-password", requireRole("tenant_admin"), async (c) => {
   const initialPassword = newInitialPassword();
   await db
     .update(users)
-    .set({ passwordHash: await hashPassword(initialPassword) })
+    .set({ passwordHash: await services(c).passwords.hash(initialPassword) })
     .where(eq(users.id, id));
 
   // The new password is never audited.

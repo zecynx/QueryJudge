@@ -54,8 +54,11 @@ export default {
       if (isDemoMode(env)) {
         // A failed reseed must be observable — the instance stays degraded
         // until the next cron or a manual POST /api/demo/reset.
+        // TODO(task-7): route through the entry adapter instead of building
+        // services inline here.
+        const services = buildServices(env);
         ctx.waitUntil(
-          seedDemoData(createDb(env)).catch((err) =>
+          seedDemoData(services.db, services.passwords).catch((err) =>
             console.error("demo reseed failed", err),
           ),
         );

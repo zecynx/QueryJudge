@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { DEMO_RESET_CRON, isDemoMode } from "../demo/gate";
 import { seedDemoData } from "../demo/seed";
 import type { AppEnv } from "../middleware/auth";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 const demo = new Hono<AppEnv>();
 
@@ -28,7 +28,7 @@ demo.post("/reset", async (c) => {
   if (c.req.header("Authorization") !== `Bearer ${token}`) {
     return c.json({ error: "unauthorized" }, 401);
   }
-  await seedDemoData(dbFor(c));
+  await seedDemoData(dbFor(c), services(c).passwords);
   return c.json({ ok: true });
 });
 

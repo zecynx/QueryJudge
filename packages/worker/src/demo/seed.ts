@@ -1,4 +1,5 @@
 import type { DrizzleDb } from "../db/client";
+import type { PasswordHasher } from "../runtime/services";
 import { seedDemoBase } from "./seed-base";
 import { seedDemoRounds } from "./seed-rounds";
 
@@ -7,7 +8,10 @@ import { seedDemoRounds } from "./seed-rounds";
  * created) and rebuilds base data + the three demo rounds. Idempotent by
  * construction — safe to run from the reset endpoint and the daily cron.
  */
-export async function seedDemoData(db: DrizzleDb): Promise<void> {
-  await seedDemoBase(db);
+export async function seedDemoData(
+  db: DrizzleDb,
+  passwords: PasswordHasher,
+): Promise<void> {
+  await seedDemoBase(db, passwords);
   await seedDemoRounds(db);
 }

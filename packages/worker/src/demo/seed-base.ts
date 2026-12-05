@@ -1,5 +1,4 @@
 import { eq, inArray, or } from "drizzle-orm";
-import { hashPassword } from "../auth/crypto";
 import { SEARCH_SOURCE_PRESETS } from "../connector/presets";
 import type { DrizzleDb } from "../db/client";
 import {
@@ -33,6 +32,7 @@ import {
 } from "../db/schema";
 import { queryHash } from "../judging/fingerprint";
 import { drawSample, type LibraryQuery, type SamplingSpec } from "../judging/sampling";
+import type { PasswordHasher } from "../runtime/services";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_USER_ID,
@@ -147,10 +147,13 @@ const NO_LOGIN_HASH = "demo-no-login";
  * project, the query library, and rater qualifications. Round/judgment
  * data is layered on by seed-rounds.ts.
  */
-export async function seedDemoBase(db: DrizzleDb): Promise<void> {
+export async function seedDemoBase(
+  db: DrizzleDb,
+  passwords: PasswordHasher,
+): Promise<void> {
   await wipeDemoTenant(db);
 
-  const passwordHash = await hashPassword(DEMO_PASSWORD);
+  const passwordHash = await passwords.hash(DEMO_PASSWORD);
 
   const statements = [
     db.insert(tenants).values({ id: DEMO_TENANT_ID, name: "演示租户" }),

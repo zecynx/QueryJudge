@@ -3,6 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
+import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
 import { evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
 import {
@@ -35,8 +36,8 @@ describe("demo seed base", () => {
 
   it("seeds two loginable demo accounts with split roles, idempotently", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
-    await seedDemoBase(db); // idempotent: wipe then re-insert
+    await seedDemoBase(db, argon2PasswordHasher);
+    await seedDemoBase(db, argon2PasswordHasher); // idempotent: wipe then re-insert
 
     const raterUser = await db.select().from(users).where(eq(users.id, DEMO_RATER_USER_ID));
     expect(raterUser).toHaveLength(1);
@@ -126,7 +127,7 @@ describe("demo seed base", () => {
 
   it("both demo accounts can log in via the real login endpoint", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
     for (const email of [DEMO_RATER_EMAIL, DEMO_ADMIN_EMAIL]) {
       const res = await app.request(
         `${BASE}/api/auth/login`,
@@ -149,7 +150,7 @@ describe("demo seed base — cascade routing wipe", () => {
 
   it("wipes llm_cascade_routings before pairs so a visitor cascade round cannot wedge the reseed", async () => {
     const db = createDb(env as Env);
-    await seedDemoBase(db);
+    await seedDemoBase(db, argon2PasswordHasher);
 
     const query = (
       await db
@@ -196,7 +197,7 @@ describe("demo seed base — cascade routing wipe", () => {
       primaryConfidence: 0.9,
     });
 
-    await expect(seedDemoBase(db)).resolves.toBeUndefined();
+    await expect(seedDemoBase(db, argon2PasswordHasher)).resolves.toBeUndefined();
     expect(
       await db.select().from(llmCascadeRoutings).where(eq(llmCascadeRoutings.pairId, pairId)),
     ).toHaveLength(0);

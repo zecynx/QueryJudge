@@ -3,7 +3,6 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createSession, destroySession } from "../auth/session";
 import { memberships, setupState, tenants, users } from "../db/schema";
 import {
@@ -13,7 +12,7 @@ import {
   sessionCookie,
   type AppEnv,
 } from "../middleware/auth";
-import { dbFor } from "../runtime/context";
+import { dbFor, services } from "../runtime/context";
 
 const registerSchema = z.object({
   email: z.email(),
@@ -41,7 +40,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
 
   const tenantId = crypto.randomUUID();
   const userId = crypto.randomUUID();
-  const passwordHash = await hashPassword(password);
+  const passwordHash = await services(c).passwords.hash(password);
 
   try {
     await db.batch([
@@ -73,7 +72,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
     throw err;
   }
 
-  const token = await createSession(c.env.SESSIONS, { userId, tenantId });
+  const token = await createSession(services(c).sessions, { userId, tenantId });
   c.header("Set-Cookie", sessionCookie(token));
   return c.json({
     user: { id: userId, email, name, roles: ["tenant_admin"] },
@@ -91,12 +90,12 @@ auth.post("/login", zValidator("json", loginSchema), async (c) => {
   const ok =
     user !== undefined &&
     user.status === "active" &&
-    (await verifyPassword(user.passwordHash, password));
+    (await services(c).passwords.verify(user.passwordHash, password));
   if (!ok) {
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
-  const token = await createSession(c.env.SESSIONS, {
+  const token = await createSession(services(c).sessions, {
     userId: user.id,
     tenantId: user.tenantId,
   });
@@ -109,7 +108,7 @@ auth.post("/login", zValidator("json", loginSchema), async (c) => {
 auth.post("/logout", requireAuth, async (c) => {
   const token = getCookie(c, SESSION_COOKIE);
   if (token) {
-    await destroySession(c.env.SESSIONS, token);
+    await destroySession(services(c).sessions, token);
   }
   c.header("Set-Cookie", clearedSessionCookie());
   return c.json({ ok: true });

@@ -13,7 +13,7 @@ import {
   users,
   type MembershipRole,
 } from "../db/schema";
-import { dbFor, type AppEnv } from "../runtime/context";
+import { dbFor, services, type AppEnv } from "../runtime/context";
 
 export type { AppEnv } from "../runtime/context";
 
@@ -121,7 +121,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
   let result: SessionReadResult | null = null;
   try {
-    result = await readSessionWithRenewal(c.env.SESSIONS, token);
+    result = await readSessionWithRenewal(services(c).sessions, token);
   } catch {
     return unauthorized(c);
   }
@@ -129,8 +129,9 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return unauthorized(c);
   }
 
-  // KV only carries identity. Check the current D1 row on every protected
-  // request so disabling a user immediately revokes existing sessions.
+  // The session store only carries identity. Check the current D1 row on
+  // every protected request so disabling a user immediately revokes existing
+  // sessions.
   const db = dbFor(c);
   if (
     !(await isActiveUser(db, result.session.userId, result.session.tenantId))

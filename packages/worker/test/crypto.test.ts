@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { generateToken, hashPassword, verifyPassword } from "../src/auth/crypto";
+import { hashPassword, verifyPassword } from "../src/adapters/cloudflare/passwords";
+import { generateToken } from "../src/auth/crypto";
 
 describe("crypto", () => {
   it("hashes and verifies a password", async () => {
