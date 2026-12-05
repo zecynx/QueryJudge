@@ -31,7 +31,7 @@
 
 ## 快速开始
 
-前置：Node.js >= 20（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
+前置：Node.js >= 22.12（见 `.nvmrc`）、pnpm 10、[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI 与 Cloudflare 账号。
 
 ```bash
 # 1. 安装依赖
@@ -434,7 +434,7 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 
 ### 技术栈与要求
 
-- Node.js >= 20（见 `.nvmrc`），pnpm 10
+- Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare Workers + D1 + KV + Queues + Cron，[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI
 - Worker：Hono + Drizzle ORM + zod；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
 

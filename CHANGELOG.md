@@ -4,6 +4,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.0.3] - 2026-12-05
+
+### 修复
+
+- CI 部署改用 Node.js 22（wrangler 4.168 要求 >=22.12），并串行执行 workspace 测试以避免 5s 超时；同步 `.nvmrc`、根 `engines` 与 README/CONTRIBUTING 的 Node 版本说明
+
 ## [2.0.2] - 2026-12-05
 
 ### 演示数据
