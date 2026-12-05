@@ -3,8 +3,7 @@ import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   judgments,
@@ -12,7 +11,7 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { jsonColumn } from "../judging/json";
 import { enqueueLlmJobs } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -21,7 +20,7 @@ import { dbFor, services } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Snapshot = typeof productSnapshots.$inferSelect;
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 // Mirrors rounds.ts/reuse.ts: chunked writes keep every D1 batch well under
 // the statement/variable caps regardless of queue size.
@@ -300,7 +299,7 @@ app.post(
       let resolved = 0;
       for (let i = 0; i < exempt.length; i += INSERT_CHUNK_SIZE) {
         const chunk = exempt.slice(i, i + INSERT_CHUNK_SIZE);
-        const results = await unitOfWork(db, (tx) =>
+        const results = await db.unitOfWork((tx) =>
           chunk.flatMap((p) => [
             // The INSERT runs first and only while the pair is still queued;
             // the guarded UPDATE then claims the transition. Both are in one
@@ -355,7 +354,7 @@ app.post(
     const rejudgedPairIds: string[] = [];
     for (let i = 0; i < queued.length; i += INSERT_CHUNK_SIZE) {
       const chunk = queued.slice(i, i + INSERT_CHUNK_SIZE);
-      const results = await unitOfWork(db, (tx) =>
+      const results = await db.unitOfWork((tx) =>
         chunk.map((p) =>
           tx
             .update(pairs)

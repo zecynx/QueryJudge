@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import type { DrizzleDb } from "../db/client";
+import type { Database, DrizzleDb } from "../db/client";
 import {
   arbitrations,
   assignments,
@@ -15,7 +15,7 @@ import {
   pairs,
   productSnapshots,
   querySetMembers,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
 import { productFingerprint } from "../judging/fingerprint";
 import { weightedCohensKappa } from "../judging/kappa";
@@ -163,7 +163,7 @@ function cascadeItemsFor(
 }
 
 async function insertRound(
-  db: DrizzleDb,
+  db: Database,
   id: string,
   name: string,
   config: unknown,
@@ -215,7 +215,7 @@ function emptyWrites(): RoundWrites {
   };
 }
 
-async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
+async function flushRoundWrites(db: Database, w: RoundWrites): Promise<void> {
   await batchInChunks(db, () => [
     ...w.assignments.map((r) => (tx: DrizzleDb) => tx.insert(assignments).values(r)),
     ...w.judgments.map((r) => (tx: DrizzleDb) => tx.insert(judgments).values(r)),
@@ -238,7 +238,7 @@ async function flushRoundWrites(db: DrizzleDb, w: RoundWrites): Promise<void> {
 type SeedPair = typeof pairs.$inferSelect;
 
 /** Snapshot fingerprints for a round, keyed by snapshot id. */
-async function snapshotFingerprints(db: DrizzleDb, roundId: string): Promise<Map<string, string>> {
+async function snapshotFingerprints(db: Database, roundId: string): Promise<Map<string, string>> {
   const rows = await db
     .select({ id: productSnapshots.id, fingerprint: productSnapshots.fingerprint })
     .from(productSnapshots)
@@ -320,7 +320,7 @@ function accumulateAgreement(
  * the loginable demo rater a believable round-1 history without changing
  * vote counts, finalization, or labels. */
 async function judgePairsHuman(
-  db: DrizzleDb,
+  db: Database,
   roundId: string,
   idPrefix: string,
   reattributeFirstVoteTo?: string,
@@ -398,7 +398,7 @@ async function judgePairsHuman(
   await flushRoundWrites(db, w);
 }
 
-async function seedRound1(db: DrizzleDb): Promise<void> {
+async function seedRound1(db: Database): Promise<void> {
   await insertRound(
     db,
     DEMO_ROUND_1_ID,
@@ -425,7 +425,7 @@ async function seedRound1(db: DrizzleDb): Promise<void> {
 
 /** Golden bank drawn from round-1 finalized labels (the "从完结比对对收录"
  * path), plus the two demo LLM configs and their finished calibration runs. */
-async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
+async function seedGoldenAndLlm(db: Database): Promise<void> {
   const labels = await db
     .select()
     .from(goldLabels)
@@ -547,7 +547,7 @@ async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
   });
 }
 
-async function seedRound2(db: DrizzleDb): Promise<void> {
+async function seedRound2(db: Database): Promise<void> {
   await insertRound(
     db,
     DEMO_ROUND_2_ID,
@@ -647,7 +647,7 @@ async function seedRound2(db: DrizzleDb): Promise<void> {
     .where(eq(evalRounds.id, DEMO_ROUND_2_ID));
 }
 
-async function seedRound3(db: DrizzleDb): Promise<void> {
+async function seedRound3(db: Database): Promise<void> {
   await insertRound(
     db,
     DEMO_ROUND_3_ID,
@@ -809,7 +809,7 @@ async function seedRound3(db: DrizzleDb): Promise<void> {
  * the queue can render a per-field diff. Deterministic (first two labeled
  * products) and idempotent via the fixed ids.
  */
-async function seedInvalidations(db: DrizzleDb): Promise<void> {
+async function seedInvalidations(db: Database): Promise<void> {
   const labels = await db
     .select()
     .from(goldLabels)
@@ -909,7 +909,7 @@ interface CascadeRoundSpec {
  * finalized through arbitration (the rest stay pending).
  */
 async function seedCascadeRound(
-  db: DrizzleDb,
+  db: Database,
   spec: CascadeRoundSpec,
 ): Promise<void> {
   await db.insert(evalRounds).values({
@@ -1153,7 +1153,7 @@ const R1_OFFSETS = [0, 2, 4, 6, 8];
 const R2_OFFSETS = [0, 2, 4, 9, 11]; // first three repeat round 1 (reuse)
 const R3_OFFSETS = [1, 3, 7]; // never labeled in rounds 1–2
 
-export async function seedDemoRounds(db: DrizzleDb): Promise<void> {
+export async function seedDemoRounds(db: Database): Promise<void> {
   await seedRound1(db);
   await seedGoldenAndLlm(db);
   await seedRound2(db);

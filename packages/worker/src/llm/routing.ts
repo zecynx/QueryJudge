@@ -10,7 +10,7 @@ import {
   llmJobs,
   pairs,
   productSnapshots,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import type { JobQueue } from "../runtime/services";
 import type { LlmMessageBody } from "./annotate-consumer";
 import type { CascadeRouting, RoundJudging } from "./enqueue";

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { memberships, raterQualifications, users } from "../db/schema";
+import { memberships, raterQualifications, users } from "@queryjudge/core/db/schema";
 
 export type Qualification = "qualified" | "required" | "suspended";
 

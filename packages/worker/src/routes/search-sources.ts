@@ -30,8 +30,8 @@ import {
   maskAuthConfig,
 } from "../crypto/credentials";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
-import { evalRounds, projects, searchSources } from "../db/schema";
+import type { Database } from "../db/client";
+import { evalRounds, projects, searchSources } from "@queryjudge/core/db/schema";
 import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
@@ -39,7 +39,7 @@ import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
 import type { CoreConfig } from "../runtime/services";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type SearchSource = typeof searchSources.$inferSelect;
 
 // ---------------------------------------------------------------------------

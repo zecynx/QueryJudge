@@ -1,7 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
-import { goldLabels, projects, queries } from "../db/schema";
+import { goldLabels, projects, queries } from "@queryjudge/core/db/schema";
 import { buildProjectExport, exportLimits } from "../export/project-export";
 import { buildTar } from "../export/tar";
 import { requireAuth, requireRole } from "../middleware/auth";

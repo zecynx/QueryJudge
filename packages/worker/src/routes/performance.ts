@@ -11,7 +11,7 @@ import {
   projects,
   queries,
   users,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   computePerformance,
   type PerformanceReport,

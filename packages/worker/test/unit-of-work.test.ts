@@ -4,8 +4,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { unitOfWork } from "../src/db/unit-of-work";
-import { tenants } from "../src/db/schema";
+import { tenants } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 
 declare global {
@@ -28,7 +27,7 @@ describe("unitOfWork", () => {
   it("returns one change count per statement", async () => {
     const db = createDb(env as unknown as Env);
     const id = crypto.randomUUID();
-    const results = await unitOfWork(db, (tx) => [
+    const results = await db.unitOfWork((tx) => [
       tx.insert(tenants).values({ id, name: "a" }),
       tx.insert(tenants).values({ id: crypto.randomUUID(), name: "b" }),
     ]);
@@ -39,7 +38,7 @@ describe("unitOfWork", () => {
     const db = createDb(env as unknown as Env);
     const id = crypto.randomUUID();
     await expect(
-      unitOfWork(db, (tx) => [
+      db.unitOfWork((tx) => [
         tx.insert(tenants).values({ id, name: "first" }),
         tx.insert(tenants).values({ id, name: "duplicate" }),
       ]),

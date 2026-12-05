@@ -1,6 +1,6 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { assignments, evalRounds, pairs, projects } from "../db/schema";
+import { assignments, evalRounds, pairs, projects } from "@queryjudge/core/db/schema";
 import { parseRoundJudging } from "../llm/enqueue";
 import { runResample } from "./resample-core";
 

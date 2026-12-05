@@ -4,7 +4,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { tenants } from "../src/db/schema";
+import { tenants } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 
 declare global {

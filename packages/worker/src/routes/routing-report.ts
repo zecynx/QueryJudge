@@ -1,19 +1,19 @@
 import { and, count, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   judgments,
   llmCascadeRoutings,
   pairs,
   projects,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseRoundJudging } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Round = typeof evalRounds.$inferSelect;
 type RoutingTrigger = "confidence" | "slice" | "audit";
 

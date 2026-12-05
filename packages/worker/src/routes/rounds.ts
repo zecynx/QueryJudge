@@ -3,8 +3,7 @@ import { and, asc, count, eq, exists, inArray, isNull, lt, or, sql } from "drizz
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database, DrizzleDb } from "../db/client";
 import {
   evalRounds,
   fetchJobs,
@@ -18,7 +17,7 @@ import {
   querySetMembers,
   querySets,
   searchSources,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { DEMO_ROUND_QUERY_CAP, isDemoMode } from "../demo/gate";
 import { queryHash } from "../judging/fingerprint";
 import { finalizeRoundIfComplete } from "../judging/fetch-consumer";
@@ -42,7 +41,7 @@ import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 const MAX_CONTENT_BYTES = 5 * 1024 * 1024;
 const MAX_SAMPLES = 20;
@@ -1037,7 +1036,7 @@ const HUMAN_PAIR_VOTES = sql`(SELECT COUNT(*) FROM "judgments" WHERE "judgments"
 /** Conditions are repeated inside each write, not trusted from the initial
  * candidate read: a newly arrived second vote or a disappeared failed job
  * makes both the demotion and its job deletion no-ops. */
-function fallbackPairConditions(db: Db, roundId: string, pairId?: string) {
+function fallbackPairConditions(db: DrizzleDb, roundId: string, pairId?: string) {
   return [
     ...(pairId === undefined ? [] : [eq(pairs.id, pairId)]),
     eq(pairs.roundId, roundId),
@@ -1087,7 +1086,7 @@ app.post(
       .where(and(...fallbackPairConditions(db, roundId)));
     let demoted = 0;
     for (const candidate of candidates) {
-      const [updated] = await unitOfWork(db, (tx) => [
+      const [updated] = await db.unitOfWork((tx) => [
         tx
           .update(pairs)
           .set({

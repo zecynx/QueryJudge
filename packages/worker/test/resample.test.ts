@@ -22,7 +22,7 @@ import {
   tenants,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { parseQcConfig } from "../src/judging/breaker";
 import { syncRoundStatus } from "../src/judging/round-status";

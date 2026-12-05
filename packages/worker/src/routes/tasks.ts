@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray, ne, notExists, sql } from "drizzle-or
 import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "../validation";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import { claimAssignmentSlot } from "../db/dialect";
 import {
   assignments,
@@ -14,7 +14,7 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { parseQcConfig } from "../judging/breaker";
@@ -26,7 +26,7 @@ import {
 } from "../judging/qualification";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 /** Bounded retry: a racing writer can fill a candidate pair between our
  * selection and the conditional INSERT in claimAssignmentSlot, in which case

@@ -1,7 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import type { Context, Env as HonoEnv } from "hono";
 import type { SessionData } from "../auth/session";
-import type { DrizzleDb } from "../db/client";
+import type { Database } from "../db/client";
 import type { Services } from "./services";
 
 export interface AuthVariables {
@@ -30,7 +30,7 @@ export function services<E extends ServicesEnv>(c: Context<E>): Services {
   return value;
 }
 
-export function dbFor<E extends ServicesEnv>(c: Context<E>): DrizzleDb {
+export function dbFor<E extends ServicesEnv>(c: Context<E>): Database {
   return services(c).db;
 }
 

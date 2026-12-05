@@ -1,4 +1,4 @@
-import type { DrizzleDb } from "../db/client";
+import type { Database } from "../db/client";
 import type { FetchMessageBody } from "../judging/fetch-consumer";
 import type { LlmMessageBody } from "../llm/annotate-consumer";
 
@@ -34,7 +34,7 @@ export interface WorkersAiRunner {
 }
 
 export interface Services {
-  db: DrizzleDb; // P1 still the DrizzleD1Database alias; P2/P3 make it dialect-neutral
+  db: Database; // dialect-neutral database port (unitOfWork/runSql/allSql)
   sessions: SessionStore;
   passwords: PasswordHasher;
   config: CoreConfig;

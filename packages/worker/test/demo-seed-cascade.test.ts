@@ -12,7 +12,7 @@ import {
   llmJobs,
   pairs,
   queries,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_LLM_CONFIG_ID,

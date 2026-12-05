@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   goldLabels,
@@ -10,7 +10,7 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseLevels, validateGrade } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -18,7 +18,7 @@ import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Project = typeof projects.$inferSelect;
 type GoldenTask = typeof goldenTasks.$inferSelect;
 type Snapshot = typeof productSnapshots.$inferSelect;

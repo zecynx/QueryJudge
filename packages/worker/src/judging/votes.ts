@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { DrizzleDb } from "../db/client";
-import { evalRounds, judgments, llmCascadeRoutings, pairs } from "../db/schema";
+import type { Database } from "../db/client";
+import { evalRounds, judgments, llmCascadeRoutings, pairs } from "@queryjudge/core/db/schema";
 import { parseRoundJudging } from "../llm/enqueue";
 import { finalizePair } from "./finalize";
 
@@ -18,7 +18,7 @@ export type PairVoteResolution = "waiting" | "agreed" | "to_arbitration";
  * Other non-rating pairs remain waiting; replaying cannot arbitrate them again.
  */
 export async function resolvePairVotes(
-  db: DrizzleDb,
+  db: Database,
   pairId: string,
 ): Promise<PairVoteResolution> {
   const pairRows = await db

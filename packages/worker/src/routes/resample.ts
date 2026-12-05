@@ -1,13 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
-import { evalRounds, projects } from "../db/schema";
+import type { Database } from "../db/client";
+import { evalRounds, projects } from "@queryjudge/core/db/schema";
 import { runResample } from "../judging/resample-core";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Round = typeof evalRounds.$inferSelect;
 
 const app = new Hono<TenantAppEnv>();

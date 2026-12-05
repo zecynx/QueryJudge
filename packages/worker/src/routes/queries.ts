@@ -2,8 +2,8 @@ import { zValidator } from "../validation";
 import { and, asc, count, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { createDb } from "../db/client";
-import { projects, queries } from "../db/schema";
+import type { Database } from "../db/client";
+import { projects, queries } from "@queryjudge/core/db/schema";
 import { queryHash } from "../judging/fingerprint";
 import { normalizeQueryRow, parseDelimited } from "../judging/parse";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -46,7 +46,7 @@ app.use("*", requireAuth, tenantScope);
 /** Confirms the project belongs to the caller's tenant; cross-tenant ids
  * are indistinguishable from missing rows (404), matching projects.ts. */
 async function findOwningProject(
-  db: ReturnType<typeof createDb>,
+  db: Database,
   id: string,
   tenantId: string,
 ): Promise<boolean> {

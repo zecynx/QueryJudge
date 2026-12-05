@@ -14,7 +14,7 @@ import {
   raterQualifications,
   resampleRecords,
   users,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   collectLlmOverturnedSubjects,
   latestArbitrationVerdicts,

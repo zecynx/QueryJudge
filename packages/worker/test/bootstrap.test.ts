@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../src/db/client";
-import { memberships, tenants, users } from "../src/db/schema";
+import { memberships, tenants, users } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 

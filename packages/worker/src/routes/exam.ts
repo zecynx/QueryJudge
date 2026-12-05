@@ -1,6 +1,6 @@
 import { and, count, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import { claimAssignmentSubmission } from "../db/dialect";
 import {
   assignments,
@@ -10,7 +10,7 @@ import {
   projects,
   queries,
   raterQualifications,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseLevels, validateGrade } from "../judging/grading";
 import { jsonColumn } from "../judging/json";
 import { parseExamConfig } from "../judging/qualification";
@@ -18,7 +18,7 @@ import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Project = typeof projects.$inferSelect;
 type Assignment = typeof assignments.$inferSelect;
 type Snapshot = typeof productSnapshots.$inferSelect;

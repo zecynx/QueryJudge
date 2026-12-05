@@ -4,7 +4,7 @@ import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { and, eq, inArray } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { createDb, type Database } from "../src/db/client";
 import {
   evalRounds,
   goldLabels,
@@ -17,7 +17,7 @@ import {
   tenants,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { finalizePair } from "../src/judging/finalize";
 import { productFingerprint, queryHash } from "../src/judging/fingerprint";
@@ -67,7 +67,7 @@ interface QueueItem {
   changed_fields: string[];
 }
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let queryId = "";

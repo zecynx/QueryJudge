@@ -1,8 +1,7 @@
 import { eq, inArray, or } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { SEARCH_SOURCE_PRESETS } from "../connector/presets";
-import type { DrizzleDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database, DrizzleDb } from "../db/client";
 import {
   apiTokens,
   arbitrations,
@@ -32,7 +31,7 @@ import {
   setupState,
   tenants,
   users,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { queryHash } from "../judging/fingerprint";
 import { drawSample, type LibraryQuery, type SamplingSpec } from "../judging/sampling";
 import type { PasswordHasher } from "../runtime/services";
@@ -57,13 +56,13 @@ const BATCH_SIZE = 50;
 export type StatementBuilder = (tx: DrizzleDb) => BatchItem<"sqlite">;
 
 export async function batchInChunks(
-  db: DrizzleDb,
+  db: Database,
   build: () => readonly StatementBuilder[],
 ): Promise<void> {
   const builders = build();
   for (let i = 0; i < builders.length; i += BATCH_SIZE) {
     const chunk = builders.slice(i, i + BATCH_SIZE);
-    await unitOfWork(db, (tx) => chunk.map((build) => build(tx)));
+    await db.unitOfWork((tx) => chunk.map((build) => build(tx)));
   }
 }
 
@@ -75,8 +74,8 @@ export async function batchInChunks(
  * statement under D1's bound-parameter limit. setup_state is deliberately
  * kept so public registration stays closed across the whole reseed.
  */
-export async function wipeDemoTenant(db: DrizzleDb): Promise<void> {
-  await unitOfWork(db, (tx) => {
+export async function wipeDemoTenant(db: Database): Promise<void> {
+  await db.unitOfWork((tx) => {
     const projectIds = tx
       .select({ id: projects.id })
       .from(projects)
@@ -164,7 +163,7 @@ const NO_LOGIN_HASH = "demo-no-login";
  * data is layered on by seed-rounds.ts.
  */
 export async function seedDemoBase(
-  db: DrizzleDb,
+  db: Database,
   passwords: PasswordHasher,
 ): Promise<void> {
   await wipeDemoTenant(db);

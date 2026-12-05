@@ -1,5 +1,5 @@
 import type { DrizzleDb } from "../db/client";
-import { auditLogs } from "../db/schema";
+import { auditLogs } from "@queryjudge/core/db/schema";
 
 export interface AuditEntry {
   tenantId: string;

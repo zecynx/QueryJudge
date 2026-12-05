@@ -18,7 +18,7 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { evalRounds, llmConfigs, llmJobs, pairs } from "../db/schema";
+import { evalRounds, llmConfigs, llmJobs, pairs } from "@queryjudge/core/db/schema";
 import type { JobQueue } from "../runtime/services";
 import type { LlmMessageBody } from "./annotate-consumer";
 

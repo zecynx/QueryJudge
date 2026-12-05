@@ -4,7 +4,7 @@ import { SELF, applyD1Migrations, env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { createDb, type Database } from "../src/db/client";
 import {
   evalRounds,
   goldenTasks,
@@ -16,7 +16,7 @@ import {
   tenants,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { finalizePair } from "../src/judging/finalize";
 
@@ -34,7 +34,7 @@ declare global {
 
 const BASE = "http://example.com";
 
-let db: DrizzleDb;
+let db: Database;
 let projectId = "";
 let project2Id = "";
 let queryId = ""; // project 1: "咖啡机"

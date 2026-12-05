@@ -12,7 +12,7 @@ import {
   querySets,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 
 declare global {

@@ -4,9 +4,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { generateApiToken, hashApiToken } from "../auth/api-token";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import { insertApiTokenWithinLimit } from "../db/dialect";
-import { apiTokens, memberships, users } from "../db/schema";
+import { apiTokens, memberships, users } from "@queryjudge/core/db/schema";
 import { requireAuth, requireSession } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -23,7 +23,7 @@ const tokens = new Hono<TenantAppEnv>();
 tokens.use("*", requireAuth, requireSession, tenantScope);
 
 async function isTenantAdmin(
-  db: ReturnType<typeof createDb>,
+  db: Database,
   userId: string,
   tenantId: string,
 ): Promise<boolean> {

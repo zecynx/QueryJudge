@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
-import { apiTokens, evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "../src/db/schema";
+import { apiTokens, evalRounds, llmCascadeRoutings, memberships, pairs, productSnapshots, queries, querySetMembers, querySets, raterQualifications, searchSources, users } from "@queryjudge/core/db/schema";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_PROJECT_ID,

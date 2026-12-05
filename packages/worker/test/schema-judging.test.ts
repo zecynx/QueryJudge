@@ -26,7 +26,7 @@ import {
   searchSources,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import { syncRoundStatus } from "../src/judging/round-status";
 import type { Env } from "../src/env";
 

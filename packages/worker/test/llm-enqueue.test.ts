@@ -18,7 +18,7 @@ import {
   searchSources,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { setConsumerFetchImpl } from "../src/judging/fetch-consumer";
 import { productFingerprint, queryHash } from "../src/judging/fingerprint";

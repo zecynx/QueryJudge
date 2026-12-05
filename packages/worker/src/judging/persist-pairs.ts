@@ -19,11 +19,11 @@
 
 import { eq } from "drizzle-orm";
 import type { FetchedProduct } from "../connector/rest";
-import type { createDb } from "../db/client";
-import { pairs, productSnapshots } from "../db/schema";
+import type { Database } from "../db/client";
+import { pairs, productSnapshots } from "@queryjudge/core/db/schema";
 import { productFingerprint } from "./fingerprint";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 interface RoundRef {
   id: string;

@@ -1,6 +1,6 @@
 import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { auditLogs, projects } from "../db/schema";
+import { auditLogs, projects } from "@queryjudge/core/db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";

@@ -21,7 +21,7 @@ import {
   tenants,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { getQualification } from "../src/judging/qualification";
 

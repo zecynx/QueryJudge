@@ -35,21 +35,21 @@ import {
   decryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
-import type { DrizzleDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   fetchJobs,
   projects,
   queries,
   searchSources,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import type { LlmMessageBody } from "../llm/annotate-consumer";
 import { enqueueLlmJobs, parseRoundJudging } from "../llm/enqueue";
 import type { JobQueue, Services } from "../runtime/services";
 import { persistQueryResults } from "./persist-pairs";
 import { detectReuse } from "./reuse";
 
-type Db = DrizzleDb;
+type Db = Database;
 
 /** Schema-level retry policy (see fetch_jobs in db/schema-judging.ts): a job
  *  whose attempts reach the cap is permanently failed — the consumer refuses

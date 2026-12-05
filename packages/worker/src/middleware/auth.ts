@@ -12,7 +12,7 @@ import {
   memberships,
   users,
   type MembershipRole,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { dbFor, services, type AppEnv } from "../runtime/context";
 
 export type { AppEnv } from "../runtime/context";

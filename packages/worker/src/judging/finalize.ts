@@ -1,7 +1,6 @@
 import { and, eq, ne } from "drizzle-orm";
-import type { DrizzleDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
-import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
+import type { Database } from "../db/client";
+import { evalRounds, goldLabels, pairs, productSnapshots } from "@queryjudge/core/db/schema";
 
 /**
  * Finalizes a pair: marks it `finalized` and writes the verdict to
@@ -35,7 +34,7 @@ import { evalRounds, goldLabels, pairs, productSnapshots } from "../db/schema";
  * `gold_labels.updated_at` has no automatic refresh and is set explicitly.
  */
 export async function finalizePair(
-  db: DrizzleDb,
+  db: Database,
   pairId: string,
   grade: number,
   source: "human" | "arbitration" | "human_llm" | "llm",
@@ -152,7 +151,7 @@ export async function finalizePair(
     };
     if (previous) {
       const previousId = previous.id;
-      await unitOfWork(db, (tx) => [
+      await db.unitOfWork((tx) => [
         tx
           .update(goldLabels)
           .set({ active: 0, supersededBy: goldLabelId, updatedAt: now })
@@ -160,7 +159,7 @@ export async function finalizePair(
         tx.insert(goldLabels).values(insertLabel),
       ]);
     } else {
-      await unitOfWork(db, (tx) => [tx.insert(goldLabels).values(insertLabel)]);
+      await db.unitOfWork((tx) => [tx.insert(goldLabels).values(insertLabel)]);
     }
     return { goldLabelId, alreadyFinalized: false };
   } catch (error) {

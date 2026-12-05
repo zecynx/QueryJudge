@@ -7,7 +7,7 @@ import {
   judgments,
   pairs,
   projects,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 
 /** Hours after which an unanswered pair assignment is reclaimed (M8). */
 export const ASSIGNMENT_TTL_HOURS = 24;

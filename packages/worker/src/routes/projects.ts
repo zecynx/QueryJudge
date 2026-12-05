@@ -3,8 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import { memberships, projects } from "../db/schema";
-import { unitOfWork } from "../db/unit-of-work";
+import { memberships, projects } from "@queryjudge/core/db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -150,7 +149,7 @@ app.delete("/:id", requireRole("tenant_admin", "project_manager"), demoGuard, as
     return c.json({ error: "not_found" }, 404);
   }
 
-  await unitOfWork(db, (tx) => [
+  await db.unitOfWork((tx) => [
     tx.delete(memberships).where(
       and(eq(memberships.projectId, id), eq(memberships.tenantId, tenantId)),
     ),

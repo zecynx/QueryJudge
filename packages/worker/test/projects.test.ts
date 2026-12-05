@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import { createDb } from "../src/db/client";
-import { memberships, projects, tenants, users, type MembershipRole } from "../src/db/schema";
+import { memberships, projects, tenants, users, type MembershipRole } from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 
 declare global {

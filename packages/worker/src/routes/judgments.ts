@@ -1,9 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import { claimAssignmentSubmission } from "../db/dialect";
-import { unitOfWork } from "../db/unit-of-work";
 import {
   arbitrations,
   assignments,
@@ -16,7 +15,7 @@ import {
   projects,
   raterQualifications,
   resampleRecords,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { checkBreaker, parseQcConfig } from "../judging/breaker";
 import { parseLevels, reasonRequired, validateGrade } from "../judging/grading";
 import { syncRoundStatus } from "../judging/round-status";
@@ -25,7 +24,7 @@ import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 const app = new Hono<TenantAppEnv>();
 
@@ -343,7 +342,7 @@ async function submitResample(
   // resample_records row together), and we answer the established duplicate
   // 409 instead of committing a second judgment/record or a bare 500.
   try {
-    await unitOfWork(db, (tx) => {
+    await db.unitOfWork((tx) => {
       const judgmentWrite = tx.insert(judgments).values({
         id: crypto.randomUUID(),
         pairId: ctx.pairId,

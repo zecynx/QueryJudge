@@ -50,7 +50,7 @@ import {
   decryptCredential,
   loadCredentialKey,
 } from "../crypto/credentials";
-import type { DrizzleDb } from "../db/client";
+import type { Database } from "../db/client";
 import { insertLlmVoteIfEligible } from "../db/dialect";
 import {
   evalRounds,
@@ -63,7 +63,7 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseLevels } from "../judging/grading";
 import { weightedCohensKappa } from "../judging/kappa";
 import { syncRoundStatus } from "../judging/round-status";
@@ -83,7 +83,7 @@ import {
 import { buildAnnotateVars, renderPrompt } from "./prompt";
 import { routeCascadePrimaryVote } from "./routing";
 
-type Db = DrizzleDb;
+type Db = Database;
 
 interface PairAnnotationResult {
   grade: number;

@@ -1,13 +1,12 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { DrizzleDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   goldLabels,
   judgments,
   pairs,
   productSnapshots,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 
 export interface ReuseReport {
   reused: number;
@@ -48,7 +47,7 @@ const INSERT_CHUNK_SIZE = 9;
  * without its judgment.
  */
 export async function detectReuse(
-  db: DrizzleDb,
+  db: Database,
   roundId: string,
 ): Promise<ReuseReport> {
   const rounds = await db
@@ -128,7 +127,7 @@ export async function detectReuse(
 
   for (let i = 0; i < toReuse.length; i += INSERT_CHUNK_SIZE) {
     const chunk = toReuse.slice(i, i + INSERT_CHUNK_SIZE);
-    const results = await unitOfWork(db, (tx) =>
+    const results = await db.unitOfWork((tx) =>
       chunk.flatMap((r) => [
         // Both statements run in one D1 batch. The conditional INSERT and the
         // guarded UPDATE observe the same pre-transition state, so only the
@@ -162,7 +161,7 @@ export async function detectReuse(
 
   for (let i = 0; i < toInvalidate.length; i += INSERT_CHUNK_SIZE) {
     const chunk = toInvalidate.slice(i, i + INSERT_CHUNK_SIZE);
-    const results = await unitOfWork(db, (tx) =>
+    const results = await db.unitOfWork((tx) =>
       chunk.map((r) =>
         tx
           .update(pairs)

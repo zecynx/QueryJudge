@@ -5,7 +5,7 @@ import {
   assignments,
   llmCascadeRoutings,
   pairs,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseQcConfig } from "./breaker";
 import { listDispatchEligibleUserIds } from "./qualification";
 

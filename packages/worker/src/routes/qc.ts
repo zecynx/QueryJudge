@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   assignments,
   auditLogs,
@@ -13,7 +13,7 @@ import {
   projects,
   raterQualifications,
   users,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   breakerTriggerAt,
   parseQcConfig,
@@ -25,7 +25,7 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Round = typeof evalRounds.$inferSelect;
 
 const app = new Hono<TenantAppEnv>();

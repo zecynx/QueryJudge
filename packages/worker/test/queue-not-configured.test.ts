@@ -25,7 +25,7 @@ import {
   searchSources,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 import { queryHash } from "../src/judging/fingerprint";

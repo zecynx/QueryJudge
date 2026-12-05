@@ -4,8 +4,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { createSession, destroySession } from "../auth/session";
-import { memberships, setupState, tenants, users } from "../db/schema";
-import { unitOfWork } from "../db/unit-of-work";
+import { memberships, setupState, tenants, users } from "@queryjudge/core/db/schema";
 import {
   SESSION_COOKIE,
   clearedSessionCookie,
@@ -44,7 +43,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const passwordHash = await services(c).passwords.hash(password);
 
   try {
-    await unitOfWork(db, (tx) => [
+    await db.unitOfWork((tx) => [
       tx.insert(setupState).values({ id: "bootstrap" }),
       tx.insert(tenants).values({ id: tenantId, name: `${name} 的团队` }),
       tx.insert(users).values({

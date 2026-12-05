@@ -20,7 +20,7 @@ import {
   queries,
   resampleRecords,
   searchSources,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 
 /**
  * Full-project export (M8, §1 anti-goal #1, §8): every row the project owns,

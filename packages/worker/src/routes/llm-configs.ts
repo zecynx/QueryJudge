@@ -26,7 +26,7 @@ import {
   loadCredentialKey,
 } from "../crypto/credentials";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   goldenTasks,
@@ -36,7 +36,7 @@ import {
   llmConfigs,
   llmJobs,
   projects,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { parseLevels } from "../judging/grading";
 import {
   annotateWithOpenAI,
@@ -54,7 +54,7 @@ import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
 import type { CoreConfig } from "../runtime/services";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type LlmConfig = typeof llmConfigs.$inferSelect;
 type OwningProject = { id: string; gradingConfig: string };
 

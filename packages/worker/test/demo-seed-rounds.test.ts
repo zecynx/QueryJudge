@@ -15,7 +15,7 @@ import {
   llmConfigs,
   pairs,
   productSnapshots,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import { DEMO_ADMIN_USER_ID, DEMO_RATER_IDS, DEMO_RATER_USER_ID } from "../src/demo/constants";
 import { seedDemoData } from "../src/demo/seed";
 import type { Env } from "../src/env";

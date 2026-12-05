@@ -1,6 +1,6 @@
 import { and, eq, ne } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { judgments, pairs } from "../db/schema";
+import { judgments, pairs } from "@queryjudge/core/db/schema";
 
 /**
  * Round-level relevance metrics (M5).

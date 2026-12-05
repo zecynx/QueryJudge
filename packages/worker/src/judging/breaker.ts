@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { DrizzleDb } from "../db/client";
-import { goldenResults, goldenTasks } from "../db/schema";
+import { goldenResults, goldenTasks } from "@queryjudge/core/db/schema";
 
 /**
  * Circuit breaker over a rater's in-task golden answers (M4), plus the

@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm";
 import { Hono } from "hono";
-import { setupState } from "../db/schema";
+import { setupState } from "@queryjudge/core/db/schema";
 import arbitrationRoutes from "../routes/arbitration";
 import auditRoutes from "../routes/audit";
 import authRoutes from "../routes/auth";

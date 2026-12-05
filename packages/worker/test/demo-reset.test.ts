@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { argon2PasswordHasher } from "../src/adapters/cloudflare/passwords";
 import { createDb } from "../src/db/client";
-import { assignments, evalRounds, goldLabels, goldenTasks, judgments, pairs, projects, queries, querySetMembers, querySets, users } from "../src/db/schema";
+import { assignments, evalRounds, goldLabels, goldenTasks, judgments, pairs, projects, queries, querySetMembers, querySets, users } from "@queryjudge/core/db/schema";
 import { DEMO_ADMIN_USER_ID, DEMO_PROJECT_ID, DEMO_RATER_USER_ID, DEMO_TENANT_ID } from "../src/demo/constants";
 import { seedDemoBase, wipeDemoTenant } from "../src/demo/seed-base";
 import type { Env } from "../src/env";

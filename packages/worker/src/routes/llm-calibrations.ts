@@ -15,7 +15,7 @@
 
 import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
+import type { Database } from "../db/client";
 import {
   goldenTasks,
   llmCalibrationItems,
@@ -24,14 +24,14 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import { perGradeAccuracy } from "../llm/calibration-metrics";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 type Run = typeof llmCalibrationRuns.$inferSelect;
 
 // inArray bind cap (plus the project/status binds), same arithmetic as

@@ -8,7 +8,7 @@ import {
   llmConfigs,
   projects,
   tenants,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import type { CascadeRouting } from "../src/llm/enqueue";
 import {

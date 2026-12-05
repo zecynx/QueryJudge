@@ -3,7 +3,7 @@ import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { createDb, type DrizzleDb } from "../src/db/client";
+import { createDb, type Database } from "../src/db/client";
 import {
   assignments,
   evalRounds,
@@ -17,7 +17,7 @@ import {
   queries,
   tenants,
   users,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { resolvePairVotes } from "../src/judging/votes";
 
@@ -33,7 +33,7 @@ declare global {
   }
 }
 
-let db: DrizzleDb;
+let db: Database;
 let tenantId = "";
 let projectId = "";
 let queryId = "";

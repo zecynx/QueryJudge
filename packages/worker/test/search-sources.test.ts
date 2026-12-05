@@ -19,7 +19,7 @@ import {
   tenants,
   users,
   type MembershipRole,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import type { Env } from "../src/env";
 import { setSearchFetchImpl } from "../src/routes/search-sources";
 

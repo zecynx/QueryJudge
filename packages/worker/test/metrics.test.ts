@@ -11,7 +11,7 @@ import {
   projects,
   queries,
   tenants,
-} from "../src/db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   computeMetrics,
   dcg,

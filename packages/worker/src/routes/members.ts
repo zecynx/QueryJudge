@@ -5,8 +5,7 @@ import { z } from "zod";
 import { generateToken } from "../auth/crypto";
 import { auditLog } from "../audit/log";
 import { disableMemberWithAdminGuard } from "../db/dialect";
-import { memberships, projects, users } from "../db/schema";
-import { unitOfWork } from "../db/unit-of-work";
+import { memberships, projects, users } from "@queryjudge/core/db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor, services } from "../runtime/context";
@@ -139,7 +138,7 @@ members.post(
     const userId = crypto.randomUUID();
 
     try {
-      await unitOfWork(db, (tx) => [
+      await db.unitOfWork((tx) => [
         tx.insert(users).values({
           id: userId,
           tenantId,

@@ -1,8 +1,7 @@
 import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database } from "../db/client";
 import {
   arbitrations,
   evalRounds,
@@ -12,7 +11,7 @@ import {
   productSnapshots,
   projects,
   queries,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import { checkLlmBreaker, parseQcConfig } from "../judging/breaker";
 import { finalizePair } from "../judging/finalize";
 import { parseLevels, validateGrade } from "../judging/grading";
@@ -22,7 +21,7 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { dbFor } from "../runtime/context";
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 const ARBITRATOR_ROLES = ["arbitrator", "tenant_admin", "project_manager"] as const;
 
@@ -282,7 +281,7 @@ app.post(
 
     const arbitrationId = crypto.randomUUID();
     try {
-      await unitOfWork(db, (tx) => [
+      await db.unitOfWork((tx) => [
         tx.insert(arbitrations).values({
           id: arbitrationId,
           pairId,

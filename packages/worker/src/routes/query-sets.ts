@@ -3,8 +3,7 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
-import { unitOfWork } from "../db/unit-of-work";
+import type { Database } from "../db/client";
 import {
   evalRounds,
   projects,
@@ -12,7 +11,7 @@ import {
   querySetMembers,
   querySets,
   type QuerySet,
-} from "../db/schema";
+} from "@queryjudge/core/db/schema";
 import {
   drawSample,
   SamplingError,
@@ -84,7 +83,7 @@ import { dbFor } from "../runtime/context";
 // keeps the API spelling (design §5.3). The preview response passes
 // DrawStats through untranslated.
 
-type Db = ReturnType<typeof createDb>;
+type Db = Database;
 
 /** Hard cap on the members one set may hold (random/pps size and the
  * stratified quota total alike). */
@@ -443,7 +442,7 @@ app.post(
     const statementCount = memberChunks.length + 1;
     for (let i = 0; i < statementCount; i += BATCH_STATEMENT_LIMIT) {
       const end = Math.min(i + BATCH_STATEMENT_LIMIT, statementCount);
-      await unitOfWork(db, (tx) => {
+      await db.unitOfWork((tx) => {
         const statements: BatchItem<"sqlite">[] = [];
         for (let k = i; k < end; k++) {
           statements.push(
