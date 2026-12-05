@@ -19,4 +19,9 @@ describe("node password hasher", () => {
     await expect(hasher.verify(hash, "s3cret-password")).resolves.toBe(true);
     await expect(hasher.verify(hash, "s3cret-passwerd")).resolves.toBe(false);
   });
+
+  it("propagates verification errors like the Cloudflare adapter", async () => {
+    const hasher = createPasswordHasher();
+    await expect(hasher.verify("not-an-argon2-hash", "demo2026")).rejects.toThrow(/Invalid hash/);
+  });
 });

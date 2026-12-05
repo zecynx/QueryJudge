@@ -44,12 +44,7 @@ export function createPasswordHasher(): PasswordHasher {
 
     async verify(hash, password) {
       await init();
-      try {
-        return await argon2WasmEdge.argon2Verify({ hash, password });
-      } catch {
-        // An encoded hash we cannot parse is simply not a match.
-        return false;
-      }
+      return argon2WasmEdge.argon2Verify({ hash, password });
     },
   };
 }

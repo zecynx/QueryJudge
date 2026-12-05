@@ -28,6 +28,15 @@ describe("sqlite session store", () => {
     expect(raw.prepare("select count(*) as n from sessions").get()).toEqual({ n: 0 });
   });
 
+  it("defaults missing expirationTtl to seven days", async () => {
+    const store = createSessionStore(raw, { now: () => now });
+    await store.put("sess:d", "v");
+    now += 6 * 24 * 60 * 60 * 1000;
+    expect(await store.get("sess:d")).toBe("v");
+    now += 2 * 24 * 60 * 60 * 1000;
+    expect(await store.get("sess:d")).toBeNull();
+  });
+
   it("deletes values", async () => {
     const store = createSessionStore(raw, { now: () => now });
     await store.put("sess:c", "v", { expirationTtl: 60 });
