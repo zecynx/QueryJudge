@@ -226,6 +226,24 @@ describe("query library and query sets dark shell", () => {
     );
   });
 
+  it("offers 抽样建集 on the query sets page and opens the wizard", async () => {
+    mockApi();
+    const el = await mountPage(QuerySetsPage);
+
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain("抽样建集"),
+    );
+    const create = [...el.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.trim() === "抽样建集",
+    );
+    expect(create).not.toBeUndefined();
+    create!.click();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector(".app-dialog")).not.toBeNull(),
+    );
+  });
+
   it("mounts the query set wizard with its five steps", async () => {
     mockApi();
     await mountPage(QuerySetWizardDialog, { modelValue: true, projectId: "p1" });

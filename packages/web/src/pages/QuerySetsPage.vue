@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import {
   AppButton,
   AppPagination,
@@ -54,6 +55,7 @@ const sets = ref<QuerySetRow[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const deletingId = ref<string | null>(null);
+const wizardVisible = ref(false);
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
@@ -297,7 +299,13 @@ onMounted(load);
   <div class="query-sets-page">
     <!-- List view -->
     <template v-if="!detailId">
-      <PageHeader :title="t('page.querySets.title')" :subtitle="t('page.querySets.subtitle')" />
+      <PageHeader :title="t('page.querySets.title')" :subtitle="t('page.querySets.subtitle')">
+        <template #actions>
+          <AppButton variant="primary" size="sm" @click="wizardVisible = true">
+            {{ t("page.querySets.create") }}
+          </AppButton>
+        </template>
+      </PageHeader>
 
       <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
@@ -403,6 +411,12 @@ onMounted(load);
         />
       </section>
     </template>
+
+    <QuerySetWizardDialog
+      v-model="wizardVisible"
+      :project-id="projectId"
+      @created="load"
+    />
   </div>
 </template>
 
