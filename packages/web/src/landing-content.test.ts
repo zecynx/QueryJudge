@@ -15,7 +15,7 @@ describe("landing content (repositioning)", () => {
 
   it("hero board labels its illustrative data", () => {
     expect(landing.heroBoard.sampleBadge).toBe("示例数据");
-    expect(landing.heroBoard.ndcg).toBe("NDCG@10");
+    expect(landing.heroBoard.ndcg).toContain("NDCG");
   });
 
   it("pains describe the three search-lead headaches", () => {

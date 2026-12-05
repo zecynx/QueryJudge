@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
-import HeroCascade from "../components/landing/HeroCascade.vue";
+import HeroBoard from "../components/landing/HeroBoard.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
 import { resolveLandingCta } from "../landing-cta";
@@ -249,7 +249,7 @@ async function enterAs(role: DemoRole): Promise<void> {
             {{ t("page.landing.heroDemoNote") }}
           </p>
         </div>
-        <HeroCascade class="hero-panel" />
+        <HeroBoard class="hero-panel" />
       </section>
 
       <section id="modes" class="section">
