@@ -1,4 +1,4 @@
-import { SELF, applyD1Migrations, env, createDb, servicesFor } from "./helpers";
+import { SELF, applyD1Migrations, env, createDb, servicesFor, drainQueues } from "./helpers";
 import type { DrizzleDb, Env } from "./helpers";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -182,7 +182,8 @@ beforeAll(async () => {
   env.CREDENTIAL_KEY = HEX_KEY;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await drainQueues();
   setConsumerFetchImpl(null);
 });
 

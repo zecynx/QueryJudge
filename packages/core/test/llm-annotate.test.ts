@@ -1,4 +1,4 @@
-import { SELF, applyD1Migrations, env, createDb, makeQualifiedRater, servicesFor } from "./helpers";
+import { SELF, applyD1Migrations, env, createDb, makeQualifiedRater, servicesFor, drainQueues } from "./helpers";
 import type { Database, Env } from "./helpers";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -566,7 +566,8 @@ beforeAll(async () => {
   tenantId = adminRows[0].tenantId;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await drainQueues();
   setLlmFetchImpl(null);
   env.CREDENTIAL_KEY = HEX_KEY;
   delete env.AI;

@@ -1,4 +1,4 @@
-import { SELF, applyD1Migrations, env, createDb, app } from "./helpers";
+import { SELF, applyD1Migrations, env, createDb, app, drainQueues } from "./helpers";
 import type { Env } from "./helpers";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -1085,7 +1085,8 @@ async function waitFor(
 }
 
 describe("search-source rounds (M6)", () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await drainQueues();
     setConsumerFetchImpl(null);
   });
 
@@ -1296,7 +1297,8 @@ describe("query-set rounds (Task 7)", () => {
   let memberQueryIds: string[] = [];
   let adminUserId = "";
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainQueues();
     setConsumerFetchImpl(null);
   });
 

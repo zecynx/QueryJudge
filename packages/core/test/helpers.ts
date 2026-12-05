@@ -101,6 +101,17 @@ class RecordingQueue<T> implements JobQueue<T> {
         console.error("test queue dispatch failed", error);
       });
   }
+
+  /** Awaits every batch currently scheduled, including batches appended while
+   *  an earlier one was still running. */
+  async drain(): Promise<void> {
+    let current = this.tail;
+    for (;;) {
+      await current;
+      if (current === this.tail) return;
+      current = this.tail;
+    }
+  }
 }
 
 function dispatchFetch(bodies: FetchMessageBody[]): Promise<void> {
@@ -117,15 +128,24 @@ function dispatchLlm(bodies: LlmMessageBody[]): Promise<void> {
 
 export const sessions = new MemorySessions();
 const d1 = createTestD1();
+const searchFetchQueue = new RecordingQueue<FetchMessageBody>(dispatchFetch);
+const llmAnnotateQueue = new RecordingQueue<LlmMessageBody>(dispatchLlm);
 
 export const env: Env = {
   DB: d1,
   SESSIONS: sessions,
   MASTER_KEY: "test-master-key",
-  SEARCH_FETCH: new RecordingQueue<FetchMessageBody>(dispatchFetch),
-  LLM_ANNOTATE: new RecordingQueue<LlmMessageBody>(dispatchLlm),
+  SEARCH_FETCH: searchFetchQueue,
+  LLM_ANNOTATE: llmAnnotateQueue,
   TEST_MIGRATIONS,
 };
+
+/** Awaits queued work from both default queues. Fetch dispatches may enqueue
+ *  LLM jobs, so the fetch queue drains first and the LLM queue second. */
+export async function drainQueues(): Promise<void> {
+  await searchFetchQueue.drain();
+  await llmAnnotateQueue.drain();
+}
 
 export function createDb(envLike: Pick<Env, "DB"> = env): Database {
   return createDatabase(envLike.DB);
