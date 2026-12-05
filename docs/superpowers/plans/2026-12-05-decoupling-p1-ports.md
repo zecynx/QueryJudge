@@ -699,12 +699,14 @@ git commit -m "refactor(worker): generate timestamp defaults in the application 
 **Interfaces:**
 - `AppEnv = { Bindings: Record<string, unknown>; Variables: AuthVariables & { services: Services } }`
 - `src/index.ts` 保留唯一一处 `buildServices(bindings as unknown as Env)`。
-- `check-boundary.mjs` 规则（逐文件读 `src/**/*.ts`，跳过 `src/adapters/cloudflare/**`、`src/env.ts`、`src/index.ts`）：
-  1. 禁止 `@cloudflare/` 字符串；
-  2. 禁止 `c.env.`；
-  3. 禁止 `db.batch(`（`src/db/unit-of-work.ts` 豁免）；
-  4. 禁止 `unixepoch()`：仅检查 `src/db/schema.ts`、`src/db/schema-judging.ts`、`src/db/schema-query-sets.ts`（`src/db/dialect.ts` 与存量嵌入 SQL 豁免——后者属于 Postgres 专项，见 spec §7）；
-  5. 有违规时打印 `file:line: rule` 并 `process.exit(1)`；无违规打印 `boundary check passed`。
+- `check-boundary.mjs` 规则（逐文件读 `src/**/*.ts`；`src/env.ts`、`src/index.ts` 整体跳过；`src/adapters/cloudflare/**` 仅豁免平台字面量规则）：
+  1. 禁止 `@cloudflare/`（`src/adapters/cloudflare/**` 豁免）；
+  2. 禁止 `c.env.`（`src/adapters/cloudflare/**` 豁免）；
+  3. 禁止 `db.batch(`（仅 `src/db/unit-of-work.ts` 豁免，适配器不豁免）；
+  4. 禁止 `.run(sql`（仅 `src/db/dialect.ts` 豁免，适配器不豁免）；
+  5. 禁止 `unixepoch()`：仅允许 `src/db/dialect.ts` 与两处存量嵌入 SQL（`src/judging/reuse.ts`、`src/routes/invalidations.ts`，Postgres 专项，见 spec §7）；其余任何位置新增即失败；
+  6. 有违规时打印 `file:line: rule` 并 `process.exit(1)`；无违规打印 `boundary check passed`。
+- 脚本需带 fixture 测试（`scripts/check-boundary.test.mjs`，`node --test`，无新依赖）。
 
 - [ ] **Step 1: 切换 Bindings 为中性类型**
 
@@ -712,7 +714,7 @@ git commit -m "refactor(worker): generate timestamp defaults in the application 
 
 - [ ] **Step 2: 加检查脚本并接入**
 
-创建脚本；`package.json` 增加 `"check:boundary": "node scripts/check-boundary.mjs"`；CI `.github/workflows/ci.yml` 的 `test` job 在 `pnpm -r test` 后增加一行 `- run: pnpm --filter worker check:boundary`。
+创建脚本；`package.json` 增加 `"check:boundary": "node scripts/check-boundary.mjs"` 与 `"check:boundary:test": "node --test scripts/check-boundary.test.mjs"`；CI `.github/workflows/ci.yml` 的 `test` 与 tag `deploy` job 均运行这两条命令。
 
 - [ ] **Step 3: 验证**
 
