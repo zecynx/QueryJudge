@@ -4,7 +4,6 @@ import { createMiddleware } from "hono/factory";
 import { API_TOKEN_PREFIX, hashApiToken } from "../auth/api-token";
 import {
   readSessionWithRenewal,
-  type SessionData,
   type SessionReadResult,
 } from "../auth/session";
 import { createDb, type DrizzleDb } from "../db/client";
@@ -14,21 +13,13 @@ import {
   users,
   type MembershipRole,
 } from "../db/schema";
-import type { Env } from "../env";
+import type { AppEnv } from "../runtime/context";
+
+export type { AppEnv } from "../runtime/context";
 
 export const SESSION_COOKIE = "re_session";
 export const SESSION_MAX_AGE_SECONDS = 604800;
 const API_TOKEN_USED_THROTTLE_MS = 60 * 60 * 1000;
-
-export interface AuthVariables {
-  session: SessionData;
-  authMethod: "session" | "token";
-}
-
-export type AppEnv = {
-  Bindings: Env;
-  Variables: AuthVariables;
-};
 
 export function sessionCookie(token: string): string {
   return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;

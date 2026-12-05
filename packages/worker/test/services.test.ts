@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { buildServices } from "../src/adapters/cloudflare/services";
 import type { Env } from "../src/env";
+import { createApp } from "../src/runtime/app";
 
 declare global {
   namespace Cloudflare {
@@ -38,4 +39,11 @@ describe("buildServices", () => {
     expect(await passwords.verify(hash, "correct horse battery staple")).toBe(true);
     expect(await passwords.verify(hash, "wrong")).toBe(false);
   });
+});
+
+it("createApp wires injected services into handlers", async () => {
+  const app = createApp(() => buildServices(env as unknown as Env));
+  const res = await app.request("https://example.com/api/health");
+  expect(res.status).toBe(200);
+  await expect(res.json()).resolves.toEqual({ ok: true });
 });
