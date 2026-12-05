@@ -16,11 +16,14 @@ import {
 } from "../db/schema";
 import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
 import { productFingerprint } from "../judging/fingerprint";
+import { weightedCohensKappa } from "../judging/kappa";
 import { detectReuse } from "../judging/reuse";
+import { computeEce, CONFIDENCE_GATE_MAX_ECE } from "../llm/calibration-metrics";
 import { DEFAULT_PROMPT_TEMPLATE } from "../llm/prompt";
 import {
   DEMO_ARBITRATOR_ID,
   DEMO_LLM_CONFIG_ID,
+  DEMO_LLM_CONFIG_PRO_ID,
   DEMO_PROJECT_ID,
   DEMO_RATER_IDS,
   DEMO_RATER_USER_ID,
@@ -386,46 +389,95 @@ async function seedGoldenAndLlm(db: DrizzleDb): Promise<void> {
     }),
   );
 
-  statements.push(
-    db.insert(llmConfigs).values({
-      id: DEMO_LLM_CONFIG_ID,
-      projectId: DEMO_PROJECT_ID,
-      name: "演示评分员 mini",
-      provider: "openai_compatible",
-      endpoint: "https://demo.invalid/v1",
-      model: LLM_MODEL,
-      apiKey: null,
-      enabled: 1,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-      promptVersion: 1,
-    }),
-    db.insert(llmCalibrationRuns).values({
-      id: "demo-cal-run-1",
-      projectId: DEMO_PROJECT_ID,
-      llmConfigId: DEMO_LLM_CONFIG_ID,
-      status: "done",
-      promptVersion: 1,
-      model: LLM_MODEL,
-      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-    }),
-  );
+  const calibrationPlans = [
+    {
+      config: {
+        id: DEMO_LLM_CONFIG_ID,
+        name: "演示评分员 mini",
+        model: LLM_MODEL,
+        endpoint: "https://demo.invalid/v1",
+      },
+      runId: "demo-cal-run-1",
+      itemPrefix: "demo-cal-item-mini",
+      createdAt: daysAgo(6),
+      isCorrect: (i: number) => i % 5 !== 0,
+      confidence: (i: number, correct: boolean) =>
+        correct ? 0.88 + (i % 5) * 0.01 : 0.2 + (i % 3) * 0.03,
+    },
+    {
+      config: {
+        id: DEMO_LLM_CONFIG_PRO_ID,
+        name: "演示评分员 pro",
+        model: "demo-judge-pro",
+        endpoint: "https://demo-pro.invalid/v1",
+      },
+      runId: "demo-cal-run-2",
+      itemPrefix: "demo-cal-item-pro",
+      createdAt: daysAgo(5),
+      isCorrect: (i: number) => i !== 7,
+      confidence: (i: number, correct: boolean) =>
+        correct ? 0.94 + (i % 5) * 0.01 : 0.4,
+    },
+  ] as const;
 
-  for (let i = 0; i < picked.length; i++) {
-    const expected = picked[i].grade;
-    const correct = hashInt(`cal|${i}`) % 100 < 80;
-    const llmGrade = correct ? expected : differ(expected);
+  for (const plan of calibrationPlans) {
     statements.push(
-      db.insert(llmCalibrationItems).values({
-        id: `demo-cal-item-${i + 1}`,
-        runId: "demo-cal-run-1",
+      db.insert(llmConfigs).values({
+        id: plan.config.id,
+        projectId: DEMO_PROJECT_ID,
+        name: plan.config.name,
+        provider: "openai_compatible",
+        endpoint: plan.config.endpoint,
+        model: plan.config.model,
+        apiKey: null,
+        enabled: 1,
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+        promptVersion: 1,
+      }),
+    );
+
+    const items = picked.map((label, i) => {
+      const expected = label.grade;
+      const correct = plan.isCorrect(i);
+      return {
+        id: `${plan.itemPrefix}-${i + 1}`,
+        runId: plan.runId,
         goldenTaskId: `demo-gt-${i + 1}`,
-        status: "done",
+        status: "done" as const,
         attempts: 1,
         expectedGrade: expected,
-        llmGrade,
+        llmGrade: correct ? expected : differ(expected),
         correct: correct ? 1 : 0,
-        reason: LLM_REASONS[hashInt(`cal-r|${i}`) % LLM_REASONS.length],
+        reason:
+          LLM_REASONS[
+            hashInt(`cal-r|${plan.runId}|${i}`) % LLM_REASONS.length
+          ],
+        confidence: plan.confidence(i, correct),
+      };
+    });
+    const kappa = weightedCohensKappa(
+      items.map((item) => [item.expectedGrade, item.llmGrade]),
+      3,
+    );
+    const ece = computeEce(items);
+    const confidenceGate =
+      ece === null ? null : ece <= CONFIDENCE_GATE_MAX_ECE ? 1 : 0;
+
+    statements.push(
+      db.insert(llmCalibrationRuns).values({
+        id: plan.runId,
+        projectId: DEMO_PROJECT_ID,
+        llmConfigId: plan.config.id,
+        status: "done",
+        promptVersion: 1,
+        model: plan.config.model,
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+        kappa,
+        ece,
+        confidenceGate,
+        createdAt: plan.createdAt,
       }),
+      ...items.map((item) => db.insert(llmCalibrationItems).values(item)),
     );
   }
 
