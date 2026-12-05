@@ -4,6 +4,27 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.0.0] - 2026-12-05
+
+### AI 优先 UI 重构
+
+- 全站切换为深色设计系统：近黑底、靛蓝交互、0–3 相关度热力色、Inter + IBM Plex Mono、直角；认证后应用使用 `html.dark`，公开 Landing 使用 `.dark-surface` 局部作用域
+- 新建 `packages/web/src/ui` 自有组件层（primitives + patterns），页面不再直接依赖 Element Plus；迁移守卫 `pnpm --filter web check:ui-imports` 报告 staged 清单，P0–P2 从 31 个文件缩到 13 个
+- AI 优先信息架构：项目首页改为运行台；导航重组为运行/资产/AI/设置；AI 评分员独立成组，API Token 归入 AI 分组
+- 新轮次判定默认 AI 级联：判定模式改为四张能力卡（AI 级联 / AI 双评 / AI+人 / 双人评），显示人力投入、校准状态与预计人工量
+- 轮次详情改为运行台：结论条 + KPI（AI 独立定稿 / AI 参与 / 人工参与 / 仲裁 / token 节省）+ 升级漏斗 + 概览/质量/指标/路由 Tab；状态切换自动刷新指标
+- AI 评分员改为 roster：校准结果按当前 model + prompt_version 匹配，展示准确率、weighted κ、ECE 与置信度门禁
+- 标注/仲裁统一 TaskShell：4/2/1 列评分按钮、键盘 0–3、提交后自动领题与中性「已提交」；提交前不暴露 AI 票/他人票
+- 其余页面迁移到深色 UI：查询库/查询集、黄金题库、搜索源、绩效/我的记录、成员、API Token、项目管理、登录/Setup/考试；宽表固定标识列，一次性密钥/密码暗色可读
+- Landing 重做为 AI 级联叙事：HeroCascade（全量 → 单票 → 升级 → 兜底/仲裁）、4 级模式阶梯、运行报告示例、MCP 能力说明
+- API Token 页新增「使用方法 / 安全说明」：MCP 三组 51 个工具能力、接入示例、最小权限与吊销边界
+
+### 修复
+
+- 查询集页面恢复「抽样建集」入口与 5 步向导
+- 修复 AI 评分员新建弹层因 i18n `@` 未转义导致渲染失败
+- 修复深色下白底白字、EP alert/toast 暗色填充、固定列透明、按钮文字对比度、Landing 锚点被 sticky nav 遮挡等问题
+
 ## [1.5.0] - 2026-12-04
 
 ### LLM 级联评审模式（llm_cascade）
