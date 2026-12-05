@@ -13,6 +13,12 @@ export default defineConfig(async () => {
   );
 
   return {
+    // Miniflare + real argon2 + multi-pass demo seeding can exceed Vitest's
+    // 5s default on CI runners. Match the core suite's budget.
+    test: {
+      testTimeout: 20_000,
+      hookTimeout: 30_000,
+    },
     plugins: [
       cloudflareTest({
         // wrangler.toml declares the Workers AI binding ([ai]) for deployed
