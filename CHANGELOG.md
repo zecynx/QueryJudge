@@ -4,6 +4,13 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.0.1] - 2026-12-05
+
+### 修复
+
+- 统一列表页主操作位置：查询库、绩效报表、评测轮次的创建/导入/导出按钮移到 `PageHeader` 右上角
+- `FilterBar` 移除 actions 槽，只保留筛选与计数，防止按钮位置再次漂移
+
 ## [2.0.0] - 2026-12-05
 
 ### AI 优先 UI 重构
