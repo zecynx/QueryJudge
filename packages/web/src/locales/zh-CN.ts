@@ -1058,7 +1058,7 @@ export default {
         endpointPlaceholder: "https://api.example.com/v1/chat/completions",
         endpointRequired: "请输入 Endpoint",
         modelLabel: "模型",
-        modelPlaceholder: "如 gpt-4o-mini / @cf/meta/llama-3.1-8b-instruct",
+        modelPlaceholder: "如 gpt-4o-mini / {'@'}cf/meta/llama-3.1-8b-instruct",
         modelRequired: "请输入模型",
         apiKeyLabel: "API Key",
         apiKeyPlaceholderCreate: "请输入 API Key（可留空，加密存储，不会回显）",

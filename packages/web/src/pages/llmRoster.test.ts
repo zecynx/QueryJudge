@@ -168,6 +168,17 @@ beforeEach(() => {
 });
 
 describe("AI judge roster", () => {
+  it("opens the create dialog from the roster action", async () => {
+    mockApi();
+    const el = await mountPage();
+    await vi.waitFor(() => expect(el.textContent).toContain("新建评分员"));
+
+    buttonByText(el, "新建评分员")!.click();
+
+    await vi.waitFor(() => expect(document.querySelector(".el-dialog")).not.toBeNull());
+    expect(document.body.textContent).toContain("模型");
+  });
+
   it("renders each config with its latest metrics and gate label", async () => {
     mockApi();
     const el = await mountPage();
