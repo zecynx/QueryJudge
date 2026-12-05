@@ -21,14 +21,26 @@ describe("buildServices", () => {
     const services = buildServices(env as unknown as Env);
     expect(services.db).toBeDefined();
     expect(services.sessions).toBe(env.SESSIONS);
-    expect(services.queues.searchFetch).toBe(env.SEARCH_FETCH);
-    expect(services.queues.llmAnnotate).toBe(env.LLM_ANNOTATE);
   });
 
-  it("maps config flags", () => {
-    const services = buildServices({ ...env, DEMO_MODE: "true" } as unknown as Env);
+  it("maps absent queues to undefined", () => {
+    const services = buildServices({
+      ...env,
+      SEARCH_FETCH: undefined,
+      LLM_ANNOTATE: undefined,
+    } as unknown as Env);
+    expect(services.queues.searchFetch).toBeUndefined();
+    expect(services.queues.llmAnnotate).toBeUndefined();
+  });
+
+  it("maps config flags and reads the master key from the bindings", () => {
+    const services = buildServices({
+      ...env,
+      DEMO_MODE: "true",
+      MASTER_KEY: "sentinel",
+    } as unknown as Env);
     expect(services.config.demoMode).toBe(true);
-    expect(services.config.masterKey).toBe(env.MASTER_KEY);
+    expect(services.config.masterKey).toBe("sentinel");
   });
 
   it("produces compatible argon2id hashes", async () => {
