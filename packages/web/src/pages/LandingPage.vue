@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import HeroBoard from "../components/landing/HeroBoard.vue";
+import FooterCta from "../components/landing/FooterCta.vue";
 import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
@@ -334,28 +335,13 @@ async function enterAs(role: DemoRole): Promise<void> {
     </main>
 
     <footer class="landing-footer">
-      <div class="footer-cta">
-        <div class="footer-cta-copy">
-          <p class="footer-cta-title">{{ t("page.landing.footerCta") }}</p>
-          <p class="footer-cta-note">{{ t("page.landing.footerNote") }}</p>
-          <p v-if="isDemoInstance" class="footer-demo-note">
-            {{ t("page.landing.heroDemoNote") }}
-          </p>
-        </div>
-        <div class="footer-cta-actions">
-          <template v-if="cta.kind === 'demo'">
-            <AppButton variant="primary" :loading="entering" @click="enterAs('rater')">
-              {{ t("page.landing.navDemoRater") }}
-            </AppButton>
-            <AppButton :loading="entering" @click="enterAs('admin')">
-              {{ t("page.landing.navDemoAdmin") }}
-            </AppButton>
-          </template>
-          <AppButton v-else variant="primary" :loading="entering" @click="onCta">
-            {{ ctaLabel }}
-          </AppButton>
-        </div>
-      </div>
+      <FooterCta
+        :kind="cta.kind"
+        :entering="entering"
+        :error="enterError"
+        @enter="enterAs"
+        @cta="onCta"
+      />
       <div class="footer-inner">
         <span class="footer-word">QueryJudge</span>
         <div class="footer-meta">
@@ -379,9 +365,10 @@ async function enterAs(role: DemoRole): Promise<void> {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  /* Landing surfaces are darker than the app shell; lift faint text to meet
-   * 4.5:1 contrast on --surface (#111113). */
+  /* Landing surfaces are darker than the app shell; lift faint text and the
+   * grade-0 numeral to meet 4.5:1 contrast on --surface (#111113). */
   --text-faint: #8b8b94;
+  --grade-0: #9aa3ae;
 }
 
 :global(body:has(.landing)) {
@@ -926,53 +913,6 @@ section[id] {
   color: var(--accent);
 }
 
-.footer-cta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 24px;
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 40px 24px;
-}
-
-.footer-cta-copy {
-  min-width: 0;
-}
-
-.footer-cta-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
-}
-
-.footer-cta-note {
-  margin: 8px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.footer-demo-note {
-  max-width: 44em;
-  margin: 10px 0 0;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
-.footer-cta-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .landing-footer {
   border-top: 1px solid var(--line);
 }
@@ -1146,20 +1086,6 @@ section[id] {
 
   .deploy-stack li:first-child {
     border-top: none;
-  }
-
-  .footer-cta {
-    align-items: flex-start;
-    padding: 32px 16px;
-  }
-
-  .footer-cta-actions {
-    width: 100%;
-  }
-
-  .footer-cta-actions :deep(.app-button) {
-    flex: 1 1 auto;
-    justify-content: center;
   }
 
   .footer-inner {

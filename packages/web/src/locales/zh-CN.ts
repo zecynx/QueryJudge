@@ -1527,6 +1527,8 @@ export default {
         "支持 SQLite、PostgreSQL 等多种数据库，可运行于 Cloudflare 或任意 Node 环境。AGPL-3.0 开源，另提供商业双许可。",
       footerCta: "进入演示",
       footerNote: "用演示账号直接进入，查看一轮完整评测。",
+      footerCtaSelfHost: "开始你的第一轮评测",
+      footerNoteSelfHost: "登录或初始化实例，继续你的评测工作。",
       footerDemoNote: "演示数据每日 03:17 (UTC) 重置",
     },
     login: {
