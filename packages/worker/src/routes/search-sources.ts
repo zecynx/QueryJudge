@@ -37,6 +37,7 @@ import { jsonColumn } from "../judging/json";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type SearchSource = typeof searchSources.$inferSelect;
@@ -227,7 +228,7 @@ async function buildStoredAuth(
 
 /** GET / — list the project's sources (auth_config masked). */
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -251,7 +252,7 @@ app.post(
   demoGuard,
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -304,7 +305,7 @@ app.patch(
   demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -369,7 +370,7 @@ app.patch(
 
 /** DELETE /:sid — 409 source_in_use while any eval round references it. */
 app.delete("/:sid", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const sid = c.req.param("sid") ?? "";
   const tenantId = c.get("tenantId");
@@ -416,7 +417,7 @@ app.post(
   demoGuard,
   zValidator("json", testSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");

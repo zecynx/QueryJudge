@@ -13,6 +13,7 @@ import { apiTokens, memberships, users } from "../db/schema";
 import { requireAuth, requireSession } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(64),
@@ -45,7 +46,7 @@ async function isTenantAdmin(
 }
 
 tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
   const { name } = c.req.valid("json");
@@ -97,7 +98,7 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
 });
 
 tokens.get("/", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
 
@@ -145,7 +146,7 @@ tokens.get("/", async (c) => {
 });
 
 tokens.delete("/:id", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const session = c.get("session");
   const tenantId = c.get("tenantId");
   const id = c.req.param("id");

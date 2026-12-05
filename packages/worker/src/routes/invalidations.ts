@@ -16,6 +16,7 @@ import { jsonColumn } from "../judging/json";
 import { enqueueLlmJobs } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Snapshot = typeof productSnapshots.$inferSelect;
@@ -139,7 +140,7 @@ app.get(
   "/rounds/:id/invalidations",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -250,7 +251,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", resolveSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 

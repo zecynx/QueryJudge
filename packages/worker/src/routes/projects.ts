@@ -3,11 +3,11 @@ import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
 import { memberships, projects } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Project = typeof projects.$inferSelect;
 
@@ -42,7 +42,7 @@ const app = new Hono<TenantAppEnv>();
 app.use("*", requireAuth, tenantScope);
 
 app.get("/", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const rows = await db
     .select()
     .from(projects)
@@ -57,7 +57,7 @@ app.post(
   zValidator("json", createSchema),
   async (c) => {
     const { name } = c.req.valid("json");
-    const db = createDb(c.env);
+    const db = dbFor(c);
 
     const row: Project = {
       id: crypto.randomUUID(),
@@ -75,7 +75,7 @@ app.post(
 );
 
 app.get("/:id", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const rows = await db
     .select()
     .from(projects)
@@ -95,7 +95,7 @@ app.patch(
   demoGuard,
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const id = c.req.param("id");
     const tenantId = c.get("tenantId");
 
@@ -136,7 +136,7 @@ app.patch(
 );
 
 app.delete("/:id", requireRole("tenant_admin", "project_manager"), demoGuard, async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const id = c.req.param("id");
   const tenantId = c.get("tenantId");
 

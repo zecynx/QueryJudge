@@ -19,6 +19,7 @@ import { jsonColumn } from "../judging/json";
 import { syncRoundStatus } from "../judging/round-status";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -127,7 +128,7 @@ app.get(
   "/projects/:id/arbitration/next",
   requireRole(...ARBITRATOR_ROLES),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
     const userId = c.get("session").userId;
@@ -215,7 +216,7 @@ app.post(
   "/arbitration/:pairId/submit",
   requireRole(...ARBITRATOR_ROLES),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const pairId = c.req.param("pairId") ?? "";
     const tenantId = c.get("tenantId");
     const userId = c.get("session").userId;

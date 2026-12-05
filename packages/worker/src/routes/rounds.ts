@@ -38,6 +38,7 @@ import {
 } from "../llm/enqueue";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Round = typeof evalRounds.$inferSelect;
 type Db = ReturnType<typeof createDb>;
@@ -277,7 +278,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -454,7 +455,7 @@ app.post(
 );
 
 app.get("/projects/:id/rounds", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -548,7 +549,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", importSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -721,7 +722,7 @@ app.post(
  * URLs). Deliberately role-open; heavier detail stays on the gated
  * endpoints below. */
 app.get("/rounds/:id", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const roundId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -741,7 +742,7 @@ app.get("/rounds/:id", async (c) => {
 /** Round progress for the judging dashboard: pair counts by status plus an
  * integer completion percent (finalized / total, 0 for an empty round). */
 app.get("/rounds/:id/progress", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const roundId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -865,7 +866,7 @@ app.post(
   "/rounds/:id/fetch/retry",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -956,7 +957,7 @@ app.post(
   "/rounds/:id/annotate/retry",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -1066,7 +1067,7 @@ app.post(
   "/rounds/:id/annotate/fallback",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -1116,7 +1117,7 @@ app.post(
   "/rounds/:id/start",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const roundId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 

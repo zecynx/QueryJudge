@@ -15,6 +15,7 @@ import { jsonColumn } from "../judging/json";
 import { parseExamConfig } from "../judging/qualification";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Project = typeof projects.$inferSelect;
@@ -127,7 +128,7 @@ function currentBatch(all: Assignment[]): Assignment[] {
  * size instead of drawing a new one.
  */
 app.post("/projects/:id/exam/start", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -199,7 +200,7 @@ app.post("/projects/:id/exam/start", async (c) => {
  * `{ question: null, result: null }`.
  */
 app.get("/projects/:id/exam/next", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -302,7 +303,7 @@ app.get("/projects/:id/exam/next", async (c) => {
  * conditional UPDATE below.
  */
 app.post("/exam/:assignmentId/submit", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const assignmentId = c.req.param("assignmentId") ?? "";
   const userId = c.get("session").userId;
 

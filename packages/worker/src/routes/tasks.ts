@@ -23,6 +23,7 @@ import {
   getQualification,
   hasDispatchMembership,
 } from "../judging/qualification";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -436,7 +437,7 @@ async function claimTask(
  * No eligible pair → 200 { task: null }.
  */
 app.get("/projects/:id/tasks/next", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;
@@ -512,7 +513,7 @@ app.get(
   "/projects/:id/my/assignments",
   zValidator("query", myAssignmentsQuerySchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
     const userId = c.get("session").userId;

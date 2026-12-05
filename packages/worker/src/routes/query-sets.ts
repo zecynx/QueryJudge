@@ -22,6 +22,7 @@ import {
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
 import { zValidator } from "../validation";
+import { dbFor } from "../runtime/context";
 
 // Query-set sampling endpoints (query-sets + sampling feature, Tasks 5–6).
 //
@@ -342,7 +343,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", previewSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -365,7 +366,7 @@ app.post(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", createSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
@@ -464,7 +465,7 @@ app.post(
 );
 
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -510,7 +511,7 @@ app.get(
   requireRole("tenant_admin", "project_manager"),
   zValidator("query", detailQuerySchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -560,7 +561,7 @@ app.patch(
   requireRole("tenant_admin", "project_manager"),
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const sid = c.req.param("sid") ?? "";
     const tenantId = c.get("tenantId");
@@ -589,7 +590,7 @@ app.patch(
 );
 
 app.delete("/:sid", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const sid = c.req.param("sid") ?? "";
   const tenantId = c.get("tenantId");

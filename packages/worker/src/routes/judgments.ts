@@ -21,6 +21,7 @@ import { syncRoundStatus } from "../judging/round-status";
 import { resolvePairVotes } from "../judging/votes";
 import { requireAuth } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 
@@ -440,7 +441,7 @@ async function submitResample(
  * carries the peer judge's grade.
  */
 app.post("/tasks/:assignmentId/submit", async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const assignmentId = c.req.param("assignmentId") ?? "";
   const tenantId = c.get("tenantId");
   const userId = c.get("session").userId;

@@ -4,10 +4,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { generateToken, hashPassword } from "../auth/crypto";
 import { auditLog } from "../audit/log";
-import { createDb } from "../db/client";
 import { memberships, projects, users } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 const ROLES = [
   "tenant_admin",
@@ -87,7 +87,7 @@ const members = new Hono<TenantAppEnv>();
 members.use("*", requireAuth, tenantScope);
 
 members.get("/", requireRole("tenant_admin"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const rows = await db
     .select({
       id: users.id,
@@ -109,7 +109,7 @@ members.post(
   zValidator("json", inviteSchema),
   async (c) => {
     const { email, name, role, projectId } = c.req.valid("json");
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const tenantId = c.get("tenantId");
 
     if (projectId !== undefined) {
@@ -189,7 +189,7 @@ members.patch(
   requireRole("tenant_admin"),
   zValidator("json", patchSchema),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const id = c.req.param("id");
     const tenantId = c.get("tenantId");
 
@@ -272,7 +272,7 @@ members.patch(
 );
 
 members.post("/:id/reset-password", requireRole("tenant_admin"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const id = c.req.param("id");
   const tenantId = c.get("tenantId");
 

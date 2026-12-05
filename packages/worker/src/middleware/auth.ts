@@ -6,14 +6,14 @@ import {
   readSessionWithRenewal,
   type SessionReadResult,
 } from "../auth/session";
-import { createDb, type DrizzleDb } from "../db/client";
+import type { DrizzleDb } from "../db/client";
 import {
   apiTokens,
   memberships,
   users,
   type MembershipRole,
 } from "../db/schema";
-import type { AppEnv } from "../runtime/context";
+import { dbFor, type AppEnv } from "../runtime/context";
 
 export type { AppEnv } from "../runtime/context";
 
@@ -68,7 +68,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
       return unauthorized(c);
     }
 
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const rows = await db
       .select({
         id: apiTokens.id,
@@ -131,7 +131,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
   // KV only carries identity. Check the current D1 row on every protected
   // request so disabling a user immediately revokes existing sessions.
-  const db = createDb(c.env);
+  const db = dbFor(c);
   if (
     !(await isActiveUser(db, result.session.userId, result.session.tenantId))
   ) {
@@ -162,7 +162,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
 export const requireRole = (...roles: MembershipRole[]) =>
   createMiddleware<AppEnv>(async (c, next) => {
     const session = c.get("session");
-    const db = createDb(c.env);
+    const db = dbFor(c);
 
     const rows = await db
       .select({ role: memberships.role })

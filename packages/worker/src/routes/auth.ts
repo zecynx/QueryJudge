@@ -5,7 +5,6 @@ import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { hashPassword, verifyPassword } from "../auth/crypto";
 import { createSession, destroySession } from "../auth/session";
-import { createDb } from "../db/client";
 import { memberships, setupState, tenants, users } from "../db/schema";
 import {
   SESSION_COOKIE,
@@ -14,6 +13,7 @@ import {
   sessionCookie,
   type AppEnv,
 } from "../middleware/auth";
+import { dbFor } from "../runtime/context";
 
 const registerSchema = z.object({
   email: z.email(),
@@ -30,7 +30,7 @@ const auth = new Hono<AppEnv>();
 
 auth.post("/register", zValidator("json", registerSchema), async (c) => {
   const { email, name, password } = c.req.valid("json");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   // First-user bootstrap: the sentinel closes registration and its primary
   // key arbitrates every concurrent attempt, regardless of email.
@@ -82,7 +82,7 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
 
 auth.post("/login", zValidator("json", loginSchema), async (c) => {
   const { email, password } = c.req.valid("json");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
   const user = rows[0];
@@ -117,7 +117,7 @@ auth.post("/logout", requireAuth, async (c) => {
 
 auth.get("/me", requireAuth, async (c) => {
   const session = c.get("session");
-  const db = createDb(c.env);
+  const db = dbFor(c);
 
   const rows = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
   const user = rows[0];

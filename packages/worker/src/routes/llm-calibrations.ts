@@ -29,6 +29,7 @@ import { STALE_PENDING_MINUTES } from "../judging/retry-policy";
 import { perGradeAccuracy } from "../llm/calibration-metrics";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type Db = ReturnType<typeof createDb>;
 type Run = typeof llmCalibrationRuns.$inferSelect;
@@ -165,7 +166,7 @@ async function latestSnapshotTitles(
  *  config name for per-model comparison. Readable by PM/admin (the run
  *  reasons and model comparison are management data, like the golden bank). */
 app.get("/", requireRole("tenant_admin", "project_manager"), async (c) => {
-  const db = createDb(c.env);
+  const db = dbFor(c);
   const projectId = c.req.param("id") ?? "";
   const tenantId = c.get("tenantId");
 
@@ -199,7 +200,7 @@ app.post(
   "/:rid/retry",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const rid = c.req.param("rid") ?? "";
     const tenantId = c.get("tenantId");
@@ -286,7 +287,7 @@ app.get(
   "/:rid",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const rid = c.req.param("rid") ?? "";
     const tenantId = c.get("tenantId");

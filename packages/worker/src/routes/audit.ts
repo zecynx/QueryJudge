@@ -1,9 +1,9 @@
 import { and, count, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
-import { createDb } from "../db/client";
 import { auditLogs, projects } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
+import { dbFor } from "../runtime/context";
 
 type AuditLogRow = typeof auditLogs.$inferSelect;
 
@@ -47,7 +47,7 @@ app.get(
   "/projects/:id/audit-logs",
   requireRole("tenant_admin", "project_manager"),
   async (c) => {
-    const db = createDb(c.env);
+    const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
 
