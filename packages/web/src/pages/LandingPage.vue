@@ -3,10 +3,10 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
+import AiCapabilityStack from "../components/landing/AiCapabilityStack.vue";
 import HeroBoard from "../components/landing/HeroBoard.vue";
 import FlowConsole from "../components/landing/FlowConsole.vue";
 import FooterCta from "../components/landing/FooterCta.vue";
-import LandingIcon from "../components/landing/LandingIcon.vue";
 import ModeGrid from "../components/landing/ModeGrid.vue";
 import PainsTriptych from "../components/landing/PainsTriptych.vue";
 import QualityGates from "../components/landing/QualityGates.vue";
@@ -48,18 +48,8 @@ const ctaLabel = computed(() => {
   }
 });
 
-interface Pillar {
-  title: string;
-  desc: string;
-  comingSoon?: boolean;
-}
-
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
-const ai = computed(() => tm("page.landing.ai") as Pillar[]);
-
-
-const aiIcons = ["cascade", "model-stack", "recycle", "api", "report"] as const;
 
 const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
 
@@ -237,32 +227,16 @@ async function enterAs(role: DemoRole): Promise<void> {
       </section>
 
       <section id="ai" class="section">
-        <header class="section-head">
-          <span class="section-index" aria-hidden="true">06</span>
-          <div class="section-head-main">
-            <h2 class="section-title">{{ t("page.landing.aiTitle") }}</h2>
-            <p class="section-note">{{ t("page.landing.aiNote") }}</p>
-          </div>
-        </header>
-        <ul class="pillar-grid">
-          <li
-            v-for="(item, index) in ai"
-            :key="item.title"
-            class="pillar"
-            :class="{ 'pillar--wide': item.comingSoon }"
-          >
-            <span class="feature-icon"><LandingIcon :name="aiIcons[index]" /></span>
-            <div class="pillar-body">
-              <div class="pillar-title-line">
-                <h3 class="pillar-title">{{ item.title }}</h3>
-                <span v-if="item.comingSoon" class="pillar-badge">
-                  {{ t("page.landing.aiComingSoon") }}
-                </span>
-              </div>
-              <p class="pillar-desc">{{ item.desc }}</p>
+        <div class="split-layout">
+          <header class="section-head section-head--side">
+            <span class="section-index" aria-hidden="true">06</span>
+            <div class="section-head-main">
+              <h2 class="section-title">{{ t("page.landing.aiTitle") }}</h2>
+              <p class="section-note">{{ t("page.landing.aiNote") }}</p>
             </div>
-          </li>
-        </ul>
+          </header>
+          <AiCapabilityStack />
+        </div>
       </section>
 
       <section id="deploy" class="section section--deploy section--band">
@@ -592,82 +566,15 @@ section[id] {
   font-size: 11px;
 }
 
-.feature-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text-muted);
-}
-
-.pillar-grid {
+.split-layout {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 48px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pillar {
-  min-width: 0;
-  padding: 18px 0;
-  border-top: 1px solid var(--line-strong);
-}
-
-.pillar > .feature-icon {
-  margin-bottom: 14px;
-}
-
-.pillar-body {
-  min-width: 0;
-}
-
-.pillar--wide {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr);
   align-items: start;
+  gap: 56px;
 }
 
-.pillar--wide > .feature-icon {
+.section-head--side {
   margin-bottom: 0;
-}
-
-.pillar-title-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.pillar-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.pillar-badge {
-  padding: 1px 6px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.pillar-desc {
-  margin: 6px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.7;
 }
 
 .section--deploy {
@@ -817,6 +724,11 @@ section[id] {
     padding: 64px 0;
   }
 
+  .split-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
   .deploy-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
@@ -881,19 +793,6 @@ section[id] {
     height: 18px;
     margin-top: 4px;
     line-height: 18px;
-  }
-
-  .pillar-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .pillar--wide {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .pillar--wide > .feature-icon {
-    margin-bottom: 14px;
   }
 
   .deploy-main {

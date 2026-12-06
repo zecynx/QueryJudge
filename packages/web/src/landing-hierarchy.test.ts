@@ -41,4 +41,9 @@ describe("landing hierarchy", () => {
   it("renders the quality gate map", () => {
     expect(source).toContain("<QualityGates");
   });
+
+  it("replaces AI pillar cards with a capability stack", () => {
+    expect(source).toContain("<AiCapabilityStack");
+    expect(source).not.toContain("pillar--wide");
+  });
 });
