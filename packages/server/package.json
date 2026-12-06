@@ -10,6 +10,7 @@
     "start": "node dist/server.mjs",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "test:pg": "node -e \"if (!process.env.PG_TEST_URL) { console.error('PG_TEST_URL is required for PG tests'); process.exit(1); }\" && pnpm --filter @queryjudge/core exec node ../../scripts/build-pg.mjs --assemble-only && vitest run --config vitest.pg.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -17,11 +18,13 @@
     "@queryjudge/core": "workspace:*",
     "argon2-wasm-edge": "^1.0.23",
     "better-sqlite3": "^13.2.0",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.16.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

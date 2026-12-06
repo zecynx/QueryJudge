@@ -27,6 +27,7 @@
     "@miniflare/d1": "2.14.4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
     "better-sqlite3": "^13.2.0",
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",

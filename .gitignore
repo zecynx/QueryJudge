@@ -2,6 +2,7 @@
 node_modules/
 dist/
 .wrangler/
+.build/
 *.log
 .dev.vars
 .demo-reset-token
