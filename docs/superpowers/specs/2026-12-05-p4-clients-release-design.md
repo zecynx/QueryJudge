@@ -101,7 +101,7 @@ P4 要交付的是：**一个版本化的 REST 产品面，一套共享的类型
 
 ### 4.4 CLI 技术形态
 
-- TypeScript + `node:util` `parseArgs`，零运行时依赖（与 api-client 一致，发布体积小、审计面小）。
+- TypeScript + `node:util` `parseArgs`，除 `@queryjudge/api-client` 外无运行时依赖（发布体积小、审计面小）。
 - 单一 bin：`qj`（`queryjudge` 作为 npm 包名，不再注册第二个 bin，避免命名冲突）。
 - 输出：人类可读为默认；`--json` 输出稳定结构供 CI 解析；导出命令可写文件或 stdout。
 - 不做交互式提示、不做 TUI；所有输入来自参数/环境变量/配置文件。
@@ -380,7 +380,7 @@ await client.rounds.metrics(roundId, { k: [10], perQuery: true });
 - **D5**：`max_drop` 是“可容忍的最大降幅”：`delta >= -max_drop` 通过；单 query 门禁同规则。
 - **D6**：api-client 覆盖 CLI+MCP 实际端点，保留受控 `request` 逃生口。
 - **D7**：api-client 与 MCP 默认 `/v1`；`QUERYJUDGE_API_PREFIX=/api` 兼容旧服务端。
-- **D8**：CLI 零运行时依赖，bin 只有 `qj`。
+- **D8**：CLI 除 `@queryjudge/api-client` 外无运行时依赖，bin 只有 `qj`。
 - **D9**：MCP 工具面不变，只换传输层与许可；版本 `0.2.0`。
 - **D10**：包版本独立于仓库 tag；发布幂等，已存在版本跳过。
 - **D11**：发布凭据缺失时跳过并提示，不让 tag 失败（沿用 secrets 模式）。
