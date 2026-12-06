@@ -73,6 +73,13 @@ pnpm --filter @queryjudge/server dev    # http://localhost:3000
 - 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件；`packages/server` 覆盖 SQLite/队列/调度器/HTTP 静态托管与 bootstrap 测试。
 - CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，单独执行 `pnpm --filter web build`，并用 `docker` job 构建镜像、启动容器验证 `/api/health`、`/v1/health` 与首页；`v*` tag 用于发版：自动更新本仓库的 Cloudflare 演示实例（`wrangler deploy --env demo`）、发布三个 npm 包并推送 GHCR 镜像。部署优先复用该 commit 在 `main` 上成功 CI run 的 `web-dist` 产物，找不到时（tag 打在未推 `main` 的提交上）自动在 tag 上补跑同一套检查，因此直接推 tag 即可发版。
 
+发布使用 `pnpm publish`（不是 `npm publish`），它会把 `workspace:*` 改写成具体版本；tag 发布是幂等的，已存在的版本会跳过。
+
+- npm：需要仓库 secret `NPM_TOKEN`；未配置时发布步骤打印说明并跳过，不会让 tag 失败。
+- GHCR：默认用 `GITHUB_TOKEN` 推送 `ghcr.io/<owner>/queryjudge`。若仓库/组织把 Workflow permissions 限制为只读，或 package 的 Actions access 没有本仓库的写权限，推送会 `denied`；此时二选一：
+  - 在仓库 Settings → Actions → General 把 Workflow permissions 设为 Read and write，并确认 package 的 Actions access 包含本仓库（Write）；
+  - 或创建带 `write:packages` 的 classic PAT，存为 secret `GHCR_TOKEN`（CI 会优先使用它）。
+
 Docker 镜像：
 
 ```bash
