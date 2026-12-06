@@ -101,7 +101,7 @@ async function enterAs(role: DemoRole): Promise<void> {
   <div class="landing dark-surface">
     <header class="landing-nav">
       <div class="nav-inner">
-        <span class="wordmark">QueryJudge</span>
+        <span class="wordmark"><img src="/logo.svg" width="20" height="20" alt="" aria-hidden="true" class="wordmark-logo">QueryJudge</span>
         <nav class="nav-links" :aria-label="t('page.landing.navAria')">
           <a class="nav-link" href="#modes">{{ t("page.landing.navModes") }}</a>
           <a class="nav-link" href="#results">{{ t("page.landing.navResults") }}</a>
@@ -282,7 +282,7 @@ docker run -d -p 3000:3000 \
         @cta="onCta"
       />
       <div class="footer-inner">
-        <span class="footer-word">QueryJudge</span>
+        <span class="footer-word"><img src="/logo.svg" width="14" height="14" alt="" aria-hidden="true" class="footer-logo">QueryJudge</span>
         <div class="footer-meta">
           <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
           <span class="footer-sep">·</span>
@@ -343,11 +343,8 @@ docker run -d -p 3000:3000 \
   letter-spacing: -0.02em;
 }
 
-.wordmark::before {
-  width: 8px;
-  height: 8px;
-  background: var(--accent);
-  content: "";
+.wordmark-logo {
+  flex: none;
 }
 
 .nav-links {
@@ -698,9 +695,16 @@ section[id] {
 }
 
 .footer-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
+}
+
+.footer-logo {
+  flex: none;
 }
 
 .footer-meta {
