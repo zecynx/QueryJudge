@@ -21,9 +21,19 @@ describe("api client", () => {
 
     expect(result).toEqual({ ok: true });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/auth/me",
+      "/v1/auth/me",
       expect.objectContaining({ credentials: "same-origin" }),
     );
+  });
+
+  it("sends api() calls to /v1 while keeping the caller-facing path", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { api } = await import("./client");
+    await api("/api/projects");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/v1/projects");
   });
 
   it("throws ApiError with code from error field on non-2xx", async () => {

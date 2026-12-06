@@ -9,7 +9,9 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, {
+  const versioned =
+    path === "/api" ? "/v1" : path.startsWith("/api/") ? `/v1/${path.slice("/api/".length)}` : path;
+  const res = await fetch(versioned, {
     credentials: "same-origin",
     ...options,
   });

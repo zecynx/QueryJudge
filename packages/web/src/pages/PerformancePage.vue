@@ -132,7 +132,7 @@ const downloading = ref(false);
 async function downloadCsv(): Promise<void> {
   downloading.value = true;
   try {
-    const res = await fetch(`/api/projects/${projectId}/performance.csv${queryString()}`, {
+    const res = await fetch(`/v1/projects/${projectId}/performance.csv${queryString()}`, {
       credentials: "same-origin",
     });
     if (!res.ok) {
