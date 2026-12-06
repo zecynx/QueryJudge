@@ -11,6 +11,23 @@ import { dbNow } from "./time";
 
 const cText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
 
+// customType has no `enum` config; `.$type` restores the literal unions that
+// SQLite's `text(..., { enum })` provides without changing the storage type.
+const cEnumText = <U extends string>(name: string) => cText(name).$type<U>();
+
+type QuerySetMethod =
+  | "random"
+  | "stratified"
+  | "pps"
+  | "badcase_collect"
+  | "targeted";
+type QuerySetMemberSource =
+  | "sampled"
+  | "badcase_low_ndcg"
+  | "arbitration_overturn"
+  | "resample_overturn"
+  | "manual";
+
 const ts = (name: string) =>
   timestamp(name, { withTimezone: true, precision: 0, mode: "date" })
     .notNull()
@@ -34,9 +51,7 @@ export const querySets = pgTable(
       .references(() => projects.id),
     name: cText("name").notNull(),
     description: cText("description"),
-    method: cText("method", {
-      enum: ["random", "stratified", "pps", "badcase_collect", "targeted"],
-    }).notNull(),
+    method: cEnumText<QuerySetMethod>("method").notNull(),
     spec: cText("spec").notNull(),
     parentSetId: cText("parent_set_id").references(
       (): AnyPgColumn => querySets.id,
@@ -66,15 +81,7 @@ export const querySetMembers = pgTable(
       .references(() => queries.id),
     stratum: cText("stratum"),
     inclusionProb: doublePrecision("inclusion_prob").notNull(),
-    source: cText("source", {
-      enum: [
-        "sampled",
-        "badcase_low_ndcg",
-        "arbitration_overturn",
-        "resample_overturn",
-        "manual",
-      ],
-    })
+    source: cEnumText<QuerySetMemberSource>("source")
       .notNull()
       .default("sampled"),
     sourceRoundId: cText("source_round_id"),

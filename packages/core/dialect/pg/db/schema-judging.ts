@@ -12,6 +12,30 @@ import { dbNow } from "./time";
 
 const cText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
 
+// customType has no `enum` config; `.$type` restores the literal unions that
+// SQLite's `text(..., { enum })` provides without changing the storage type.
+const cEnumText = <U extends string>(name: string) => cText(name).$type<U>();
+
+type EvalRoundStatus =
+  | "draft"
+  | "rating"
+  | "arbitrating"
+  | "done"
+  | "collecting";
+type PairStatus =
+  | "pending"
+  | "rating"
+  | "arbitration"
+  | "finalized"
+  | "invalidated";
+type AssignmentKind = "initial" | "resample" | "exam" | "golden";
+type AssignmentStatus = "assigned" | "submitted" | "expired";
+type JudgmentSource = "human" | "arbitration" | "reused" | "resample" | "llm";
+type GoldenResultContext = "exam" | "in_task";
+type RaterQualificationStatus = "qualified" | "suspended";
+type JobStatus = "pending" | "success" | "failed";
+type CascadeDecision = "finalize_single" | "escalate";
+
 const ts = (name: string) =>
   timestamp(name, { withTimezone: true, precision: 0, mode: "date" })
     .notNull()
@@ -56,11 +80,7 @@ export const evalRounds = pgTable("eval_rounds", {
   // fetch jobs are still running; the consumer flips it to 'draft' when
   // done. syncRoundStatus deliberately never touches 'collecting' rounds.
   // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
-  status: cText("status", {
-    enum: ["draft", "rating", "arbitrating", "done", "collecting"],
-  })
-    .notNull()
-    .default("draft"),
+  status: cEnumText<EvalRoundStatus>("status").notNull().default("draft"),
   config: cText("config").notNull().default("{}"),
   // Nullable (M6): set for rounds collected from a search source; null for
   // file-imported rounds.
@@ -113,11 +133,7 @@ export const pairs = pgTable(
     rank: integer("rank").notNull(),
     // 'invalidated' (M3) marks pairs held in the invalidation review queue.
     // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
-    status: cText("status", {
-      enum: ["pending", "rating", "arbitration", "finalized", "invalidated"],
-    })
-      .notNull()
-      .default("pending"),
+    status: cEnumText<PairStatus>("status").notNull().default("pending"),
     reuseFlag: integer("reuse_flag").notNull().default(0),
     // Invalidation staging (M3): previous gold label's grade/fingerprint,
     // recorded when the pair is flagged 'invalidated'; cleared on rejudge.
@@ -152,17 +168,9 @@ export const assignments = pgTable(
     userId: cText("user_id")
       .notNull()
       .references(() => users.id),
-    kind: cText("kind", {
-      enum: ["initial", "resample", "exam", "golden"],
-    })
-      .notNull()
-      .default("initial"),
+    kind: cEnumText<AssignmentKind>("kind").notNull().default("initial"),
     seq: integer("seq").notNull(),
-    status: cText("status", {
-      enum: ["assigned", "submitted", "expired"],
-    })
-      .notNull()
-      .default("assigned"),
+    status: cEnumText<AssignmentStatus>("status").notNull().default("assigned"),
     assignedAt: assignedAt(),
     submittedAt: tsNullable("submitted_at"),
     goldenTaskId: cText("golden_task_id").references(() => goldenTasks.id),
@@ -193,9 +201,7 @@ export const judgments = pgTable(
     // 'resample' (M4) marks re-grades from QC resampling;
     // 'llm' (M7) marks votes cast by an LLM judge.
     // Enum is TS-level only — D1 has no CHECK constraint, so no SQL change.
-    source: cText("source", {
-      enum: ["human", "arbitration", "reused", "resample", "llm"],
-    }).notNull(),
+    source: cEnumText<JudgmentSource>("source").notNull(),
     grade: integer("grade").notNull(),
     reason: cText("reason"),
     // M9: optional LLM confidence in [0, 1]; null for human votes and for
@@ -318,7 +324,7 @@ export const goldenResults = pgTable("golden_results", {
   // my-records history can re-emit it — a null reason on a low grade would
   // otherwise identify the row as a golden probe. Null on pre-0013 rows.
   reason: cText("reason"),
-  context: cText("context", { enum: ["exam", "in_task"] }).notNull(),
+  context: cEnumText<GoldenResultContext>("context").notNull(),
   createdAt: createdAt(),
 });
 
@@ -332,7 +338,7 @@ export const raterQualifications = pgTable(
     userId: cText("user_id")
       .notNull()
       .references(() => users.id),
-    status: cText("status", { enum: ["qualified", "suspended"] })
+    status: cEnumText<RaterQualificationStatus>("status")
       .notNull()
       .default("qualified"),
     examScore: doublePrecision("exam_score"),
@@ -362,9 +368,7 @@ export const fetchJobs = pgTable(
     queryId: cText("query_id")
       .notNull()
       .references(() => queries.id),
-    status: cText("status", { enum: ["pending", "success", "failed"] })
-      .notNull()
-      .default("pending"),
+    status: cEnumText<JobStatus>("status").notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
     error: cText("error"),
     createdAt: createdAt(),
@@ -391,9 +395,7 @@ export const llmJobs = pgTable(
     llmConfigId: cText("llm_config_id")
       .notNull()
       .references(() => llmConfigs.id),
-    status: cText("status", { enum: ["pending", "success", "failed"] })
-      .notNull()
-      .default("pending"),
+    status: cEnumText<JobStatus>("status").notNull().default("pending"),
     attempts: integer("attempts").notNull().default(0),
     error: cText("error"),
     promptVersion: integer("prompt_version").notNull(),
@@ -441,9 +443,7 @@ export const llmCascadeRoutings = pgTable(
     roundId: cText("round_id")
       .notNull()
       .references(() => evalRounds.id),
-    decision: cText("decision", {
-      enum: ["finalize_single", "escalate"],
-    }).notNull(),
+    decision: cEnumText<CascadeDecision>("decision").notNull(),
     triggers: cText("triggers").notNull().default("[]"),
     primaryConfidence: doublePrecision("primary_confidence"),
     secondaryJobId: cText("secondary_job_id"),

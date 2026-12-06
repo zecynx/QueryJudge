@@ -8,6 +8,20 @@ import { drizzle as pgDrizzle } from "drizzle-orm/node-postgres";
 import { migrate as pgMigrate } from "drizzle-orm/node-postgres/migrator";
 import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { memberships, users } from "@queryjudge/core/db/schema";
+
+// Type-only assertions (erased at runtime). These guard the PG overlay's
+// literal unions; Task 4's tsconfig.pg.json will typecheck them against
+// .build/core-pg, while today's server tsconfig resolves the SQLite schema.
+type PgMembershipRole = (typeof memberships.$inferInsert)["role"];
+const pgValidRole: PgMembershipRole = "rater";
+// @ts-expect-error an unknown membership role must not be accepted
+const pgInvalidRole: PgMembershipRole = "not_a_role";
+
+type PgUserStatus = (typeof users.$inferInsert)["status"];
+const pgValidUserStatus: PgUserStatus = "active";
+// @ts-expect-error an unknown user status must not be accepted
+const pgInvalidUserStatus: PgUserStatus = "not_a_status";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../../..");
@@ -84,8 +98,64 @@ describe("postgres and sqlite migrated catalogs", () => {
     }
   });
 
+  it("use the C collation for every postgres text column", async () => {
+    const result = await admin.query<{
+      table_name: string;
+      column_name: string;
+      collation_name: string | null;
+    }>(
+      `select table_name, column_name, collation_name
+         from information_schema.columns
+        where table_schema = $1 and data_type = 'text'
+        order by table_name, column_name`,
+      [schema],
+    );
+
+    const textColumns = result.rows.filter(
+      (row) => !INTERNAL_TABLES.has(row.table_name),
+    );
+    expect(textColumns).toHaveLength(172);
+    for (const row of textColumns) {
+      expect(
+        row.collation_name,
+        `${row.table_name}.${row.column_name}`,
+      ).toBe("C");
+    }
+  });
+
   it("have the same unique indexes", async () => {
     expect(await pgUniqueIndexes()).toEqual(sqliteUniqueIndexes());
+  });
+
+  it("have the same non-unique indexes", async () => {
+    expect(await pgNonUniqueIndexes()).toEqual(sqliteNonUniqueIndexes());
+  });
+
+  it("keeps the memberships expression unique index", async () => {
+    const pgIndex = await admin.query<{ indexdef: string }>(
+      `select indexdef
+         from pg_indexes
+        where schemaname = $1
+          and tablename = 'memberships'
+          and indexname = 'memberships_user_id_role_project_id_unique'`,
+      [schema],
+    );
+
+    expect(pgIndex.rows).toHaveLength(1);
+    const pgDefinition = pgIndex.rows[0]!.indexdef;
+    expect(pgDefinition).toContain("COALESCE");
+    expect(pgDefinition).toContain("user_id");
+    expect(pgDefinition).toContain("role");
+    expect(pgDefinition).toContain("project_id");
+
+    const sqliteIndex = sqlite
+      .prepare(
+        `select sql from sqlite_master
+          where type = 'index'
+            and name = 'memberships_user_id_role_project_id_unique'`,
+      )
+      .get() as { sql: string } | undefined;
+    expect(sqliteIndex?.sql).toContain("project_id");
   });
 
   it("have the same foreign keys", async () => {
@@ -300,6 +370,57 @@ function sqliteUniqueIndexes(): string[] {
           .all() as { seqno: number; cid: number; name: string | null }[]
       )
         .filter((column) => column.cid >= 0)
+        .sort((a, b) => a.seqno - b.seqno)
+        .map((column) => column.name);
+
+      entries.push(`${table}|${index.name}|${columns.join(",")}`);
+    }
+  }
+  return entries.sort();
+}
+
+async function pgNonUniqueIndexes(): Promise<string[]> {
+  const result = await admin.query<{
+    table_name: string;
+    index_name: string;
+    columns: string[];
+  }>(
+    `select rel.relname as table_name,
+            idx.relname as index_name,
+            array_agg(a.attname::text order by k.ord) as columns
+       from pg_index ix
+       join pg_class idx on idx.oid = ix.indexrelid
+       join pg_class rel on rel.oid = ix.indrelid
+       join pg_namespace ns on ns.oid = rel.relnamespace
+       cross join lateral unnest(ix.indkey) with ordinality as k(attnum, ord)
+       join pg_attribute a on a.attrelid = rel.oid and a.attnum = k.attnum
+      where ns.nspname = $1 and not ix.indisunique
+      group by rel.relname, idx.relname
+      order by rel.relname, idx.relname`,
+    [schema],
+  );
+
+  return result.rows
+    .filter((row) => !INTERNAL_TABLES.has(row.table_name))
+    .map(
+      (row) => `${row.table_name}|${row.index_name}|${row.columns.join(",")}`,
+    );
+}
+
+function sqliteNonUniqueIndexes(): string[] {
+  const entries: string[] = [];
+  for (const table of listSqliteTables()) {
+    const indexes = sqlite
+      .prepare(`pragma index_list(${JSON.stringify(table)})`)
+      .all() as { name: string; unique: 0 | 1; origin: string }[];
+
+    for (const index of indexes) {
+      if (index.unique !== 0 || index.origin !== "c") continue;
+      const columns = (
+        sqlite
+          .prepare(`pragma index_info(${JSON.stringify(index.name)})`)
+          .all() as { seqno: number; cid: number; name: string | null }[]
+      )
         .sort((a, b) => a.seqno - b.seqno)
         .map((column) => column.name);
 

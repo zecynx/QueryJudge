@@ -12,6 +12,21 @@ import { dbNow } from "./time";
 
 const cText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
 
+// customType has no `enum` config; `.$type` restores the literal unions that
+// SQLite's `text(..., { enum })` provides without changing the storage type.
+const cEnumText = <U extends string>(name: string) => cText(name).$type<U>();
+
+export type UserStatus = "active" | "disabled";
+export type MembershipRole =
+  | "tenant_admin"
+  | "project_manager"
+  | "rater"
+  | "arbitrator";
+type SearchSourceType = "generic" | "elasticsearch" | "solr";
+type LlmProvider = "openai_compatible" | "workers_ai";
+type LlmCalibrationRunStatus = "running" | "done";
+type LlmCalibrationItemStatus = "pending" | "done" | "failed";
+
 const ts = (name: string) =>
   timestamp(name, { withTimezone: true, precision: 0, mode: "date" })
     .notNull()
@@ -41,9 +56,7 @@ export const users = pgTable("users", {
   email: cText("email").notNull().unique(),
   name: cText("name").notNull(),
   passwordHash: cText("password_hash").notNull(),
-  status: cText("status", { enum: ["active", "disabled"] })
-    .notNull()
-    .default("active"),
+  status: cEnumText<UserStatus>("status").notNull().default("active"),
   createdAt: createdAt(),
 });
 
@@ -68,9 +81,7 @@ export const memberships = pgTable(
       .notNull()
       .references(() => users.id),
     tenantId: cText("tenant_id").notNull(),
-    role: cText("role", {
-      enum: ["tenant_admin", "project_manager", "rater", "arbitrator"],
-    }).notNull(),
+    role: cEnumText<MembershipRole>("role").notNull(),
     // null = tenant-level role
     projectId: cText("project_id").references(() => projects.id),
     createdAt: createdAt(),
@@ -85,8 +96,6 @@ export const memberships = pgTable(
     ),
   ],
 );
-
-export type MembershipRole = (typeof memberships.$inferSelect)["role"];
 
 // M9a: Bearer API tokens. Only a hash of the token is stored;
 // `prefix` is the non-secret display prefix. last_used_at/revoked_at are
@@ -134,7 +143,7 @@ export const searchSources = pgTable("search_sources", {
     .notNull()
     .references(() => projects.id),
   name: cText("name").notNull(),
-  type: cText("type", { enum: ["generic", "elasticsearch", "solr"] }).notNull(),
+  type: cEnumText<SearchSourceType>("type").notNull(),
   endpoint: cText("endpoint").notNull(),
   authConfig: cText("auth_config").notNull(),
   requestTpl: cText("request_tpl").notNull(),
@@ -158,9 +167,7 @@ export const llmConfigs = pgTable(
       .notNull()
       .references(() => projects.id),
     name: cText("name").notNull(),
-    provider: cText("provider", {
-      enum: ["openai_compatible", "workers_ai"],
-    }).notNull(),
+    provider: cEnumText<LlmProvider>("provider").notNull(),
     // Nullable: openai_compatible requires an endpoint (route-level zod);
     // workers_ai runs against the AI binding and stores none.
     endpoint: cText("endpoint"),
@@ -187,9 +194,7 @@ export const llmCalibrationRuns = pgTable("llm_calibration_runs", {
   llmConfigId: cText("llm_config_id")
     .notNull()
     .references(() => llmConfigs.id),
-  status: cText("status", { enum: ["running", "done"] })
-    .notNull()
-    .default("running"),
+  status: cEnumText<LlmCalibrationRunStatus>("status").notNull().default("running"),
   promptVersion: integer("prompt_version").notNull(),
   model: cText("model").notNull(),
   // Nullable for pre-0009 runs; legacy consumption falls back to live config.
@@ -224,7 +229,7 @@ export const llmCalibrationItems = pgTable(
     goldenTaskId: cText("golden_task_id")
       .notNull()
       .references(() => goldenTasks.id),
-    status: cText("status", { enum: ["pending", "done", "failed"] })
+    status: cEnumText<LlmCalibrationItemStatus>("status")
       .notNull()
       .default("pending"),
     attempts: integer("attempts").notNull().default(0),
