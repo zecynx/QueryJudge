@@ -7,3 +7,5 @@ dist/
 .demo-reset-token
 .superpowers/
 .DS_Store
+opencode.json
+opencode.jsonc
