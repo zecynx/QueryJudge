@@ -1,4 +1,4 @@
-// Raw-SQL dialect boundary. Every hand-written SQLite statement lives here;
+// Raw-SQL dialect boundary. Every dialect-specific hand-written statement lives here;
 // the Postgres version is packages/core/dialect/pg/db/dialect.ts and is
 // assembled over this file by scripts/build-pg.mjs. Callers keep using typed
 // Drizzle queries plus these helpers, so dialect branching stays out of the

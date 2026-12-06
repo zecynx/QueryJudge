@@ -145,7 +145,7 @@ PG_TEST_URL=... pnpm --filter @queryjudge/server test:pg
   ```
 
   也可以指向现有 PG（需建库权限）；CI 的 `pg` job 用 `postgres:17` service，`PG_TEST_URL=postgres://postgres:postgres@localhost:5432/queryjudge_test`。
-- **三个 PG 套件**：`test/pg/db.test.ts`（适配器、并发不变量、session store、重试分类）、`test/pg/api.test.ts`（以 `openPg` 启动真实 server 的 `/v1` 流程）、`test/pg/schema-drift.test.ts`（**漂移门禁**：分别用 SQLite 迁移与 PG 迁移建库，比较表、列类型、默认值、枚举与索引，任何漂移即失败）。
+- **三个 PG 套件**：`test/pg/db.test.ts`（适配器、并发不变量、session store、重试分类）、`test/pg/api.test.ts`（以 `openPg` 启动真实 server 的 `/v1` 流程）、`test/pg/schema-drift.test.ts`（**漂移门禁**：分别用 SQLite 迁移与 PG 迁移建库，比较表、列类型、默认值、主键、索引与外键，任何漂移即失败）。
 - **PG 迁移**在 `packages/core/drizzle-pg`（SQLite 仍在 `packages/core/drizzle`）。core schema 变更后：
 
   ```bash

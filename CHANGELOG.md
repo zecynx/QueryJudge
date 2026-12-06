@@ -13,7 +13,7 @@
 - 启动时自动应用 PG 迁移（`pg_advisory_lock` 防并发，账本 `drizzle.__drizzle_migrations`）并自动建 `sessions` 表；`PG_MIGRATIONS_DIR` 可覆盖迁移目录，`DATABASE_POOL_SIZE` 控制连接池（默认 10）
 - 写路径使用 `SERIALIZABLE` + 有界重试（最多 6 次，SQLSTATE `40001` / `40P01`，指数退避 + 抖动）；唯一约束按方言统一分类，重复邮箱/邀请仍 409，重复领取、仲裁与重评仍保持幂等
 - 新增 PG session store；成功启动的日志只显示脱敏后的 `DATABASE_URL`（scheme/host/database，不含密码）
-- 新增 schema 漂移门禁：PG 套件分别按 SQLite 与 PG 迁移建库，比较表、列类型、默认值、枚举与索引，任一分叉即失败
+- 新增 schema 漂移门禁：PG 套件分别按 SQLite 与 PG 迁移建库，比较表、列类型、默认值、主键、索引与外键，任一分叉即失败
 - 新增 `pnpm build:pg`：组装 `.build/core-pg`、对 core/server 做 PG 专用类型检查并产出 `packages/server/dist/server-pg.mjs`；Docker 镜像内置两个入口与 `drizzle-pg`，按 `DATABASE_URL` 选择
 
 ### CI

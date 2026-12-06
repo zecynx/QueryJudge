@@ -61,7 +61,7 @@ docker run -d --name queryjudge -p 3000:3000 \
 
 ## Node 自部署（server）
 
-`packages/server` 是平台无关的 Node 22 运行时：默认 `better-sqlite3` + 进程内队列/调度器 + 静态托管 `packages/web/dist`，与 Cloudflare Worker 共用 `packages/core` 的领域逻辑和迁移。设置 `DATABASE_URL` 时同一套 server 改连 Postgres（见 [Postgres（可选）](#postgres可选)）。Docker 镜像只是它的打包方式；不用 Docker 也能直接跑。
+`packages/server` 是平台无关的 Node 22 运行时：默认 `better-sqlite3` + 进程内队列/调度器 + 静态托管 `packages/web/dist`，与 Cloudflare Worker 共用 `packages/core` 的领域逻辑和迁移。设置 `DATABASE_URL` 时，镜像入口会让同一套 server 改连 Postgres（见 [Postgres（可选）](#postgres可选)）。Docker 镜像只是它的打包方式；不用 Docker 也能直接跑。
 
 ### 环境变量
 
@@ -71,7 +71,7 @@ docker run -d --name queryjudge -p 3000:3000 \
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATABASE_PATH` | `./data/queryjudge.db` | SQLite 文件路径，父目录自动创建（WAL 模式）；设置 `DATABASE_URL` 时被忽略 |
 | `DATABASE_URL` | 无 | Postgres 连接串；设置后改用 Postgres（镜像内由入口脚本切到 `server-pg.mjs`）。启动时自动迁移 |
-| `DATABASE_POOL_SIZE` | `10` | Postgres 连接池上限（正整数）；SQLite 路径忽略 |
+| `DATABASE_POOL_SIZE` | `10` | Postgres 连接池上限（正整数）；SQLite 路径不使用（但非法值仍会报错） |
 | `PG_MIGRATIONS_DIR` | `../core/drizzle-pg` | Postgres Drizzle 迁移目录；启动时自动、幂等应用（镜像内为 `/app/drizzle-pg`） |
 | `MIGRATIONS_DIR` | `../core/drizzle` | Drizzle 迁移目录；启动时自动、幂等应用 |
 | `STATIC_DIR` | `../web/dist` | 前端静态资源目录（`pnpm --filter web build` 的产物） |
@@ -162,13 +162,13 @@ docker run -d --name queryjudge -p 3000:3000 \
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DATABASE_URL` | 无 | Postgres 连接串；设置即启用 PG（镜像入口脚本会切到 `server-pg.mjs`，从源码运行时需显式运行该入口）。同时设置 `DATABASE_PATH` 时以它为准，启动日志会提示 `DATABASE_PATH` 被忽略；成功启动的日志只显示 scheme/host/database，不含密码 |
+| `DATABASE_URL` | 无 | Postgres 连接串；设置即启用 PG（镜像入口脚本会切到 `server-pg.mjs`，从源码运行时需显式运行该入口）。同时设置 `DATABASE_PATH` 时以 `DATABASE_URL` 为准，启动日志会提示 `DATABASE_PATH` 被忽略；成功启动的日志只显示 scheme/host/database，不含密码 |
 | `DATABASE_POOL_SIZE` | `10` | 连接池上限（正整数）。与 `SCORING_CONCURRENCY` 独立：后者限制进程内抓取/LLM 队列的并发任务数 |
 | `PG_MIGRATIONS_DIR` | `../core/drizzle-pg` | PG 迁移目录；镜像内默认 `/app/drizzle-pg`。只有自定义部署布局才需要改 |
 
 ### 迁移与运行时语义
 
-- **启动时自动迁移**：连接 → 在专用连接上取 `pg_advisory_lock` → 应用 `PG_MIGRATIONS_DIR` 下的迁移（账本表 `drizzle.__drizzle_migrations`）→ 建 `sessions` 表 → 恢复未完成作业 → 开始监听。任一步失败即启动失败、不接流量；无需单独的 migrate 步骤。advisory lock 只保证同一数据库的并发启动不会并发执行迁移，不代表支持多实例运行（见下）。
+- **启动时自动迁移**：连接 → 在专用连接上取 `pg_advisory_lock` → 应用 `PG_MIGRATIONS_DIR` 下的迁移（账本表 `drizzle.__drizzle_migrations`）→ 建 `sessions` 表 → 恢复未完成作业 → 开始监听。连接、迁移、session schema 或监听失败即启动失败、不接流量；启动恢复是 best-effort，失败只记录日志、不阻塞监听。无需单独的 migrate 步骤。advisory lock 只保证同一数据库的并发启动不会并发执行迁移，不代表支持多实例运行（见下）。
 - **并发**：写路径（`unitOfWork` 与写 SQL）以 `SERIALIZABLE` 隔离级别执行；遇到序列化失败/死锁（SQLSTATE `40001` / `40P01`）自动重放整个事务，最多 6 次尝试（指数退避 + 抖动）。唯一约束错误按方言统一分类，重复邮箱/邀请仍是 409，重复领取、重复仲裁/重评仍是幂等。
 - **单进程**：抓取与 LLM 队列、每小时自愈调度器都在 server 进程内，因此**一个数据库只跑一个 server 实例**；扩容请垂直加资源（`SCORING_CONCURRENCY`、`DATABASE_POOL_SIZE`），不要多副本共享同一 PG。多进程/外部队列不在本版本范围内。
 - **回退**：去掉 `DATABASE_URL` 即回到 SQLite 文件；PG 中的数据不会自动回灌，反向也一样。
