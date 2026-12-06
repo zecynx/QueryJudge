@@ -77,7 +77,7 @@ async function onSubmit(): Promise<void> {
   <div class="setup-page dark-surface">
     <div class="setup-shell">
       <div class="setup-brand">
-        <span class="setup-brand-name"><img src="/logo-lockup.svg" width="109" height="17" alt="QueryJudge" class="setup-logo"></span>
+        <span class="setup-brand-name"><img src="/logo-lockup.svg" width="108" height="17" alt="QueryJudge" class="setup-logo"></span>
         <span class="setup-eyebrow">{{ t("page.setup.eyebrow") }}</span>
       </div>
 

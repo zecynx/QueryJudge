@@ -63,7 +63,7 @@ async function onLogout(): Promise<void> {
 <template>
   <el-container class="app-layout">
     <el-header class="app-header" height="56px">
-      <div class="app-brand"><img src="/logo-lockup.svg" width="103" height="16" alt="QueryJudge" class="app-brand-logo"></div>
+      <div class="app-brand"><img src="/logo-lockup.svg" width="102" height="16" alt="QueryJudge" class="app-brand-logo"></div>
       <div class="header-project">
         <el-select
           v-if="currentProject.projects.length > 0"

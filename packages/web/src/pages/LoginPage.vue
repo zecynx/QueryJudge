@@ -81,7 +81,7 @@ async function onSubmit(): Promise<void> {
     <div class="login-shell">
       <aside class="login-brand">
         <div class="brand-lockup">
-          <img src="/logo-lockup.svg" width="192" height="30" alt="QueryJudge" class="brand-mark-logo">
+          <img src="/logo-lockup.svg" width="191" height="30" alt="QueryJudge" class="brand-mark-logo">
           <div class="brand-caption">{{ t("page.login.brandCaption") }}</div>
         </div>
         <p class="brand-tagline">{{ t("page.login.tagline") }}</p>
