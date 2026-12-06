@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "../src/index";
+import { createClient, type RequestOptions } from "../src/index";
+import { createExportsResource } from "../src/resources/exports";
 
 function bytesResponse(bytes: Uint8Array): Response {
   return new Response(bytes, {
@@ -47,24 +48,29 @@ describe("exports", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("https://qj.example/v1/projects/p1/export");
   });
 
-  it("gives exports a long timeout override instead of the client default", async () => {
-    const fetchMock = vi.fn(async (_input: string, init?: RequestInit) => {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, 20);
-        init?.signal?.addEventListener("abort", () => {
-          clearTimeout(timer);
-          reject(init.signal?.reason);
-        });
-      });
-      return bytesResponse(new Uint8Array([1, 2, 3]));
-    });
-    const client = createClient({
-      baseUrl: "https://qj.example",
-      token: "t",
-      timeoutMs: 1,
-      fetch: fetchMock,
-    });
+  it("gives every export a 300s timeout override", async () => {
+    const calls: Array<{ method: string; path: string; opts?: RequestOptions }> = [];
+    const requestBytes = async (
+      method: string,
+      path: string,
+      opts?: RequestOptions,
+    ): Promise<Uint8Array> => {
+      calls.push({ method, path, opts });
+      return new Uint8Array();
+    };
+    const exports = createExportsResource(requestBytes);
 
-    await expect(client.exports.labelsCsv("p1")).resolves.toEqual(new Uint8Array([1, 2, 3]));
+    await exports.labelsCsv("p1");
+    await exports.performanceCsv("p1", { round_id: "r1" });
+    await exports.projectArchive("p1");
+
+    expect(calls.map((call) => call.opts?.timeoutMs)).toEqual([300_000, 300_000, 300_000]);
+    expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "GET"]);
+    expect(calls.map((call) => call.path)).toEqual([
+      "/projects/p1/labels.csv",
+      "/projects/p1/performance.csv",
+      "/projects/p1/export",
+    ]);
+    expect(calls[1].opts?.query).toEqual({ round_id: "r1" });
   });
 });
