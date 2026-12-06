@@ -12,8 +12,21 @@ export interface GlobalFlags {
   json?: boolean;
 }
 
+/** Flags specific to the `round` command group. */
+export interface RoundFlags {
+  project?: string;
+  name?: string;
+  searchSource?: string;
+  querySet?: string;
+  topN?: number;
+  judging?: string;
+  start?: boolean;
+  wait?: boolean;
+}
+
 export interface ParsedGlobalArgs {
   flags: GlobalFlags;
+  round: RoundFlags;
   positionals: string[];
   help: boolean;
   version: boolean;
@@ -31,6 +44,30 @@ const GLOBAL_OPTIONS = {
   version: { type: "boolean", short: "v" },
 } as const;
 
+const ROUND_OPTIONS = {
+  project: { type: "string" },
+  name: { type: "string" },
+  "search-source": { type: "string" },
+  "query-set": { type: "string" },
+  "top-n": { type: "string" },
+  judging: { type: "string" },
+  start: { type: "boolean" },
+  wait: { type: "boolean" },
+} as const;
+
+/** True when any round-only flag was supplied. */
+export function hasRoundFlags(flags: RoundFlags): boolean {
+  return Object.values(flags).some((value) => value !== undefined);
+}
+
+function parseTopN(raw: string): number {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new UsageError("--top-n 必须是正整数");
+  }
+  return value;
+}
+
 /** Parses a positive number of seconds into milliseconds. */
 function secondsToMs(value: string, option: string): number {
   const seconds = Number(value);
@@ -47,7 +84,7 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
   try {
     ({ values, positionals } = parseArgs({
       args: argv,
-      options: GLOBAL_OPTIONS,
+      options: { ...GLOBAL_OPTIONS, ...ROUND_OPTIONS },
       strict: true,
       allowPositionals: true,
     }));
@@ -76,8 +113,35 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
   }
   flags.json = values.json === true;
 
+  const round: RoundFlags = {};
+  if (values.project !== undefined) {
+    round.project = String(values.project);
+  }
+  if (values.name !== undefined) {
+    round.name = String(values.name);
+  }
+  if (values["search-source"] !== undefined) {
+    round.searchSource = String(values["search-source"]);
+  }
+  if (values["query-set"] !== undefined) {
+    round.querySet = String(values["query-set"]);
+  }
+  if (values["top-n"] !== undefined) {
+    round.topN = parseTopN(String(values["top-n"]));
+  }
+  if (values.judging !== undefined) {
+    round.judging = String(values.judging);
+  }
+  if (values.start === true) {
+    round.start = true;
+  }
+  if (values.wait === true) {
+    round.wait = true;
+  }
+
   return {
     flags,
+    round,
     positionals,
     help: values.help === true,
     version: values.version === true,

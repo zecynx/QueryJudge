@@ -1,5 +1,15 @@
 import { readFileSync } from "node:fs";
-import { parseGlobalArgs, type GlobalFlags } from "./args.js";
+import {
+  createClient,
+  type QueryJudgeClient,
+} from "@queryjudge/api-client";
+import {
+  hasRoundFlags,
+  parseGlobalArgs,
+  type GlobalFlags,
+  type RoundFlags,
+} from "./args.js";
+import { assertRoundInvocation, runRound } from "./commands/rounds.js";
 import {
   defaultConfigPath,
   redactToken,
@@ -20,6 +30,7 @@ export { EXIT_OK, EXIT_REGRESSION, EXIT_RUNTIME, EXIT_USAGE };
 export { RuntimeError, UsageError } from "./errors.js";
 export { ConfigError } from "./errors.js";
 export type { GlobalFlags } from "./args.js";
+export type { RoundFlags } from "./args.js";
 export type { ResolvedConfig } from "./config.js";
 
 /** Injectable process dependencies, used by tests and later commands. */
@@ -31,7 +42,15 @@ export interface CliDeps {
   sleep: (ms: number) => Promise<void>;
   fetch?: typeof fetch;
   home?: string;
+  /**
+   * Pre-built API client. Tests and embedders set this to avoid config
+   * resolution and network setup; production builds one from resolved config.
+   */
+  client?: QueryJudgeClient;
 }
+
+const DEFAULT_COMMAND_TIMEOUT_MS = 1_800_000;
+const DEFAULT_POLL_INTERVAL_MS = 5_000;
 
 const USAGE = `Usage: qj <command> [options]
 
@@ -39,25 +58,23 @@ Commands:
   config set       Write the config file
   config show      Print the effective config (token redacted)
   config path      Print the config file path
+  round create     Create a round (optionally start and wait)
+  round start      Start a round
+  round wait       Wait for a round to reach done
 
 Global options:
   --base-url <url>       Override the QueryJudge origin
   --token <token>        Override the API token
   --api-prefix <prefix>  API prefix (default /v1, legacy /api)
-  --timeout <seconds>    Per-request timeout in seconds
-  --interval <seconds>   Polling interval in seconds
+  --timeout <seconds>    Command deadline in seconds (default 1800)
+  --interval <seconds>   Polling interval in seconds (default 5)
   --config <path>        Config file path
   --json                 Machine-readable output where supported
   -h, --help             Show this help
   -v, --version          Show the version
 `;
 
-const KNOWN_FUTURE_COMMANDS = new Set([
-  "rounds",
-  "export",
-  "baseline",
-  "compare",
-]);
+const KNOWN_FUTURE_COMMANDS = new Set(["export", "baseline", "compare"]);
 
 function readVersion(): string {
   try {
@@ -85,6 +102,47 @@ function configPathFor(flags: GlobalFlags, deps: CliDeps): string {
     flags.configPath ??
     defaultConfigPath({ env: deps.env, home: deps.home })
   );
+}
+
+function createConfiguredClient(
+  flags: GlobalFlags,
+  deps: CliDeps,
+): QueryJudgeClient {
+  const config = resolveConfig({
+    flags,
+    env: deps.env,
+    configPath: configPathFor(flags, deps),
+    home: deps.home,
+  });
+  return createClient({
+    baseUrl: config.baseUrl,
+    token: config.token,
+    apiPrefix: config.apiPrefix,
+    timeoutMs: config.requestTimeoutMs,
+    fetch: deps.fetch,
+  });
+}
+
+function runRoundCommand(
+  args: string[],
+  flags: GlobalFlags,
+  roundFlags: RoundFlags,
+  deps: CliDeps,
+): Promise<number> {
+  // Validate the subcommand before config resolution so `qj round` alone is a
+  // usage error even when no config exists.
+  assertRoundInvocation(args);
+  const client = deps.client ?? createConfiguredClient(flags, deps);
+  return runRound(args, {
+    client,
+    flags: roundFlags,
+    json: flags.json === true,
+    timeoutMs: flags.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+    intervalMs: flags.intervalMs ?? DEFAULT_POLL_INTERVAL_MS,
+    now: deps.now,
+    sleep: deps.sleep,
+    stdout: deps.stdout,
+  });
 }
 
 function runConfig(
@@ -179,8 +237,14 @@ export async function main(
       deps.stderr(USAGE);
       return EXIT_USAGE;
     }
+    if (command !== "round" && hasRoundFlags(parsed.round)) {
+      throw new UsageError("--project、--name 等选项仅用于 round 命令。");
+    }
     if (command === "config") {
       return runConfig([command, ...rest], parsed.flags, deps);
+    }
+    if (command === "round") {
+      return await runRoundCommand(rest, parsed.flags, parsed.round, deps);
     }
     if (KNOWN_FUTURE_COMMANDS.has(command)) {
       throw new UsageError(`子命令尚未实现: ${command}`);
