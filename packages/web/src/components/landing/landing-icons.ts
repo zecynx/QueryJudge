@@ -4,7 +4,7 @@ export const LANDING_ICON_NAMES = [
   "split-check",
   "plug",
   "layers",
-  "gavel",
+  "scale",
   "cascade",
   "twin-model",
   "handoff",

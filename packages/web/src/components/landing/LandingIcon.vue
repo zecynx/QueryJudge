@@ -53,20 +53,16 @@ withDefaults(defineProps<{ name: LandingIconName; size?: number }>(), { size: 20
       <path d="M3 17l9 4 9-4" />
     </template>
 
-    <template v-else-if="name === 'gavel'">
-      <path d="M13.5 2.5l8 8-3 3-8-8 3-3z" />
-      <path d="M10.5 11.5l-6 6" />
-      <path d="M4 20h8" />
+    <template v-else-if="name === 'scale'">
+      <path d="M12 3v18" />
+      <path d="M4 7h16" />
+      <path d="M4 7l-3 6h6l-3-6z" />
+      <path d="M20 7l-3 6h6l-3-6z" />
+      <path d="M8 21h8" />
     </template>
 
     <template v-else-if="name === 'cascade'">
-      <path d="M3 4h18" />
-      <path d="M12 4v4" />
-      <path d="M6 8h12" />
-      <path d="M8 8v5" />
-      <path d="M16 8v5" />
-      <rect x="5" y="13" width="6" height="5" />
-      <rect x="13" y="13" width="6" height="5" />
+      <path d="M3 4h18l-7 8v5l-4 2v-7L3 4z" />
     </template>
 
     <template v-else-if="name === 'twin-model'">
@@ -77,12 +73,10 @@ withDefaults(defineProps<{ name: LandingIconName; size?: number }>(), { size: 20
     </template>
 
     <template v-else-if="name === 'handoff'">
-      <rect x="3" y="8" width="7" height="7" />
-      <rect x="5" y="10" width="3" height="3" />
-      <path d="M10.5 11.5h4" />
-      <path d="M12.5 9.5l2 2-2 2" />
-      <circle cx="18" cy="9" r="2.5" />
-      <path d="M14 19c0-2.2 1.8-4 4-4s4 1.8 4 4" />
+      <path d="M3 9h14" />
+      <path d="M14 6l3 3-3 3" />
+      <path d="M21 15H7" />
+      <path d="M10 12l-3 3 3 3" />
     </template>
 
     <template v-else-if="name === 'two-users'">

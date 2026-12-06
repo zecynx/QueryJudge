@@ -59,7 +59,7 @@ const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as strin
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
 const pains = computed(() => tm("page.landing.pains") as Pillar[]);
 const flowSteps = computed(() => tm("page.landing.flow") as FlowStep[]);
-const flowIcons = ["plug", "layers", "gavel"] as const;
+const flowIcons = ["plug", "layers", "scale"] as const;
 const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
