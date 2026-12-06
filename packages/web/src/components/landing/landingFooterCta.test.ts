@@ -31,12 +31,13 @@ beforeEach(() => {
 });
 
 describe("landing footer CTA", () => {
-  it("offers both demo roles with credentials copy on the demo instance", () => {
+  it("offers both demo roles without exposing credentials", () => {
     const el = mount("demo");
 
     expect(el.textContent).toContain("进入演示");
     expect(el.textContent).toContain("用演示账号直接进入，查看一轮完整评测。");
-    expect(el.textContent).toContain("demo-rater");
+    expect(el.textContent).not.toContain("demo-rater");
+    expect(el.textContent).not.toContain("demo2026");
     expect(el.textContent).toContain("以标注员身份体验");
     expect(el.textContent).toContain("以管理员身份体验");
   });

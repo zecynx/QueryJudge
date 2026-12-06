@@ -42,9 +42,6 @@ const ctaLabel = computed(() => {
     <div class="footer-cta-copy">
       <p class="footer-cta-title">{{ title }}</p>
       <p class="footer-cta-note">{{ note }}</p>
-      <p v-if="isDemo" class="footer-demo-note">
-        {{ t("page.landing.heroDemoNote") }}
-      </p>
       <p v-if="error" class="footer-cta-error" role="alert">
         {{ t("page.landing.heroDemoError") }}
       </p>
@@ -99,16 +96,6 @@ const ctaLabel = computed(() => {
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.7;
-}
-
-.footer-demo-note {
-  max-width: 44em;
-  margin: 10px 0 0;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
 }
 
 .footer-cta-error {

@@ -183,9 +183,6 @@ async function enterAs(role: DemoRole): Promise<void> {
           <p v-if="enterError" class="hero-error" role="alert">
             {{ t("page.landing.heroDemoError") }}
           </p>
-          <p v-if="isDemoInstance" class="hero-demo-note">
-            {{ t("page.landing.heroDemoNote") }}
-          </p>
         </div>
         <HeroBoard class="hero-panel" />
       </section>
@@ -540,16 +537,6 @@ main {
   margin: 16px 0 0;
   color: var(--danger);
   font-size: 13px;
-}
-
-.hero-demo-note {
-  max-width: 38em;
-  margin: 20px 0 0;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
 }
 
 .hero-panel {

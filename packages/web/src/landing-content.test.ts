@@ -100,9 +100,9 @@ describe("landing content (repositioning)", () => {
     }
   });
 
-  it("demo reset wording is consistent across banner, hero note, and footer", () => {
-    expect(landing.heroDemoNote).toContain("03:17 (UTC)");
-    expect(messages.layout.demoBanner).toContain("03:17 (UTC)");
+  it("demo reset wording is consistent across banner and footer", () => {
     expect(landing.footerDemoNote).toContain("03:17 (UTC)");
+    expect(messages.layout.demoBanner).toContain("03:17 (UTC)");
+    expect(landing).not.toHaveProperty("heroDemoNote");
   });
 });

@@ -1388,7 +1388,6 @@ export default {
         "搭建 Human-AI 协同评测机制，按场景决定 AI 与测评人员如何分工。",
         "校准、双盲与仲裁机制保障结果可信，每一轮产出可对比的量化指标。",
       ],
-      heroDemoNote: "标注员 demo-rater{'@'}queryjudge.dev · 管理员 demo-admin{'@'}queryjudge.dev · 密码均 demo2026 · 数据每日 03:17 (UTC) 重置",
       heroDemoError: "演示登录失败，请稍后重试",
       heroBoard: {
         head: "示例运行 · 第 2 轮",
