@@ -17,4 +17,10 @@ describe("landing hierarchy", () => {
     expect(source).toMatch(/\.section-index\s*\{[^}]*color:\s*var\(--text-faint\)/s);
     expect(source).toMatch(/\.section-index\s*\{[^}]*border-right:\s*1px solid var\(--line\)/s);
   });
+
+  it("replaces flow step numbers with an icon pipeline", () => {
+    expect(source).not.toContain('class="flow-num"');
+    expect(source).toContain("LandingIcon");
+    expect(source).toContain("flowIcons");
+  });
 });
