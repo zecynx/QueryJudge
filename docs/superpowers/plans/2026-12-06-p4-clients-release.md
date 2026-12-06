@@ -971,6 +971,7 @@ git commit -m "feat(mcp): migrate to api-client and relicense as MIT"
 **Files:**
 - Modify: `packages/web/src/api/client.ts`
 - Modify: `packages/web/src/pages/PerformancePage.vue:135`
+- Modify: `packages/web/vite.config.ts`
 - Test: `packages/web/src/api/client.test.ts` (create if absent)
 
 **Interfaces:**
@@ -1000,7 +1001,7 @@ const versioned =
   path === "/api" ? "/v1" : path.startsWith("/api/") ? `/v1/${path.slice("/api/".length)}` : path;
 ```
 
-`PerformancePage.vue` 的直接 `fetch` 改为 `/v1/projects/.../performance.csv`。
+`PerformancePage.vue` 的直接 `fetch` 改为 `/v1/projects/.../performance.csv`。`vite.config.ts` 的 `server.proxy` 同时转发 `/api` 与 `/v1`（同一个 `http://localhost:8787`），否则 `pnpm dev` 下 `/v1/*` 会落到 Vite 的 SPA。
 
 - [ ] **Step 4: 确认 GREEN**
 
