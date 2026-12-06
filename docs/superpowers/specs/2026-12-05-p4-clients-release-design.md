@@ -269,6 +269,7 @@ await client.rounds.metrics(roundId, { k: [10], perQuery: true });
 - token 脱敏：任何错误信息里出现 token 都用 `<redacted>` 替换（沿用现有实现）。
 - 二进制/文本：`requestBytes` / `requestText` 用于 `labels.csv`、`performance.csv`、项目 tar.gz。
 - 每个资源方法内部拼相对路径（不含前缀），前缀由传输层统一加，保证 `apiPrefix` 可切换。
+- 请求级 `timeoutMs` 可覆盖客户端默认值；导出（labels/performance CSV、project tar.gz）默认用 5 分钟，避免默认 10 秒在流式大响应中途 abort。
 - `rounds.metrics` 的返回类型把 `per_query` 标为可选；需要它的调用方（CLI 基线）自己检查缺失并报错，传输层不伪造。
 
 **覆盖范围**：MCP 现有工具用到的端点 + CLI 所需端点，按资源分组：projects、queries、query-sets、search-sources、golden-tasks、llm-configs、llm-calibrations、rounds、metrics/compare、qc、invalidations、resample、tasks、judgments、exam、arbitration、audit、performance、export。不覆盖 auth/tokens/demo（本期 CLI/MCP 不用；token 由 Web 签发）。

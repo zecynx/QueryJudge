@@ -373,6 +373,7 @@ performanceCsv(projectId: string, query?: { from?: string; to?: string; round_id
 projectArchive(projectId: string): Promise<Uint8Array>;
 ```
 - `createClient` 返回对象增加 `rounds`、`performance`、`exports`。
+- 三个 export 方法传 `timeoutMs: 300_000`（R12）：导出是流式大响应，10s 默认会中途 abort；其余方法用客户端默认超时。
 
 - [ ] **Step 1: 写失败测试（URL 与字节透传）**
 
@@ -404,7 +405,7 @@ Expected: `client.rounds`/`exports` 不存在。
 
 - [ ] **Step 3: 实现资源**
 
-每个方法只拼相对路径并转调 `request`/`requestBytes`；`metrics` 的 query 映射 `perQuery ? 1 : undefined`、`relevance_threshold`；`compare` 的 `k` 默认不传（服务端默认 10）；`labelsCsv` 用 `requestBytes("GET", `/projects/${encodeURIComponent(id)}/labels.csv`)`。
+每个方法只拼相对路径并转调 `request`/`requestBytes`；`metrics` 的 query 映射 `perQuery ? 1 : undefined`、`relevance_threshold`；`compare` 的 `k` 默认不传（服务端默认 10）；`labelsCsv` 用 `requestBytes("GET", `/projects/${encodeURIComponent(id)}/labels.csv`, { timeoutMs: 300_000 })`。三个 export 方法都传 `timeoutMs: 300_000`（R12）。
 
 - [ ] **Step 4: 确认 GREEN + 构建**
 
