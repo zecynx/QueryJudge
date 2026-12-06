@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import HeroBoard from "../components/landing/HeroBoard.vue";
+import FlowConsole from "../components/landing/FlowConsole.vue";
 import FooterCta from "../components/landing/FooterCta.vue";
 import LandingIcon from "../components/landing/LandingIcon.vue";
 import ModeGrid from "../components/landing/ModeGrid.vue";
@@ -46,10 +47,6 @@ const ctaLabel = computed(() => {
   }
 });
 
-interface FlowStep {
-  title: string;
-  desc: string;
-}
 interface Pillar {
   title: string;
   desc: string;
@@ -58,8 +55,6 @@ interface Pillar {
 
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
-const flowSteps = computed(() => tm("page.landing.flow") as FlowStep[]);
-const flowIcons = ["plug", "layers", "scale"] as const;
 const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
@@ -205,17 +200,7 @@ async function enterAs(role: DemoRole): Promise<void> {
             <p class="section-note">{{ t("page.landing.flowNote") }}</p>
           </div>
         </header>
-        <ol class="flow">
-          <li v-for="(step, index) in flowSteps" :key="step.title" class="flow-step">
-            <span class="feature-icon">
-              <LandingIcon :name="flowIcons[index]" />
-            </span>
-            <div>
-              <h3 class="flow-title">{{ step.title }}</h3>
-              <p class="flow-desc">{{ step.desc }}</p>
-            </div>
-          </li>
-        </ol>
+        <FlowConsole />
       </section>
 
       <section id="modes" class="section section--band">
@@ -627,54 +612,6 @@ section[id] {
   color: var(--text-muted);
 }
 
-.flow {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.flow-step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-.flow-step:not(:last-child)::after {
-  position: absolute;
-  top: 20px;
-  left: 40px;
-  width: calc(100% - 8px);
-  height: 1px;
-  background: var(--line-strong);
-  content: "";
-}
-
-.flow .feature-icon {
-  position: relative;
-  z-index: 1;
-  background: var(--bg);
-}
-
-.flow-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.flow-desc {
-  margin: 8px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.75;
-}
-
 .pillar-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -886,34 +823,6 @@ section[id] {
   .section {
     min-height: auto;
     padding: 64px 0;
-  }
-
-  .flow {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .flow-step {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr);
-    column-gap: 16px;
-    padding: 18px 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .flow-step:first-child {
-    border-top-color: var(--line-strong);
-  }
-
-  .flow-step:not(:last-child)::after {
-    top: 58px;
-    left: 20px;
-    width: 1px;
-    height: calc(100% - 40px);
-  }
-
-  .flow-step > div {
-    min-width: 0;
   }
 
   .deploy-grid {

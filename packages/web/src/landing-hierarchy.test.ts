@@ -24,10 +24,9 @@ describe("landing hierarchy", () => {
     expect(source).toContain('class="case-strip"');
   });
 
-  it("replaces flow step numbers with an icon pipeline", () => {
+  it("renders the three-step flow as a console", () => {
+    expect(source).toContain("<FlowConsole");
     expect(source).not.toContain('class="flow-num"');
-    expect(source).toContain("LandingIcon");
-    expect(source).toContain("flowIcons");
   });
 
   it("replaces the mode ladder with the 2x2 ModeGrid", () => {
