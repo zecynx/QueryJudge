@@ -4,6 +4,16 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.5.1] - 2026-12-06
+
+### Landing Page
+
+- 02 建轮次改用独立查询集名称「耳机类目 · 核心查询集」；三条耳机查询仍只作为查询词展示
+- 03 HAI 协同评测改为四模式对比矩阵：常规判定与人工角色分列，明确 AI 级联 / AI 双评的分歧人工盲仲裁、AI 级联故障降级，以及 AI + 人 / 双人评的人工票
+- 03 桌面高度从约 808px 收到 720px 以内；961–1024px 常规值换行，641–960px 两列，≤640px 单列
+- 修正 HAI 脚注：复评两票分歧、抽检翻案或故障降级后的双人分歧进入仲裁
+- 查询集命名与 HAI 矩阵文案进入内容测试；Lighthouse Accessibility / Best Practices / SEO 保持 1.0
+
 ## [2.5.0] - 2026-12-06
 
 ### 版本化 API 与客户端
