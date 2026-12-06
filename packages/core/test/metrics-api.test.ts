@@ -55,12 +55,19 @@ interface MetricsBody {
     arbitration: number;
     resample_overturns: number;
   };
+  per_query?: Array<{
+    query_id: string;
+    query_text: string;
+    ndcg: Record<string, number>;
+  }>;
 }
 
 let db: Database;
 let tenantId = "";
 
 let mainRoundId = "";
+let mainQ1Id = "";
+let mainQ2Id = "";
 let partialRoundId = "";
 let emptyRoundId = "";
 let wideRoundId = ""; // levels=6 project
@@ -337,6 +344,8 @@ beforeAll(async () => {
     frequency: 1,
   });
   mainRoundId = await makeRound(projectId, "main", "done");
+  mainQ1Id = q1;
+  mainQ2Id = q2;
 
   // q1, rank1: dual human agreement on 3 -> human_agreed.
   const q1p1 = await makePair(projectId, mainRoundId, q1, "m-q1-p1", 1);
@@ -762,6 +771,43 @@ describe("GET /api/rounds/:id/metrics", () => {
     expect(body.overall.mrr["5"]).toBeCloseTo(1, 10);
     // NDCG is threshold-independent.
     expect(body.overall.ndcg["5"]).toBeCloseTo(0.9484152785228392, 10);
+  });
+
+  it("adds per_query rows only when requested", async () => {
+    const plain = await fetchMetrics(mainRoundId, pmCookie, "?k=5");
+    const plainBody = await plain.json<MetricsBody>();
+    expect(plainBody).not.toHaveProperty("per_query");
+
+    const res = await fetchMetrics(mainRoundId, pmCookie, "?k=5&per_query=1");
+    expect(res.status).toBe(200);
+    const body = await res.json<MetricsBody>();
+    // computeMetrics sorts perQuery by query_id (random UUIDs in the fixture),
+    // so assert membership, not array order.
+    expect(body.per_query).toHaveLength(2);
+    expect(body.per_query).toEqual(
+      expect.arrayContaining([
+        {
+          query_id: mainQ1Id,
+          query_text: "iphone 15",
+          ndcg: { "5": 0.9508013338940989 },
+        },
+        {
+          query_id: mainQ2Id,
+          query_text: "running shoes",
+          ndcg: { "5": 0.7098097413968655 },
+        },
+      ]),
+    );
+
+    const truthy = await fetchMetrics(
+      mainRoundId,
+      pmCookie,
+      "?k=5&per_query=true",
+    );
+    expect((await truthy.json<MetricsBody>()).per_query).toHaveLength(2);
+
+    const off = await fetchMetrics(mainRoundId, pmCookie, "?k=5&per_query=0");
+    expect(await off.json<MetricsBody>()).not.toHaveProperty("per_query");
   });
 
   it("rejects invalid params with 400", async () => {

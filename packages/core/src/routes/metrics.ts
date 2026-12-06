@@ -129,6 +129,8 @@ function invalidParams(c: { json: (body: unknown, status: number) => Response },
  *   resample_records with overturned=1).
  * - total_pairs counts every pair of the round, finalized or not, so a
  *   partial round shows graded_pairs < total_pairs.
+ * - per_query (?per_query=1 or ?per_query=true only) lists each graded
+ *   query's id, text, and ndcg by k; absent from the default response.
  */
 app.get(
   "/rounds/:id/metrics",
@@ -228,6 +230,10 @@ app.get(
       );
     coverage.resample_overturns = overturnRows[0]?.n ?? 0;
 
+    const includePerQuery =
+      c.req.query("per_query") === "1" ||
+      c.req.query("per_query") === "true";
+
     return c.json({
       round_id: round.id,
       status: round.status,
@@ -241,6 +247,15 @@ app.get(
       by_category: metrics.byCategory,
       by_query_type: metrics.byQueryType,
       coverage,
+      ...(includePerQuery
+        ? {
+            per_query: metrics.perQuery.map((q) => ({
+              query_id: q.queryId,
+              query_text: q.queryText,
+              ndcg: q.ndcg,
+            })),
+          }
+        : {}),
     });
   },
 );
