@@ -37,10 +37,34 @@ export interface ExportFlags {
   relevanceThreshold?: number;
 }
 
+/** Metric-selection flags shared by export, baseline, and compare. */
+interface MetricFlags {
+  k?: number;
+  gain?: "exp" | "linear";
+  weight?: "frequency" | "none";
+  relevanceThreshold?: number;
+}
+
+/** Flags specific to `baseline save`. */
+export interface BaselineFlags extends MetricFlags {
+  output?: string;
+}
+
+/** Flags specific to `compare`. */
+export interface CompareFlags extends MetricFlags {
+  baselineRound?: string;
+  baseline?: string;
+  overallOnly?: boolean;
+  maxDrop?: number;
+  maxQueryDrop?: number;
+}
+
 export interface ParsedGlobalArgs {
   flags: GlobalFlags;
   round: RoundFlags;
   export: ExportFlags;
+  baseline: BaselineFlags;
+  compare: CompareFlags;
   positionals: string[];
   help: boolean;
   version: boolean;
@@ -78,6 +102,14 @@ const EXPORT_OPTIONS = {
   "relevance-threshold": { type: "string" },
 } as const;
 
+const COMPARE_OPTIONS = {
+  "baseline-round": { type: "string" },
+  baseline: { type: "string" },
+  "overall-only": { type: "boolean" },
+  "max-drop": { type: "string" },
+  "max-query-drop": { type: "string" },
+} as const;
+
 /** True when any round-only flag was supplied. */
 export function hasRoundFlags(flags: RoundFlags): boolean {
   return Object.values(flags).some((value) => value !== undefined);
@@ -96,15 +128,24 @@ export function hasRoundOnlyFlags(flags: RoundFlags): boolean {
   );
 }
 
-/** True when an export-only flag was supplied. `--project` is shared with `round`. */
-export function hasExportOnlyFlags(flags: ExportFlags): boolean {
+/** True when any metric-selection flag was supplied. */
+export function hasMetricFlags(flags: MetricFlags): boolean {
   return (
-    flags.output !== undefined ||
-    flags.format !== undefined ||
     flags.k !== undefined ||
     flags.gain !== undefined ||
     flags.weight !== undefined ||
     flags.relevanceThreshold !== undefined
+  );
+}
+
+/** True when a flag that only `compare` understands was supplied. */
+export function hasCompareOnlyFlags(flags: CompareFlags): boolean {
+  return (
+    flags.baselineRound !== undefined ||
+    flags.baseline !== undefined ||
+    flags.overallOnly === true ||
+    flags.maxDrop !== undefined ||
+    flags.maxQueryDrop !== undefined
   );
 }
 
@@ -157,6 +198,14 @@ function parseThreshold(raw: string): number {
   return value;
 }
 
+function parseNonNegative(raw: string, option: string): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new UsageError(`--${option} 必须是非负数`);
+  }
+  return value;
+}
+
 /** Parses a positive number of seconds into milliseconds. */
 function secondsToMs(value: string, option: string): number {
   const seconds = Number(value);
@@ -173,7 +222,12 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
   try {
     ({ values, positionals } = parseArgs({
       args: argv,
-      options: { ...GLOBAL_OPTIONS, ...ROUND_OPTIONS, ...EXPORT_OPTIONS },
+      options: {
+        ...GLOBAL_OPTIONS,
+        ...ROUND_OPTIONS,
+        ...EXPORT_OPTIONS,
+        ...COMPARE_OPTIONS,
+      },
       strict: true,
       allowPositionals: true,
     }));
@@ -254,10 +308,61 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
     );
   }
 
+  const baseline: BaselineFlags = {};
+  if (exportFlags.output !== undefined) {
+    baseline.output = exportFlags.output;
+  }
+  if (exportFlags.k !== undefined) {
+    baseline.k = exportFlags.k;
+  }
+  if (exportFlags.gain !== undefined) {
+    baseline.gain = exportFlags.gain;
+  }
+  if (exportFlags.weight !== undefined) {
+    baseline.weight = exportFlags.weight;
+  }
+  if (exportFlags.relevanceThreshold !== undefined) {
+    baseline.relevanceThreshold = exportFlags.relevanceThreshold;
+  }
+
+  const compare: CompareFlags = {};
+  if (exportFlags.k !== undefined) {
+    compare.k = exportFlags.k;
+  }
+  if (exportFlags.gain !== undefined) {
+    compare.gain = exportFlags.gain;
+  }
+  if (exportFlags.weight !== undefined) {
+    compare.weight = exportFlags.weight;
+  }
+  if (exportFlags.relevanceThreshold !== undefined) {
+    compare.relevanceThreshold = exportFlags.relevanceThreshold;
+  }
+  if (values["baseline-round"] !== undefined) {
+    compare.baselineRound = String(values["baseline-round"]);
+  }
+  if (values.baseline !== undefined) {
+    compare.baseline = String(values.baseline);
+  }
+  if (values["overall-only"] === true) {
+    compare.overallOnly = true;
+  }
+  if (values["max-drop"] !== undefined) {
+    compare.maxDrop = parseNonNegative(String(values["max-drop"]), "max-drop");
+  }
+  if (values["max-query-drop"] !== undefined) {
+    compare.maxQueryDrop = parseNonNegative(
+      String(values["max-query-drop"]),
+      "max-query-drop",
+    );
+  }
+
   return {
     flags,
     round,
     export: exportFlags,
+    baseline,
+    compare,
     positionals,
     help: values.help === true,
     version: values.version === true,

@@ -4,14 +4,25 @@ import {
   type QueryJudgeClient,
 } from "@queryjudge/api-client";
 import {
-  hasExportOnlyFlags,
+  hasCompareOnlyFlags,
+  hasMetricFlags,
   hasRoundFlags,
   hasRoundOnlyFlags,
   parseGlobalArgs,
+  type BaselineFlags,
+  type CompareFlags,
   type ExportFlags,
   type GlobalFlags,
   type RoundFlags,
 } from "./args.js";
+import {
+  assertBaselineInvocation,
+  runBaseline,
+} from "./commands/baseline.js";
+import {
+  assertCompareInvocation,
+  runCompare,
+} from "./commands/compare.js";
 import {
   assertExportInvocation,
   runExport,
@@ -36,7 +47,13 @@ import {
 export { EXIT_OK, EXIT_REGRESSION, EXIT_RUNTIME, EXIT_USAGE };
 export { RuntimeError, UsageError } from "./errors.js";
 export { ConfigError } from "./errors.js";
-export type { ExportFlags, GlobalFlags, RoundFlags } from "./args.js";
+export type {
+  BaselineFlags,
+  CompareFlags,
+  ExportFlags,
+  GlobalFlags,
+  RoundFlags,
+} from "./args.js";
 export type { ResolvedConfig } from "./config.js";
 
 /** Injectable process dependencies, used by tests and later commands. */
@@ -75,6 +92,8 @@ Commands:
   export labels    Export gold labels CSV
   export performance  Export a project performance report (JSON or CSV)
   export project   Export a project archive (tar.gz)
+  baseline save    Save a queryjudge.baseline/v1 snapshot of a done round
+  compare          Compare a round with a baseline round or snapshot file
 
 Export options:
   --project <id>         Project id for labels/performance
@@ -84,6 +103,13 @@ Export options:
   --gain exp|linear      Gain function for metrics
   --weight frequency|none  Weight function for metrics
   --relevance-threshold <n>  Relevance threshold for metrics
+
+Compare options:
+  --baseline-round <id>  Compare against another done round in the same project
+  --baseline <file>      Compare against a queryjudge.baseline/v1 snapshot
+  --max-drop <n>         Tolerated overall NDCG drop (default 0.02)
+  --max-query-drop <n>   Tolerated NDCG drop per shared query (default off)
+  --overall-only         Skip per-query gating (rejects --max-query-drop)
 
 Global options:
   --base-url <url>       Override the QueryJudge origin
@@ -96,8 +122,6 @@ Global options:
   -h, --help             Show this help
   -v, --version          Show the version
 `;
-
-const KNOWN_FUTURE_COMMANDS = new Set(["baseline", "compare"]);
 
 function readVersion(): string {
   try {
@@ -184,6 +208,44 @@ function runExportCommand(
     cwd: deps.cwd ?? process.cwd(),
     stdout: deps.stdout,
     stdoutBytes: deps.stdoutBytes,
+  });
+}
+
+function runBaselineCommand(
+  args: string[],
+  flags: GlobalFlags,
+  baselineFlags: BaselineFlags,
+  deps: CliDeps,
+): Promise<number> {
+  // Validate before config resolution so `qj baseline` alone is a usage error
+  // even when no config exists.
+  assertBaselineInvocation(args, baselineFlags);
+  const client = deps.client ?? createConfiguredClient(flags, deps);
+  return runBaseline(args, {
+    client,
+    flags: baselineFlags,
+    cwd: deps.cwd ?? process.cwd(),
+    now: deps.now,
+    stdout: deps.stdout,
+  });
+}
+
+function runCompareCommand(
+  args: string[],
+  flags: GlobalFlags,
+  compareFlags: CompareFlags,
+  deps: CliDeps,
+): Promise<number> {
+  // Validate before config resolution so `qj compare` alone is a usage error
+  // even when no config exists.
+  assertCompareInvocation(args, compareFlags);
+  const client = deps.client ?? createConfiguredClient(flags, deps);
+  return runCompare(args, {
+    client,
+    flags: compareFlags,
+    json: flags.json === true,
+    cwd: deps.cwd ?? process.cwd(),
+    stdout: deps.stdout,
   });
 }
 
@@ -291,8 +353,30 @@ export async function main(
     if (command === "export" && hasRoundOnlyFlags(parsed.round)) {
       throw new UsageError("--name 等选项仅用于 round 命令。");
     }
-    if (command !== "export" && hasExportOnlyFlags(parsed.export)) {
-      throw new UsageError("--format、-o、--k 等选项仅用于 export 命令。");
+    if (command !== "export" && parsed.export.format !== undefined) {
+      throw new UsageError("--format 仅用于 export 命令。");
+    }
+    if (
+      command !== "export" &&
+      command !== "baseline" &&
+      parsed.export.output !== undefined
+    ) {
+      throw new UsageError("-o/--output 仅用于 export 和 baseline 命令。");
+    }
+    if (
+      command !== "export" &&
+      command !== "baseline" &&
+      command !== "compare" &&
+      hasMetricFlags(parsed.export)
+    ) {
+      throw new UsageError(
+        "--k、--gain、--weight 等选项仅用于 export、baseline 和 compare 命令。",
+      );
+    }
+    if (command !== "compare" && hasCompareOnlyFlags(parsed.compare)) {
+      throw new UsageError(
+        "--baseline、--overall-only、--max-drop 等选项仅用于 compare 命令。",
+      );
     }
     if (command === "config") {
       return runConfig([command, ...rest], parsed.flags, deps);
@@ -303,8 +387,11 @@ export async function main(
     if (command === "export") {
       return await runExportCommand(rest, parsed.flags, parsed.export, deps);
     }
-    if (KNOWN_FUTURE_COMMANDS.has(command)) {
-      throw new UsageError(`子命令尚未实现: ${command}`);
+    if (command === "baseline") {
+      return await runBaselineCommand(rest, parsed.flags, parsed.baseline, deps);
+    }
+    if (command === "compare") {
+      return await runCompareCommand(rest, parsed.flags, parsed.compare, deps);
     }
     throw new UsageError(`未知子命令: ${command}`);
   } catch (error) {

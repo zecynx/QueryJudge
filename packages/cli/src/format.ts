@@ -4,6 +4,9 @@ import { RuntimeError } from "./errors.js";
 const PRE_2_5_HINT =
   "服务端可能早于 2.5.0，升级或设置 QUERYJUDGE_API_PREFIX=/api。";
 
+/** Shared hint for a metrics response that predates the 2.5.0 API. */
+export { PRE_2_5_HINT };
+
 /**
  * CSV cell escaping matching the worker's `csvCell`: quote when the value
  * carries a comma, quote, or line break, doubling inner quotes. Prefix a

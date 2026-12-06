@@ -192,7 +192,8 @@ function emitBytes(
   atomicWrite(resolveTarget(options.cwd, target), bytes);
 }
 
-function resolveTarget(cwd: string, path: string): string {
+/** Resolves a relative output path against `cwd`. */
+export function resolveTarget(cwd: string, path: string): string {
   return isAbsolute(path) ? path : resolve(cwd, path);
 }
 
@@ -200,7 +201,7 @@ function resolveTarget(cwd: string, path: string): string {
  * Writes through a sibling temp file and renames it into place, so a failure
  * never truncates an existing target or leaves a partial archive/CSV.
  */
-function atomicWrite(target: string, data: string | Uint8Array): void {
+export function atomicWrite(target: string, data: string | Uint8Array): void {
   const tmp = join(
     dirname(target),
     `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`,
