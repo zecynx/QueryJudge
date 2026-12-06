@@ -6,14 +6,30 @@ import {
   primaryKey,
   timestamp,
   type AnyPgColumn,
+  type ConvertCustomConfig,
+  type PgCustomColumnBuilder,
 } from "drizzle-orm/pg-core";
 import { dbNow } from "./time";
 
 const cText = customType<{ data: string }>({ dataType: () => 'text COLLATE "C"' });
 
-// customType has no `enum` config; `.$type` restores the literal unions that
-// SQLite's `text(..., { enum })` provides without changing the storage type.
-const cEnumText = <U extends string>(name: string) => cText(name).$type<U>();
+// customType has no `enum` config and hardcodes `enumValues: undefined`; the
+// explicit builder type restores the literal union and its `enumValues`
+// metadata that SQLite's `text(..., { enum })` provides, without changing the
+// storage type. Callers keep deriving unions from `column.enumValues`.
+type EnumTextConfig<U extends string> = Omit<
+  ConvertCustomConfig<string, { data: string }>,
+  "enumValues"
+> & { enumValues: U[]; $type: U };
+
+type EnumTextBuilder<U extends string> = PgCustomColumnBuilder<
+  EnumTextConfig<U>
+> & {
+  _: { $type: U; enumValues: U[] };
+};
+
+const cEnumText = <U extends string>(name: string) =>
+  cText(name) as unknown as EnumTextBuilder<U>;
 
 type QuerySetMethod =
   | "random"
