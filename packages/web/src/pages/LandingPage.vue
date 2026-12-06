@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import AiCapabilityStack from "../components/landing/AiCapabilityStack.vue";
+import DeployTopology from "../components/landing/DeployTopology.vue";
 import HeroBoard from "../components/landing/HeroBoard.vue";
 import FlowConsole from "../components/landing/FlowConsole.vue";
 import FooterCta from "../components/landing/FooterCta.vue";
@@ -50,8 +51,6 @@ const ctaLabel = computed(() => {
 
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
-
-const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
 
 onMounted(async () => {
   const loggedIn = await auth.fetchMe();
@@ -239,23 +238,21 @@ async function enterAs(role: DemoRole): Promise<void> {
         </div>
       </section>
 
-      <section id="deploy" class="section section--deploy section--band">
-        <div class="deploy-grid">
-          <div class="deploy-main">
-            <span class="section-index" aria-hidden="true">07</span>
-            <div>
-              <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
-              <p class="deploy-note">{{ t("page.landing.deployNote") }}</p>
-            </div>
-          </div>
-          <div class="deploy-side">
-            <ul class="deploy-stack">
-              <li v-for="item in deployStack" :key="item">{{ item }}</li>
-            </ul>
+      <section id="deploy" class="section section--band">
+        <div class="split-layout">
+          <div class="deploy-copy">
+            <header class="section-head section-head--side">
+              <span class="section-index" aria-hidden="true">07</span>
+              <div class="section-head-main">
+                <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
+              </div>
+            </header>
+            <p class="deploy-note">{{ t("page.landing.deployNote") }}</p>
             <a class="deploy-link" :href="GITHUB_URL" target="_blank" rel="noopener">
               GitHub <span aria-hidden="true">↗</span>
             </a>
           </div>
+          <DeployTopology />
         </div>
       </section>
     </main>
@@ -577,60 +574,19 @@ section[id] {
   margin-bottom: 0;
 }
 
-.section--deploy {
-  padding-bottom: 72px;
-}
-
-.deploy-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 48px;
-}
-
-.deploy-main {
-  display: flex;
-  align-items: flex-start;
-  gap: 24px;
-  min-width: 0;
-}
-
-.deploy-note {
-  max-width: 40em;
-  margin: 14px 0 0;
-  color: var(--text-muted);
-  font-size: 14px;
-  line-height: 1.8;
-}
-
-.deploy-side {
+.deploy-copy {
   display: flex;
   flex-direction: column;
   gap: 20px;
   min-width: 0;
 }
 
-.deploy-stack {
-  display: flex;
-  flex-wrap: wrap;
+.deploy-note {
+  max-width: 40em;
   margin: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  list-style: none;
-}
-
-.deploy-stack li {
-  flex: 1 1 auto;
-  padding: 10px 14px;
-  border-left: 1px solid var(--line);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  text-align: center;
-}
-
-.deploy-stack li:first-child {
-  border-left: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.8;
 }
 
 .deploy-link {
@@ -728,11 +684,6 @@ section[id] {
     grid-template-columns: minmax(0, 1fr);
     gap: 32px;
   }
-
-  .deploy-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
-  }
 }
 
 @media (max-width: 640px) {
@@ -793,20 +744,6 @@ section[id] {
     height: 18px;
     margin-top: 4px;
     line-height: 18px;
-  }
-
-  .deploy-main {
-    gap: 16px;
-  }
-
-  .deploy-stack li {
-    flex: 1 1 100%;
-    border-top: 1px solid var(--line);
-    border-left: none;
-  }
-
-  .deploy-stack li:first-child {
-    border-top: none;
   }
 
   .footer-inner {

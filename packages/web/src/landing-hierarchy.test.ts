@@ -46,4 +46,8 @@ describe("landing hierarchy", () => {
     expect(source).toContain("<AiCapabilityStack");
     expect(source).not.toContain("pillar--wide");
   });
+
+  it("renders the deploy topology", () => {
+    expect(source).toContain("<DeployTopology");
+  });
 });
