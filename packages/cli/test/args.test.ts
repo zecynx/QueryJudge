@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -44,6 +44,51 @@ describe("main config", () => {
     expect(c.out.join("").trim()).toBe(
       join(home, ".config/queryjudge/config.json"),
     );
+  });
+});
+
+describe("main config file errors", () => {
+  it("returns EXIT_USAGE for a malformed config file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qj-cli-"));
+    const path = join(dir, "config.json");
+    writeFileSync(
+      path,
+      '{ "baseUrl": "https://qj", "token": "qj_secret_in_file", oops',
+    );
+    const c = capture();
+    const code = await main(["config", "show", "--config", path], {
+      ...c.deps,
+      env: {},
+      home: dir,
+    });
+    expect(code).toBe(EXIT_USAGE);
+    const error = c.err.join("");
+    expect(error).toContain(path);
+    expect(error).not.toContain("qj_secret_in_file");
+    expect(error).not.toContain("oops");
+  });
+
+  it("returns EXIT_USAGE when the config path cannot be written", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qj-cli-"));
+    const path = join(dir, "config.json");
+    mkdirSync(path);
+    const c = capture();
+    const code = await main(
+      [
+        "config",
+        "set",
+        "--base-url",
+        "https://qj",
+        "--token",
+        "qj_secret_write",
+        "--config",
+        path,
+      ],
+      { ...c.deps, env: {}, home: dir },
+    );
+    expect(code).toBe(EXIT_USAGE);
+    expect(c.err.join("")).toContain(path);
+    expect(c.err.join("")).not.toContain("qj_secret_write");
   });
 });
 

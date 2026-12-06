@@ -10,7 +10,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GlobalFlags } from "./args.js";
-import { RuntimeError, UsageError } from "./errors.js";
+import { ConfigError, UsageError } from "./errors.js";
 
 export const DEFAULT_API_PREFIX = "/v1";
 export const DEFAULT_TIMEOUT_MS = 10_000;
@@ -54,19 +54,19 @@ function readConfigFile(configPath: string): ConfigFile {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return {};
     }
-    throw new RuntimeError(`无法读取配置文件: ${configPath}`, { cause: error });
+    throw new ConfigError(`无法读取配置文件: ${configPath}`, { cause: error });
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new RuntimeError(`配置文件不是有效的 JSON: ${configPath}`, {
+    throw new ConfigError(`配置文件不是有效的 JSON: ${configPath}`, {
       cause: error,
     });
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new RuntimeError(`配置文件必须是 JSON 对象: ${configPath}`);
+    throw new ConfigError(`配置文件必须是 JSON 对象: ${configPath}`);
   }
 
   const file = parsed as Record<string, unknown>;
@@ -78,7 +78,7 @@ function readConfigFile(configPath: string): ConfigFile {
     }
     if (typeof value !== "string") {
       // Never include the value: it may be a malformed token.
-      throw new RuntimeError(`配置项 ${key} 必须是字符串: ${configPath}`);
+      throw new ConfigError(`配置项 ${key} 必须是字符串: ${configPath}`);
     }
     result[key] = value;
   }
@@ -220,6 +220,6 @@ export function writeConfig(
     renameSync(temporary, configPath);
   } catch (error) {
     rmSync(temporary, { force: true });
-    throw new RuntimeError(`无法写入配置文件: ${configPath}`, { cause: error });
+    throw new ConfigError(`无法写入配置文件: ${configPath}`, { cause: error });
   }
 }

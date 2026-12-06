@@ -7,6 +7,7 @@ import {
   writeConfig,
 } from "./config.js";
 import {
+  ConfigError,
   EXIT_OK,
   EXIT_REGRESSION,
   EXIT_RUNTIME,
@@ -17,6 +18,7 @@ import {
 
 export { EXIT_OK, EXIT_REGRESSION, EXIT_RUNTIME, EXIT_USAGE };
 export { RuntimeError, UsageError } from "./errors.js";
+export { ConfigError } from "./errors.js";
 export type { GlobalFlags } from "./args.js";
 export type { ResolvedConfig } from "./config.js";
 
@@ -190,7 +192,8 @@ export async function main(
       [deps.env.QUERYJUDGE_API_TOKEN, flagToken],
     );
     deps.stderr(`qj: ${message}\n`);
-    if (error instanceof UsageError) {
+    if (error instanceof ConfigError || error instanceof UsageError) {
+      // Config-file failures are configuration errors: exit 2, not 3.
       deps.stderr("运行 qj --help 查看用法。\n");
       return EXIT_USAGE;
     }
