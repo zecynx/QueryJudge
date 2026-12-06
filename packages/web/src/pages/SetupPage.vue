@@ -77,7 +77,7 @@ async function onSubmit(): Promise<void> {
   <div class="setup-page dark-surface">
     <div class="setup-shell">
       <div class="setup-brand">
-        <span class="brand-wordmark">QueryJudge</span>
+        <span class="setup-brand-name"><img src="/logo.svg" width="28" height="28" alt="" aria-hidden="true" class="setup-logo"><span class="brand-wordmark">QueryJudge</span></span>
         <span class="setup-eyebrow">{{ t("page.setup.eyebrow") }}</span>
       </div>
 
@@ -173,6 +173,16 @@ async function onSubmit(): Promise<void> {
   justify-content: space-between;
   gap: var(--space-4);
   margin-bottom: var(--space-4);
+}
+
+.setup-brand-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.setup-logo {
+  flex: none;
 }
 
 .brand-wordmark {
