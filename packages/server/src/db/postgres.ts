@@ -87,7 +87,13 @@ export function openPgDatabase(
   url: string,
   opts: { poolSize: number },
 ): PgDatabase {
-  const pool = new Pool({ connectionString: url, max: opts.poolSize });
+  const pool = new Pool({
+    connectionString: url,
+    max: opts.poolSize,
+    // Fail fast when Postgres is unreachable instead of hanging startup on a
+    // blackholed connection. Retry semantics are unchanged.
+    connectionTimeoutMillis: 10_000,
+  });
   const orm = drizzle(pool, { schema: pgSchema });
 
   const ops: DatabaseOperations = {
@@ -194,7 +200,14 @@ export function createPgSessionStore(
       if (row === undefined) return null;
       // bigint arrives as a string from node-postgres; compare numerically.
       if (Number(row.expires_at) <= now()) {
-        await pool.query("DELETE FROM sessions WHERE token = $1", [key]);
+        // Conditional cleanup: only delete the row we observed as expired. A
+        // concurrent put() refresh between the SELECT and this DELETE raises
+        // expires_at, so the guard leaves the refreshed session intact instead
+        // of logging the user out.
+        await pool.query(
+          "DELETE FROM sessions WHERE token = $1 AND expires_at <= $2",
+          [key, row.expires_at],
+        );
         return null;
       }
       return row.data;

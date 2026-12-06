@@ -104,7 +104,7 @@ export type Database = QueryDb & DatabaseOperations;
 语义与 SQLite 版逐条对齐：
 
 - `unitOfWork` 在一个真实事务里按顺序执行 `build(tx)` 返回的语句，每条返回 `rowCount`；任一失败回滚全部。事务隔离级别为 `SERIALIZABLE`，遇到序列化失败/死锁（SQLSTATE `40001`/`40P01`）时整段重试，默认最多 6 次尝试（见 §4.7；实测 25 路并发下 4 次不够）。
-- `runSql` 同样在 `SERIALIZABLE` 单语句事务中执行并返回受影响行数；`allSql` 返回行数组。两者都参与同一套重试。
+- `runSql` 同样在 `SERIALIZABLE` 单语句事务中执行并返回受影响行数，并参与同一套重试；只读的 `allSql` 返回行数组，保持默认隔离级别且不重试。
 - 端口不暴露 `pool`/`client`；连接生命周期由 server 适配器持有。
 
 ### 4.3 原生 SQL 与函数收拢
@@ -204,7 +204,7 @@ Docker：
 
 **隔离级别与重试。** SQLite/D1 靠单语句或串行写保证的不变量，在 PG 的 READ COMMITTED 下不成立（`INSERT … SELECT COUNT(*)` 没有谓词锁）。P5 用 `SERIALIZABLE` + 有界重试保持同样语义：
 
-- `unitOfWork`、`runSql`、`allSql` 的写路径都在 `SERIALIZABLE` 事务中执行；SQLSTATE `40001`（序列化失败）与 `40P01`（死锁）整段重试，默认最多 6 次尝试（5 次重试），仍失败则原样上抛；重试预算是有界常量，可按实测调整，但不得无界。
+- `unitOfWork` 与 `runSql` 的写路径都在 `SERIALIZABLE` 事务中执行；只读的 `allSql` 保持默认隔离级别且不参与重试。SQLSTATE `40001`（序列化失败）与 `40P01`（死锁）整段重试，默认最多 6 次尝试（5 次重试），仍失败则原样上抛；重试预算是有界常量，可按实测调整，但不得无界。
 - 覆盖的不变量：assignment 名额与 `seq`、API token 上限、最后管理员保护、LLM 投票去重、reuse/invalidation 的条件插入 + 受保护更新。
 - 重试是安全的：所有语句本身是条件写（`WHERE … EXISTS/COUNT`），中止后重跑会重新读取状态。
 - 代价：极端并发下会出现一次额外的往返；单进程、脉冲式负载下可接受。

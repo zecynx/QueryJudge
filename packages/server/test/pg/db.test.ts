@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sql } from "drizzle-orm";
-import { Client } from "pg";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { Client, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  buildInsertInvalidatedJudgment,
+  buildInsertReuseJudgment,
   claimAssignmentSlot,
   claimAssignmentSubmission,
   disableMemberWithAdminGuard,
@@ -371,6 +373,101 @@ describe("postgres database port", () => {
     expect(rows[0]!.count).toBe(1);
   });
 
+  it("writes one reuse judgment and keeps the guarded update paired", async () => {
+    const fixture = await seedPair();
+    const at = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
+    const judgmentId = id();
+
+    const run = () =>
+      db.unitOfWork((tx) => [
+        buildInsertReuseJudgment(tx, {
+          id: judgmentId,
+          pairId: fixture.pairId,
+          grade: 4,
+          reason: "reuse",
+          at,
+        }),
+        tx
+          .update(schema.pairs)
+          .set({ status: "finalized", reuseFlag: 1 })
+          .where(
+            and(
+              eq(schema.pairs.id, fixture.pairId),
+              eq(schema.pairs.status, "pending"),
+              eq(schema.pairs.skipReuseDetection, 0),
+            ),
+          ),
+      ]);
+
+    const first = await run();
+    const second = await run();
+
+    expect(first.map((result) => result.changes)).toEqual([1, 1]);
+    expect(second.map((result) => result.changes)).toEqual([0, 0]);
+
+    const rows = await db.allSql<{
+      grade: number;
+      source: string;
+      created_at: Date | string;
+    }>(sql`
+      SELECT grade, source, created_at FROM judgments
+      WHERE pair_id = ${fixture.pairId}
+    `);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ grade: 4, source: "reused" });
+    expect(new Date(rows[0]!.created_at).getTime()).toBe(at.getTime());
+  });
+
+  it("writes one invalidated judgment with the staged grade", async () => {
+    const fixture = await seedPair();
+    const at = new Date(Date.UTC(2026, 0, 3, 4, 5, 6));
+    const judgmentId = id();
+
+    await db.unitOfWork((tx) => [
+      tx
+        .update(schema.pairs)
+        .set({ status: "invalidated", prevGrade: 2 })
+        .where(eq(schema.pairs.id, fixture.pairId)),
+    ]);
+
+    const run = () =>
+      db.unitOfWork((tx) => [
+        buildInsertInvalidatedJudgment(tx, {
+          id: judgmentId,
+          pairId: fixture.pairId,
+          reason: "exempt",
+          at,
+        }),
+        tx
+          .update(schema.pairs)
+          .set({ status: "finalized", reuseFlag: 1 })
+          .where(
+            and(
+              eq(schema.pairs.id, fixture.pairId),
+              eq(schema.pairs.status, "invalidated"),
+              isNotNull(schema.pairs.prevGrade),
+            ),
+          ),
+      ]);
+
+    const first = await run();
+    const second = await run();
+
+    expect(first.map((result) => result.changes)).toEqual([1, 1]);
+    expect(second.map((result) => result.changes)).toEqual([0, 0]);
+
+    const rows = await db.allSql<{
+      grade: number;
+      created_at: Date | string;
+    }>(sql`
+      SELECT grade, created_at FROM judgments
+      WHERE pair_id = ${fixture.pairId}
+    `);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.grade).toBe(2);
+    expect(new Date(rows[0]!.created_at).getTime()).toBe(at.getTime());
+  });
+
   it("caps concurrent API token inserts at API_TOKEN_LIMIT", async () => {
     const tenantId = id();
     const userId = id();
@@ -429,6 +526,40 @@ describe("postgres session store", () => {
     await store.put("sess:pg:b", "value", { expirationTtl: 60 });
     await store.delete("sess:pg:b");
     expect(await store.get("sess:pg:b")).toBeNull();
+  });
+
+  it("does not delete a session refreshed between the read and expiry cleanup", async () => {
+    let now = 3_000_000;
+    const store = createPgSessionStore(opened!.pool, { now: () => now });
+    await store.put("sess:pg:race", "stale", { expirationTtl: 60 });
+
+    // The row is now expired according to the store's clock.
+    now += 61_000;
+
+    // Interpose on the SELECT: refresh the row through the real pool before
+    // get() issues its cleanup DELETE, simulating a concurrent put().
+    const racyPool = {
+      async query(text: string, params?: unknown[]) {
+        const result = await opened!.pool.query(text, params);
+        if (text.startsWith("SELECT data, expires_at")) {
+          await opened!.pool.query(
+            "UPDATE sessions SET expires_at = $2 WHERE token = $1",
+            ["sess:pg:race", now + 60_000],
+          );
+        }
+        return result;
+      },
+    };
+    const racyStore = createPgSessionStore(racyPool as unknown as Pool, {
+      now: () => now,
+    });
+
+    expect(await racyStore.get("sess:pg:race")).toBeNull();
+
+    const remaining = await db.allSql<{ count: number }>(sql`
+      SELECT COUNT(*)::int AS count FROM sessions WHERE token = 'sess:pg:race'
+    `);
+    expect(remaining[0]!.count).toBe(1);
   });
 
   it("defaults missing expirationTtl to seven days", async () => {

@@ -40,6 +40,12 @@ export type RuntimeBuilder = (
 
 /** Default opener: the SQLite file store used when DATABASE_URL is unset. */
 export async function openSqlite(config: ServerConfig): Promise<OpenedDatabase> {
+  if (config.databaseUrl !== undefined) {
+    console.warn(
+      "DATABASE_URL is set but this is the SQLite entrypoint; ignoring it. Use the Postgres entrypoint (server-pg.mjs) to connect to Postgres.",
+    );
+  }
+
   const { raw, db } = openDatabase(config.databasePath);
 
   try {
