@@ -63,7 +63,7 @@ async function onLogout(): Promise<void> {
 <template>
   <el-container class="app-layout">
     <el-header class="app-header" height="56px">
-      <div class="app-brand">{{ t("layout.brand") }}</div>
+      <div class="app-brand"><img src="/logo.svg" width="24" height="24" alt="" aria-hidden="true" class="app-brand-logo">{{ t("layout.brand") }}</div>
       <div class="header-project">
         <el-select
           v-if="currentProject.projects.length > 0"
@@ -138,10 +138,16 @@ async function onLogout(): Promise<void> {
   background: var(--surface);
 }
 .app-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text);
+}
+.app-brand-logo {
+  flex: none;
 }
 .header-project {
   flex: 1;

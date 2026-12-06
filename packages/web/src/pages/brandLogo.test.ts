@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const landing = readFileSync(resolve(process.cwd(), "src/pages/LandingPage.vue"), "utf8");
 const login = readFileSync(resolve(process.cwd(), "src/pages/LoginPage.vue"), "utf8");
 const setup = readFileSync(resolve(process.cwd(), "src/pages/SetupPage.vue"), "utf8");
+const layout = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
 
 describe("brand logo on landing", () => {
   it("shows the logo icon in the nav wordmark", () => {
@@ -36,5 +37,11 @@ describe("brand logo on login page", () => {
 describe("brand logo on setup page", () => {
   it("shows a 28px logo icon next to the wordmark", () => {
     expect(setup).toMatch(/setup-brand[\s\S]{0,300}?src="\/logo\.svg"[\s\S]{0,100}?28/);
+  });
+});
+
+describe("brand logo in app header", () => {
+  it("shows a 24px logo icon in the app brand", () => {
+    expect(layout).toMatch(/app-brand[\s\S]{0,200}?src="\/logo\.svg"[\s\S]{0,100}?24/);
   });
 });
