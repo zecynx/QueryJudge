@@ -2,9 +2,9 @@ import { z } from "zod";
 import type { ApiClient } from "../client.js";
 import type { ToolDef } from "./types.js";
 
-/** Path parameters arrive snake_cased and untrusted; encode before joining. */
-function pathId(args: Record<string, unknown>, key: string): string {
-  return encodeURIComponent(String(args[key]));
+/** Path parameters arrive snake_cased; the api-client resource encodes them. */
+function argId(args: Record<string, unknown>, key: string): string {
+  return String(args[key]);
 }
 
 /** Same-name body pass-through; undefined optional fields stay omitted. */
@@ -75,10 +75,7 @@ export const operateRoundsTools: ToolDef[] = [
       "List a project's evaluation rounds, oldest first, each with pair-status counts; management users also get the round's judging mode and source query set. Any authenticated user may call this; no project_manager role is required for this read. Returns { rounds, total }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/projects/${pathId(args, "project_id")}/rounds`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.rounds.list(argId(args, "project_id")),
   },
   {
     name: "get_round",
@@ -86,10 +83,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Fetch one round's basics (id, projectId, name, status) by id. Any authenticated user may call this; no project_manager role is required — it is deliberately role-open so a round can be resolved to its project. A round outside your tenant is a 404 not_found.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/rounds/${pathId(args, "round_id")}`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.rounds.get(argId(args, "round_id")),
   },
   {
     name: "create_round",
@@ -118,16 +112,16 @@ export const operateRoundsTools: ToolDef[] = [
       judging: judgingSchema.optional(),
     },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/projects/${pathId(args, "project_id")}/rounds`, {
-        query: undefined,
-        body: pickBody(args, [
+      client.rounds.create(
+        argId(args, "project_id"),
+        pickBody(args, [
           "name",
           "search_source_id",
           "query_set_id",
           "top_n",
           "judging",
-        ]),
-      }),
+        ]) as unknown as Parameters<ApiClient["rounds"]["create"]>[1],
+      ),
   },
   {
     name: "start_round",
@@ -135,10 +129,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Start a draft round (draft → rating). Requires tenant_admin or project_manager. The round must be draft and have at least one pair (409 no_pairs otherwise), and its invalidation review queue must be empty: if any pair is still 'invalidated' the worker returns 409 unresolved_invalidations with a count — call resolve_invalidations first. A round still collecting returns 409 round_collecting. Returns { round }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/rounds/${pathId(args, "round_id")}/start`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.rounds.start(argId(args, "round_id")),
   },
   {
     name: "get_round_progress",
@@ -146,10 +137,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Fetch a round's judging progress: pair counts by status, integer completion percent, reuse stats, and fetch-job tallies; management users also get LLM-job tallies. Any authenticated user may call this; no project_manager role is required for this read. Returns { status, project_id, total, pending, rating, arbitration, invalidated, finalized, percent, reuse, fetch, llm }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/rounds/${pathId(args, "round_id")}/progress`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.rounds.progress(argId(args, "round_id")),
   },
   {
     name: "import_results",
@@ -163,10 +151,9 @@ export const operateRoundsTools: ToolDef[] = [
       content: z.string().describe("Raw file text (max 5 MB)."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/rounds/${pathId(args, "round_id")}/import-results`,
-        { query: undefined, body: pickBody(args, ["format", "content"]) },
+      client.rounds.importResults(
+        argId(args, "round_id"),
+        pickBody(args, ["format", "content"]),
       ),
   },
   {
@@ -175,11 +162,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Retry fetch jobs that will never resolve on their own — failed jobs plus pending jobs stranded past the stale timeout — for a collecting or draft round. Requires tenant_admin or project_manager. Resets each job and redispatches queue messages; a draft round drops back to collecting until retries resolve. Returns { retried }; other round statuses return 409 round_not_retryable.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/rounds/${pathId(args, "round_id")}/fetch/retry`,
-        { query: undefined, body: undefined },
-      ),
+      client.rounds.retryFetch(argId(args, "round_id")),
   },
   {
     name: "retry_llm_annotate",
@@ -187,11 +170,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Retry LLM annotation jobs that will never resolve on their own — failed jobs plus pending jobs stranded past the stale timeout — in any round status. Requires tenant_admin or project_manager. Resets each job and redispatches queue messages; an already-resolved pair is a harmless success-skip. Returns { retried }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/rounds/${pathId(args, "round_id")}/annotate/retry`,
-        { query: undefined, body: undefined },
-      ),
+      client.rounds.retryAnnotate(argId(args, "round_id")),
   },
   {
     name: "fallback_llm_to_human",
@@ -199,11 +178,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Demote pairs whose LLM annotation will never finish to human judging. Requires tenant_admin or project_manager. Only pending/rating pairs with fewer than two human/LLM votes and a failed LLM job are eligible; existing votes are preserved and humanVotesRequired is raised for the missing votes. Idempotent: pairs already resolved or lacking a failed job are left untouched, so re-running is safe. Returns { demoted }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/rounds/${pathId(args, "round_id")}/annotate/fallback`,
-        { query: undefined, body: undefined },
-      ),
+      client.rounds.fallbackToHuman(argId(args, "round_id")),
   },
   {
     name: "list_invalidations",
@@ -211,11 +186,7 @@ export const operateRoundsTools: ToolDef[] = [
       "List a round's invalidated pairs queued for PM review, with query text, staged previous grade, current and previous snapshots, and changed fingerprint fields. Requires tenant_admin or project_manager. Read-only; any round status may be viewed. Returns { items }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/rounds/${pathId(args, "round_id")}/invalidations`,
-        { query: undefined, body: undefined },
-      ),
+      client.rounds.invalidations(argId(args, "round_id")),
   },
   {
     name: "resolve_invalidations",
@@ -226,13 +197,9 @@ export const operateRoundsTools: ToolDef[] = [
       ...resolveSchema.shape,
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/rounds/${pathId(args, "round_id")}/invalidations/resolve`,
-        {
-          query: undefined,
-          body: pickBody(args, ["pair_ids", "action", "reason"]),
-        },
+      client.rounds.resolveInvalidations(
+        argId(args, "round_id"),
+        pickBody(args, ["pair_ids", "action", "reason"]),
       ),
   },
   {
@@ -241,10 +208,7 @@ export const operateRoundsTools: ToolDef[] = [
       "Start quality-control resampling of a done round. Requires tenant_admin or project_manager. The round must be done (409 round_not_done). Samples finished fresh (non-reused) pairs at the project's resample ratio and assigns each to an eligible rater who did not judge it. Idempotent while resample assignments are still outstanding: returns { sampled: 0, skipped: 0, already_in_progress: true }; otherwise returns { sampled, skipped }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/rounds/${pathId(args, "round_id")}/resample`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.rounds.resample(argId(args, "round_id")),
   },
   {
     name: "run_llm_calibration",
@@ -252,10 +216,9 @@ export const operateRoundsTools: ToolDef[] = [
       "Start a golden-task calibration run for one LLM config. Requires tenant_admin or project_manager. Scores the config against the project's active golden tasks, one pending item per task. A disabled config returns 409 llm_disabled, another running calibration of the SAME config returns 409 calibration_running, and no active golden tasks returns 400 no_golden_tasks. Returns { run_id, total }.",
     schema: { project_id: projectId, config_id: configId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/llm-configs/${pathId(args, "config_id")}/calibrations`,
-        { query: undefined, body: undefined },
+      client.llmCalibrations.run(
+        argId(args, "project_id"),
+        argId(args, "config_id"),
       ),
   },
   {
@@ -264,11 +227,7 @@ export const operateRoundsTools: ToolDef[] = [
       "List a project's LLM calibration runs, newest first, joined with the config name and aggregated total/done/correct/accuracy. Requires tenant_admin or project_manager. Returns { runs }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/llm-calibrations`,
-        { query: undefined, body: undefined },
-      ),
+      client.llmCalibrations.list(argId(args, "project_id")),
   },
   {
     name: "get_llm_calibration",
@@ -276,10 +235,9 @@ export const operateRoundsTools: ToolDef[] = [
       "Fetch one calibration run plus per-item detail (query text, product title, expected/LLM grade, correct, reason, status, error). Requires tenant_admin or project_manager. A run of another project or tenant is a 404 not_found. Returns { run, items }.",
     schema: { project_id: projectId, run_id: runId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/llm-calibrations/${pathId(args, "run_id")}`,
-        { query: undefined, body: undefined },
+      client.llmCalibrations.get(
+        argId(args, "project_id"),
+        argId(args, "run_id"),
       ),
   },
   {
@@ -288,10 +246,9 @@ export const operateRoundsTools: ToolDef[] = [
       "Retry failed calibration items and pending items stranded past the stale timeout. Requires tenant_admin or project_manager. Resets each item and redispatches queue messages; a done run is immutable (409 run_not_retryable). Returns { retried }.",
     schema: { project_id: projectId, run_id: runId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/llm-calibrations/${pathId(args, "run_id")}/retry`,
-        { query: undefined, body: undefined },
+      client.llmCalibrations.retry(
+        argId(args, "project_id"),
+        argId(args, "run_id"),
       ),
   },
 ];

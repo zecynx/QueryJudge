@@ -4,9 +4,9 @@ import type { ToolDef } from "./types.js";
 
 type QueryValue = string | number | boolean | undefined;
 
-/** Path parameters arrive snake_cased and untrusted; encode before joining. */
-function pathId(args: Record<string, unknown>, key: string): string {
-  return encodeURIComponent(String(args[key]));
+/** Path parameters arrive snake_cased; the api-client resource encodes them. */
+function argId(args: Record<string, unknown>, key: string): string {
+  return String(args[key]);
 }
 
 /** Copies only the supplied query fields, so the worker still applies its
@@ -142,11 +142,7 @@ export const operateDataTools: ToolDef[] = [
     description:
       "List every project in your tenant with its configuration (gradingConfig, fingerprintFields, dispatchConfig, qcConfig). Any authenticated user may call this; no project_manager role is required. Returns { projects: [...] }.",
     schema: {},
-    handler: (client: ApiClient) =>
-      client.request("GET", "/api/projects", {
-        query: undefined,
-        body: undefined,
-      }),
+    handler: (client: ApiClient) => client.projects.list(),
   },
   {
     name: "get_project",
@@ -154,10 +150,7 @@ export const operateDataTools: ToolDef[] = [
       "Fetch one project's full configuration by id, including gradingConfig (levels), fingerprintFields, dispatchConfig, and qcConfig. Any authenticated user may call this; no project_manager role is required. A project outside your tenant is indistinguishable from a missing one (404 not_found).",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/projects/${pathId(args, "project_id")}`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.projects.get(argId(args, "project_id")),
   },
   {
     name: "list_queries",
@@ -169,13 +162,9 @@ export const operateDataTools: ToolDef[] = [
       offset: z.coerce.number().int().min(0).default(0),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/queries`,
-        {
-          query: pickQuery(args, ["limit", "offset"]),
-          body: undefined,
-        },
+      client.queries.list(
+        argId(args, "project_id"),
+        pickQuery(args, ["limit", "offset"]),
       ),
   },
   {
@@ -190,10 +179,9 @@ export const operateDataTools: ToolDef[] = [
       content: z.string().describe("Raw file text (max 5 MB)."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/queries/import`,
-        { query: undefined, body: pickBody(args, ["format", "content"]) },
+      client.queries.import(
+        argId(args, "project_id"),
+        pickBody(args, ["format", "content"]),
       ),
   },
   {
@@ -202,11 +190,7 @@ export const operateDataTools: ToolDef[] = [
       "List a project's query sets (sampling draws), newest first. Requires tenant_admin or project_manager. Each set carries member_count and referenced_rounds (evaluation rounds referencing it); the sampling spec is detail-only. Returns { sets: [...] }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/query-sets`,
-        { query: undefined, body: undefined },
-      ),
+      client.querySets.list(argId(args, "project_id")),
   },
   {
     name: "get_query_set",
@@ -219,10 +203,10 @@ export const operateDataTools: ToolDef[] = [
       offset: z.coerce.number().int().min(0).default(0),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/query-sets/${pathId(args, "set_id")}`,
-        { query: pickQuery(args, ["limit", "offset"]), body: undefined },
+      client.querySets.get(
+        argId(args, "project_id"),
+        argId(args, "set_id"),
+        pickQuery(args, ["limit", "offset"]),
       ),
   },
   {
@@ -236,13 +220,9 @@ export const operateDataTools: ToolDef[] = [
       spec: specSchema.describe("Sampling spec."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/query-sets`,
-        {
-          query: undefined,
-          body: pickBody(args, ["name", "description", "spec"]),
-        },
+      client.querySets.create(
+        argId(args, "project_id"),
+        pickBody(args, ["name", "description", "spec"]),
       ),
   },
   {
@@ -254,10 +234,9 @@ export const operateDataTools: ToolDef[] = [
       spec: specSchema.describe("Sampling spec to preview."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/query-sets/preview`,
-        { query: undefined, body: pickBody(args, ["spec"]) },
+      client.querySets.preview(
+        argId(args, "project_id"),
+        pickBody(args, ["spec"]),
       ),
   },
   {
@@ -275,10 +254,10 @@ export const operateDataTools: ToolDef[] = [
         .describe("New description, or null to clear it."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "PATCH",
-        `/api/projects/${pathId(args, "project_id")}/query-sets/${pathId(args, "set_id")}`,
-        { query: undefined, body: pickBody(args, ["name", "description"]) },
+      client.querySets.update(
+        argId(args, "project_id"),
+        argId(args, "set_id"),
+        pickBody(args, ["name", "description"]),
       ),
   },
   {
@@ -287,10 +266,9 @@ export const operateDataTools: ToolDef[] = [
       "Delete a query set and its members. Requires tenant_admin or project_manager. Refuses with 409 set_in_use while any evaluation round references the set, because sets are frozen history. Returns 204 with no body.",
     schema: { project_id: projectId, set_id: setId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "DELETE",
-        `/api/projects/${pathId(args, "project_id")}/query-sets/${pathId(args, "set_id")}`,
-        { query: undefined, body: undefined },
+      client.querySets.delete(
+        argId(args, "project_id"),
+        argId(args, "set_id"),
       ),
   },
   {
@@ -299,11 +277,7 @@ export const operateDataTools: ToolDef[] = [
       "List a project's whole golden-task bank, active and delisted, oldest first. Requires tenant_admin or project_manager. Each item carries the query text and the product's latest snapshot (product is null for manually entered products with no snapshot). Returns { items: [...] }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/golden-tasks`,
-        { query: undefined, body: undefined },
-      ),
+      client.goldenTasks.list(argId(args, "project_id")),
   },
   {
     name: "create_golden_task",
@@ -322,19 +296,15 @@ export const operateDataTools: ToolDef[] = [
       rationale: z.string().trim().min(1).describe("Non-blank rationale."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/golden-tasks`,
-        {
-          query: undefined,
-          body: pickBody(args, [
-            "query_id",
-            "product_id",
-            "grade",
-            "from_pair_id",
-            "rationale",
-          ]),
-        },
+      client.goldenTasks.create(
+        argId(args, "project_id"),
+        pickBody(args, [
+          "query_id",
+          "product_id",
+          "grade",
+          "from_pair_id",
+          "rationale",
+        ]),
       ),
   },
   {
@@ -356,10 +326,10 @@ export const operateDataTools: ToolDef[] = [
         .describe("New non-blank rationale."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "PATCH",
-        `/api/projects/${pathId(args, "project_id")}/golden-tasks/${pathId(args, "task_id")}`,
-        { query: undefined, body: pickBody(args, ["active", "rationale"]) },
+      client.goldenTasks.update(
+        argId(args, "project_id"),
+        argId(args, "task_id"),
+        pickBody(args, ["active", "rationale"]),
       ),
   },
   {
@@ -368,11 +338,7 @@ export const operateDataTools: ToolDef[] = [
       "List a project's configured search sources. Requires tenant_admin or project_manager. Credentials are always masked (no secret or ciphertext is returned); request_tpl and response_map are returned as stored. Returns { items: [...] }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/search-sources`,
-        { query: undefined, body: undefined },
-      ),
+      client.searchSources.list(argId(args, "project_id")),
   },
   {
     name: "test_search_source",
@@ -389,10 +355,10 @@ export const operateDataTools: ToolDef[] = [
         .describe("Query text to send to the source."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/search-sources/${pathId(args, "source_id")}/test`,
-        { query: undefined, body: pickBody(args, ["query_text"]) },
+      client.searchSources.test(
+        argId(args, "project_id"),
+        argId(args, "source_id"),
+        pickBody(args, ["query_text"]),
       ),
   },
   {
@@ -400,11 +366,7 @@ export const operateDataTools: ToolDef[] = [
     description:
       "List the built-in search-source templates (generic, elasticsearch, solr). Any authenticated user may call this; no project_manager role is required. Use a template's request_tpl/response_map as a starting point when configuring a source. Returns { templates: [...] }.",
     schema: {},
-    handler: (client: ApiClient) =>
-      client.request("GET", "/api/search-source-templates", {
-        query: undefined,
-        body: undefined,
-      }),
+    handler: (client: ApiClient) => client.searchSources.templates(),
   },
   {
     name: "list_llm_configs",
@@ -412,11 +374,7 @@ export const operateDataTools: ToolDef[] = [
       "List a project's LLM judge configurations. Any authenticated user may call this; reads do not require a project_manager role (writes do). api_key is always masked; prompt_template and prompt_version are included. Returns { configs: [...] }.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/llm-configs`,
-        { query: undefined, body: undefined },
-      ),
+      client.llmConfigs.list(argId(args, "project_id")),
   },
   {
     name: "test_llm_config",
@@ -442,10 +400,10 @@ export const operateDataTools: ToolDef[] = [
         .describe("Product under test."),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "POST",
-        `/api/projects/${pathId(args, "project_id")}/llm-configs/${pathId(args, "config_id")}/test`,
-        { query: undefined, body: pickBody(args, ["query_text", "product"]) },
+      client.llmConfigs.test(
+        argId(args, "project_id"),
+        argId(args, "config_id"),
+        pickBody(args, ["query_text", "product"]),
       ),
   },
 ];

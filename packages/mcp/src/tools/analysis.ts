@@ -4,9 +4,9 @@ import type { ToolDef } from "./types.js";
 
 type QueryValue = string | number | boolean | undefined;
 
-/** Path parameters arrive snake_cased and untrusted; encode before joining. */
-function pathId(args: Record<string, unknown>, key: string): string {
-  return encodeURIComponent(String(args[key]));
+/** Path parameters arrive snake_cased; the api-client resource encodes them. */
+function argId(args: Record<string, unknown>, key: string): string {
+  return String(args[key]);
 }
 
 /** Copies only the supplied query fields, so the worker still applies its
@@ -25,6 +25,49 @@ function pickQuery(
     }
   }
   return hasValue ? query : undefined;
+}
+
+type MetricsOptions = NonNullable<
+  Parameters<ApiClient["rounds"]["metrics"]>[1]
+>;
+
+/** Adapts the tool's verbatim k/threshold inputs to the api-client options.
+ * The resource joins k back into a comma list and serializes the threshold,
+ * so the wire query is unchanged. */
+function metricsOptions(
+  args: Record<string, unknown>,
+): MetricsOptions | undefined {
+  const opts: MetricsOptions = {};
+  if (args.k !== undefined) {
+    opts.k =
+      typeof args.k === "number"
+        ? [args.k]
+        : String(args.k)
+            .split(",")
+            .map((part) => Number(part.trim()));
+  }
+  if (args.gain !== undefined) {
+    opts.gain = args.gain as MetricsOptions["gain"];
+  }
+  if (args.weight !== undefined) {
+    opts.weight = args.weight as MetricsOptions["weight"];
+  }
+  if (args.relevance_threshold !== undefined) {
+    opts.relevanceThreshold = Number(args.relevance_threshold);
+  }
+  return Object.keys(opts).length === 0 ? undefined : opts;
+}
+
+/** compare_rounds accepts one k as a number or a numeric string. */
+function compareK(args: Record<string, unknown>): number | undefined {
+  return args.k === undefined ? undefined : Number(String(args.k).trim());
+}
+
+const textDecoder = new TextDecoder();
+
+/** The export endpoints return bytes; the tools surface the CSV text. */
+function decodeCsv(bytes: Uint8Array): string {
+  return textDecoder.decode(bytes);
 }
 
 const projectId = z.string().min(1).describe("Project id.");
@@ -146,16 +189,13 @@ export const analysisTools: ToolDef[] = [
           "Precision/MRR relevance line; must be below the grading levels; default max(1, levels-2).",
         ),
     },
-    handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/rounds/${pathId(args, "round_id")}/metrics`, {
-        query: pickQuery(args, [
-          "k",
-          "gain",
-          "weight",
-          "relevance_threshold",
-        ]),
-        body: undefined,
-      }),
+    handler: (client: ApiClient, args) => {
+      const round = argId(args, "round_id");
+      const opts = metricsOptions(args);
+      return opts === undefined
+        ? client.rounds.metrics(round)
+        : client.rounds.metrics(round, opts);
+    },
   },
   {
     name: "compare_rounds",
@@ -168,15 +208,14 @@ export const analysisTools: ToolDef[] = [
         .optional()
         .describe("Single NDCG cut-off; default 10."),
     },
-    handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/rounds/${pathId(args, "round_a")}/compare/${pathId(args, "round_b")}`,
-        {
-          query: pickQuery(args, ["k"]),
-          body: undefined,
-        },
-      ),
+    handler: (client: ApiClient, args) => {
+      const a = argId(args, "round_a");
+      const b = argId(args, "round_b");
+      const k = compareK(args);
+      return k === undefined
+        ? client.rounds.compare(a, b)
+        : client.rounds.compare(a, b, { k });
+    },
   },
   {
     name: "get_query_judgments",
@@ -187,10 +226,9 @@ export const analysisTools: ToolDef[] = [
       query_id: queryId,
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/rounds/${pathId(args, "round_id")}/queries/${pathId(args, "query_id")}/judgments`,
-        { query: undefined, body: undefined },
+      client.judgments.byRoundQuery(
+        argId(args, "round_id"),
+        argId(args, "query_id"),
       ),
   },
   {
@@ -199,10 +237,7 @@ export const analysisTools: ToolDef[] = [
       "Fetch a round's quality-control report: double-judged agreement rate, Cohen's kappa and threshold breach, in-task golden accuracy, suspended raters, and derived breaker alerts. Requires tenant_admin or project_manager; a caller without either role receives the worker's 403 unchanged. Cross-tenant rounds are 404. Returns { totalJudged, agreed, agreementRate, kappa, kappaThresholdBreached, golden, suspendedRaters, alerts }.",
     schema: { round_id: roundId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/rounds/${pathId(args, "round_id")}/qc`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.qc.get(argId(args, "round_id")),
   },
   {
     name: "get_performance",
@@ -213,13 +248,9 @@ export const analysisTools: ToolDef[] = [
       ...performanceQuery,
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/performance`,
-        {
-          query: pickQuery(args, performanceQueryKeys),
-          body: undefined,
-        },
+      client.performance.get(
+        argId(args, "project_id"),
+        pickQuery(args, performanceQueryKeys),
       ),
   },
   {
@@ -230,11 +261,12 @@ export const analysisTools: ToolDef[] = [
       project_id: projectId,
       ...performanceQuery,
     },
-    handler: (client: ApiClient, args) =>
-      client.requestText(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/performance.csv`,
-        { query: pickQuery(args, performanceQueryKeys) },
+    handler: async (client: ApiClient, args) =>
+      decodeCsv(
+        await client.exports.performanceCsv(
+          argId(args, "project_id"),
+          pickQuery(args, performanceQueryKeys),
+        ),
       ),
   },
   {
@@ -246,13 +278,9 @@ export const analysisTools: ToolDef[] = [
       ...searchJudgmentsQuery,
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/judgments`,
-        {
-          query: pickQuery(args, ["user_id", "round_id", "limit", "offset"]),
-          body: undefined,
-        },
+      client.judgments.list(
+        argId(args, "project_id"),
+        pickQuery(args, ["user_id", "round_id", "limit", "offset"]),
       ),
   },
   {
@@ -260,12 +288,8 @@ export const analysisTools: ToolDef[] = [
     description:
       "Export a project's active gold labels as raw CSV text (query_text, product_id, grade, source, version, updated_at). Any authenticated tenant user may call this; no project_manager role is required. Cross-tenant projects are 404. Returns the worker's CSV bytes verbatim (UTF-8 with BOM) — it is raw CSV text, not JSON, so do not parse it as JSON.",
     schema: { project_id: projectId },
-    handler: (client: ApiClient, args) =>
-      client.requestText(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/labels.csv`,
-        { query: undefined },
-      ),
+    handler: async (client: ApiClient, args) =>
+      decodeCsv(await client.exports.labelsCsv(argId(args, "project_id"))),
   },
   {
     name: "list_audit_logs",
@@ -276,13 +300,9 @@ export const analysisTools: ToolDef[] = [
       ...auditLogsQuery,
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/audit-logs`,
-        {
-          query: pickQuery(args, ["action", "entity", "from", "to", "page"]),
-          body: undefined,
-        },
+      client.audit.list(
+        argId(args, "project_id"),
+        pickQuery(args, ["action", "entity", "from", "to", "page"]),
       ),
   },
 ];

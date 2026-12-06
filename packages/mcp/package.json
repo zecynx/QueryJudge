@@ -1,7 +1,7 @@
 {
   "name": "@queryjudge/mcp",
-  "version": "0.1.0",
-  "license": "AGPL-3.0-or-later",
+  "version": "0.2.0",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zecynx/QueryJudge.git",
@@ -19,11 +19,12 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "vitest run",
+    "test": "pnpm --filter @queryjudge/api-client build && vitest run",
     "prepublishOnly": "pnpm build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@queryjudge/api-client": "workspace:*",
     "zod": "^3.25.76"
   },
   "devDependencies": {

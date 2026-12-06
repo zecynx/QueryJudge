@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { ApiClient } from "../src/client.js";
 import { operateDataTools } from "../src/tools/operate-data.js";
 import type { ToolDef } from "../src/tools/types.js";
+import { fakeClient, totalCalls, type ResourceCase } from "./fake-client.js";
 
 function findTool(name: string): ToolDef {
   const tool = operateDataTools.find((candidate) => candidate.name === name);
@@ -12,13 +12,14 @@ function findTool(name: string): ToolDef {
   return tool;
 }
 
-function mockClient(): {
-  client: ApiClient;
-  request: ReturnType<typeof vi.fn>;
-} {
-  const request = vi.fn().mockResolvedValue({ ok: true });
-  return { client: { request } as unknown as ApiClient, request };
-}
+const shape = {
+  projects: ["list", "get"],
+  queries: ["list", "import"],
+  querySets: ["list", "get", "create", "preview", "update", "delete"],
+  goldenTasks: ["list", "create", "update"],
+  searchSources: ["list", "test", "templates"],
+  llmConfigs: ["list", "test"],
+} as const;
 
 const randomSpec = {
   method: "random",
@@ -42,79 +43,62 @@ const stratifiedSpec = {
 const specialContent =
   'id,text\n1,"He said \\"hi\\" then\\nleft" 👍 中文,tab\tend\n';
 
-interface RequestCase {
-  name: string;
-  args: Record<string, unknown>;
-  method: string;
-  path: string;
-  query: Record<string, string | number | boolean> | undefined;
-  body: unknown;
-}
-
-const requestCases: RequestCase[] = [
+const requestCases: ResourceCase[] = [
   {
     name: "list_projects",
     args: {},
-    method: "GET",
-    path: "/api/projects",
-    query: undefined,
-    body: undefined,
+    resource: "projects",
+    method: "list",
+    params: [],
   },
   {
     name: "get_project",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1",
-    query: undefined,
-    body: undefined,
+    resource: "projects",
+    method: "get",
+    params: ["p1"],
   },
   {
     name: "list_queries",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/queries",
-    query: undefined,
-    body: undefined,
+    resource: "queries",
+    method: "list",
+    params: ["p1", undefined],
   },
   {
     name: "list_queries",
     args: { project_id: "p1", limit: 5, offset: 10 },
-    method: "GET",
-    path: "/api/projects/p1/queries",
-    query: { limit: 5, offset: 10 },
-    body: undefined,
+    resource: "queries",
+    method: "list",
+    params: ["p1", { limit: 5, offset: 10 }],
   },
   {
     name: "import_queries",
     args: { project_id: "p1", format: "csv", content: specialContent },
-    method: "POST",
-    path: "/api/projects/p1/queries/import",
-    query: undefined,
-    body: { format: "csv", content: specialContent },
+    resource: "queries",
+    method: "import",
+    params: ["p1", { format: "csv", content: specialContent }],
   },
   {
     name: "list_query_sets",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/query-sets",
-    query: undefined,
-    body: undefined,
+    resource: "querySets",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "get_query_set",
     args: { project_id: "p1", set_id: "s1" },
-    method: "GET",
-    path: "/api/projects/p1/query-sets/s1",
-    query: undefined,
-    body: undefined,
+    resource: "querySets",
+    method: "get",
+    params: ["p1", "s1", undefined],
   },
   {
     name: "get_query_set",
     args: { project_id: "p1", set_id: "s1", limit: 10, offset: 20 },
-    method: "GET",
-    path: "/api/projects/p1/query-sets/s1",
-    query: { limit: 10, offset: 20 },
-    body: undefined,
+    resource: "querySets",
+    method: "get",
+    params: ["p1", "s1", { limit: 10, offset: 20 }],
   },
   {
     name: "create_query_set",
@@ -124,62 +108,54 @@ const requestCases: RequestCase[] = [
       description: "head-heavy sample",
       spec: randomSpec,
     },
-    method: "POST",
-    path: "/api/projects/p1/query-sets",
-    query: undefined,
-    body: {
-      name: "Set A",
-      description: "head-heavy sample",
-      spec: randomSpec,
-    },
+    resource: "querySets",
+    method: "create",
+    params: [
+      "p1",
+      { name: "Set A", description: "head-heavy sample", spec: randomSpec },
+    ],
   },
   {
     name: "create_query_set",
     args: { project_id: "p1", name: "Stratified", spec: stratifiedSpec },
-    method: "POST",
-    path: "/api/projects/p1/query-sets",
-    query: undefined,
-    body: { name: "Stratified", spec: stratifiedSpec },
+    resource: "querySets",
+    method: "create",
+    params: ["p1", { name: "Stratified", spec: stratifiedSpec }],
   },
   {
     name: "preview_query_set",
     args: { project_id: "p1", spec: randomSpec },
-    method: "POST",
-    path: "/api/projects/p1/query-sets/preview",
-    query: undefined,
-    body: { spec: randomSpec },
+    resource: "querySets",
+    method: "preview",
+    params: ["p1", { spec: randomSpec }],
   },
   {
     name: "update_query_set",
     args: { project_id: "p1", set_id: "s1", name: "Renamed" },
-    method: "PATCH",
-    path: "/api/projects/p1/query-sets/s1",
-    query: undefined,
-    body: { name: "Renamed" },
+    resource: "querySets",
+    method: "update",
+    params: ["p1", "s1", { name: "Renamed" }],
   },
   {
     name: "update_query_set",
     args: { project_id: "p1", set_id: "s1", description: null },
-    method: "PATCH",
-    path: "/api/projects/p1/query-sets/s1",
-    query: undefined,
-    body: { description: null },
+    resource: "querySets",
+    method: "update",
+    params: ["p1", "s1", { description: null }],
   },
   {
     name: "delete_query_set",
     args: { project_id: "p1", set_id: "s1" },
-    method: "DELETE",
-    path: "/api/projects/p1/query-sets/s1",
-    query: undefined,
-    body: undefined,
+    resource: "querySets",
+    method: "delete",
+    params: ["p1", "s1"],
   },
   {
     name: "list_golden_tasks",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/golden-tasks",
-    query: undefined,
-    body: undefined,
+    resource: "goldenTasks",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "create_golden_task",
@@ -190,31 +166,31 @@ const requestCases: RequestCase[] = [
       grade: 3,
       rationale: "exact match",
     },
-    method: "POST",
-    path: "/api/projects/p1/golden-tasks",
-    query: undefined,
-    body: {
-      query_id: "q1",
-      product_id: "prod1",
-      grade: 3,
-      rationale: "exact match",
-    },
+    resource: "goldenTasks",
+    method: "create",
+    params: [
+      "p1",
+      {
+        query_id: "q1",
+        product_id: "prod1",
+        grade: 3,
+        rationale: "exact match",
+      },
+    ],
   },
   {
     name: "create_golden_task",
     args: { project_id: "p1", from_pair_id: "pair1", rationale: "agreed" },
-    method: "POST",
-    path: "/api/projects/p1/golden-tasks",
-    query: undefined,
-    body: { from_pair_id: "pair1", rationale: "agreed" },
+    resource: "goldenTasks",
+    method: "create",
+    params: ["p1", { from_pair_id: "pair1", rationale: "agreed" }],
   },
   {
     name: "update_golden_task",
     args: { project_id: "p1", task_id: "t1", active: false },
-    method: "PATCH",
-    path: "/api/projects/p1/golden-tasks/t1",
-    query: undefined,
-    body: { active: false },
+    resource: "goldenTasks",
+    method: "update",
+    params: ["p1", "t1", { active: false }],
   },
   {
     name: "update_golden_task",
@@ -223,42 +199,37 @@ const requestCases: RequestCase[] = [
       task_id: "t1",
       rationale: "needs a clearer rationale",
     },
-    method: "PATCH",
-    path: "/api/projects/p1/golden-tasks/t1",
-    query: undefined,
-    body: { rationale: "needs a clearer rationale" },
+    resource: "goldenTasks",
+    method: "update",
+    params: ["p1", "t1", { rationale: "needs a clearer rationale" }],
   },
   {
     name: "list_search_sources",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/search-sources",
-    query: undefined,
-    body: undefined,
+    resource: "searchSources",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "test_search_source",
     args: { project_id: "p1", source_id: "s1", query_text: "red shoes" },
-    method: "POST",
-    path: "/api/projects/p1/search-sources/s1/test",
-    query: undefined,
-    body: { query_text: "red shoes" },
+    resource: "searchSources",
+    method: "test",
+    params: ["p1", "s1", { query_text: "red shoes" }],
   },
   {
     name: "list_search_source_templates",
     args: {},
-    method: "GET",
-    path: "/api/search-source-templates",
-    query: undefined,
-    body: undefined,
+    resource: "searchSources",
+    method: "templates",
+    params: [],
   },
   {
     name: "list_llm_configs",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/llm-configs",
-    query: undefined,
-    body: undefined,
+    resource: "llmConfigs",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "test_llm_config",
@@ -273,18 +244,21 @@ const requestCases: RequestCase[] = [
         attrs: { color: "red" },
       },
     },
-    method: "POST",
-    path: "/api/projects/p1/llm-configs/c1/test",
-    query: undefined,
-    body: {
-      query_text: "red shoes",
-      product: {
-        title: "Red Running Shoes",
-        category: "shoes",
-        price: "79.99",
-        attrs: { color: "red" },
+    resource: "llmConfigs",
+    method: "test",
+    params: [
+      "p1",
+      "c1",
+      {
+        query_text: "red shoes",
+        product: {
+          title: "Red Running Shoes",
+          category: "shoes",
+          price: "79.99",
+          attrs: { color: "red" },
+        },
       },
-    },
+    ],
   },
   {
     name: "test_llm_config",
@@ -294,31 +268,33 @@ const requestCases: RequestCase[] = [
       query_text: "red shoes",
       product: { title: "Red Running Shoes" },
     },
-    method: "POST",
-    path: "/api/projects/p1/llm-configs/c1/test",
-    query: undefined,
-    body: {
-      query_text: "red shoes",
-      product: { title: "Red Running Shoes" },
-    },
+    resource: "llmConfigs",
+    method: "test",
+    params: [
+      "p1",
+      "c1",
+      { query_text: "red shoes", product: { title: "Red Running Shoes" } },
+    ],
   },
 ];
 
-describe("operateDataTools request construction", () => {
+describe("operateDataTools resource calls", () => {
   it.each(requestCases)(
-    "$name calls $method $path",
-    async ({ name, args, method, path, query, body }) => {
-      const { client, request } = mockClient();
+    "$name calls $resource.$method",
+    async ({ name, args, resource, method, params }) => {
+      const { client, mocks } = fakeClient(shape);
 
       const result = await findTool(name).handler(client, args);
 
-      expect(request).toHaveBeenCalledWith(method, path, { query, body });
+      expect(mocks[resource]![method]).toHaveBeenCalledTimes(1);
+      expect(mocks[resource]![method]).toHaveBeenCalledWith(...params);
+      expect(totalCalls(mocks)).toBe(1);
       expect(result).toEqual({ ok: true });
     },
   );
 
   it("import_queries passes special-character content through unchanged", async () => {
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("import_queries").handler(client, {
       project_id: "p1",
@@ -326,7 +302,7 @@ describe("operateDataTools request construction", () => {
       content: specialContent,
     });
 
-    const body = request.mock.calls[0][2].body as {
+    const body = mocks.queries!.import!.mock.calls[0]![1] as {
       format: string;
       content: string;
     };
@@ -336,16 +312,13 @@ describe("operateDataTools request construction", () => {
     expect(body.content).toContain("\t");
   });
 
-  it("encodes path ids before joining them", async () => {
-    const { client, request } = mockClient();
+  it("forwards path ids raw; the api-client resource encodes them", async () => {
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("get_project").handler(client, { project_id: "p/1?#" });
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p%2F1%3F%23",
-      { query: undefined, body: undefined },
-    );
+    expect(mocks.projects!.get).toHaveBeenCalledWith("p/1?#");
+    expect(totalCalls(mocks)).toBe(1);
   });
 
   it("exports exactly the eighteen data/config operate tools", () => {

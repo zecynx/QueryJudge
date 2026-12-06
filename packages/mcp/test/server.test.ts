@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ApiClient } from "../src/client.js";
+import { createClient } from "@queryjudge/api-client";
 import { loadConfig } from "../src/config.js";
 import { ALL_TOOLS, buildServer } from "../src/server.js";
 import { analysisTools } from "../src/tools/analysis.js";
@@ -26,7 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function connect(client: ApiClient): Promise<{
+async function connect(client: ReturnType<typeof createClient>): Promise<{
   sdk: Client;
   close: () => Promise<void>;
 }> {
@@ -54,7 +54,7 @@ function firstText(result: Awaited<ReturnType<Client["callTool"]>>): string {
 
 describe("buildServer", () => {
   it("lists all 51 tools in participate → operateData → operateRounds → analysis order", async () => {
-    const { sdk, close } = await connect(new ApiClient(baseConfig));
+    const { sdk, close } = await connect(createClient(baseConfig));
     try {
       const expectedNames = [
         ...participateTools,
@@ -81,7 +81,7 @@ describe("buildServer", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ task: null }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { sdk, close } = await connect(new ApiClient(baseConfig));
+    const { sdk, close } = await connect(createClient(baseConfig));
     try {
       const result = await sdk.callTool({
         name: "next_task",
@@ -102,7 +102,7 @@ describe("buildServer", () => {
       .mockResolvedValue(jsonResponse({ error: "forbidden" }, 403));
     vi.stubGlobal("fetch", fetchMock);
 
-    const { sdk, close } = await connect(new ApiClient(baseConfig));
+    const { sdk, close } = await connect(createClient(baseConfig));
     try {
       const result = await sdk.callTool({
         name: "next_task",

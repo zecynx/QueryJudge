@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiClient } from "../src/client.js";
+import { createClient } from "@queryjudge/api-client";
 import { analysisTools } from "../src/tools/analysis.js";
 import type { ToolDef } from "../src/tools/types.js";
+import { fakeClient, totalCalls, type ResourceCase } from "./fake-client.js";
 
 const baseConfig = {
   baseUrl: "https://queryjudge.example.com",
@@ -18,42 +19,27 @@ function findTool(name: string): ToolDef {
   return tool;
 }
 
-function mockClient(): {
-  client: ApiClient;
-  request: ReturnType<typeof vi.fn>;
-  requestText: ReturnType<typeof vi.fn>;
-} {
-  const request = vi.fn().mockResolvedValue({ ok: true });
-  const requestText = vi.fn().mockResolvedValue("csv text");
-  return {
-    client: { request, requestText } as unknown as ApiClient,
-    request,
-    requestText,
-  };
-}
+const shape = {
+  rounds: ["metrics", "compare"],
+  judgments: ["byRoundQuery", "list"],
+  qc: ["get"],
+  performance: ["get"],
+  exports: ["performanceCsv", "labelsCsv"],
+  audit: ["list"],
+} as const;
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-interface RequestCase {
-  name: string;
-  args: Record<string, unknown>;
-  method: string;
-  path: string;
-  query: Record<string, string | number | boolean> | undefined;
-}
-
-// The seven JSON tools. CSV tools are covered separately so their tests can
-// prove they use requestText instead of request.
-const requestCases: RequestCase[] = [
+const requestCases: ResourceCase[] = [
   {
     name: "get_round_metrics",
     args: { round_id: "r1" },
-    method: "GET",
-    path: "/api/rounds/r1/metrics",
-    query: undefined,
+    resource: "rounds",
+    method: "metrics",
+    params: ["r1"],
   },
   {
     name: "get_round_metrics",
@@ -64,49 +50,59 @@ const requestCases: RequestCase[] = [
       weight: "none",
       relevance_threshold: 2,
     },
-    method: "GET",
-    path: "/api/rounds/r1/metrics",
-    query: {
-      k: "5,10",
-      gain: "linear",
-      weight: "none",
-      relevance_threshold: 2,
-    },
+    resource: "rounds",
+    method: "metrics",
+    params: [
+      "r1",
+      {
+        k: [5, 10],
+        gain: "linear",
+        weight: "none",
+        relevanceThreshold: 2,
+      },
+    ],
+  },
+  {
+    name: "get_round_metrics",
+    args: { round_id: "r1", k: 5 },
+    resource: "rounds",
+    method: "metrics",
+    params: ["r1", { k: [5] }],
   },
   {
     name: "compare_rounds",
     args: { round_a: "r1", round_b: "r2" },
-    method: "GET",
-    path: "/api/rounds/r1/compare/r2",
-    query: undefined,
+    resource: "rounds",
+    method: "compare",
+    params: ["r1", "r2"],
   },
   {
     name: "compare_rounds",
     args: { round_a: "r1", round_b: "r2", k: 20 },
-    method: "GET",
-    path: "/api/rounds/r1/compare/r2",
-    query: { k: 20 },
+    resource: "rounds",
+    method: "compare",
+    params: ["r1", "r2", { k: 20 }],
   },
   {
     name: "get_query_judgments",
     args: { round_id: "r1", query_id: "q1" },
-    method: "GET",
-    path: "/api/rounds/r1/queries/q1/judgments",
-    query: undefined,
+    resource: "judgments",
+    method: "byRoundQuery",
+    params: ["r1", "q1"],
   },
   {
     name: "get_round_qc",
     args: { round_id: "r1" },
-    method: "GET",
-    path: "/api/rounds/r1/qc",
-    query: undefined,
+    resource: "qc",
+    method: "get",
+    params: ["r1"],
   },
   {
     name: "get_performance",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/performance",
-    query: undefined,
+    resource: "performance",
+    method: "get",
+    params: ["p1", undefined],
   },
   {
     name: "get_performance",
@@ -116,34 +112,33 @@ const requestCases: RequestCase[] = [
       to: 1_800_000_000,
       round_id: "r1",
     },
-    method: "GET",
-    path: "/api/projects/p1/performance",
-    query: {
-      from: 1_700_000_000,
-      to: 1_800_000_000,
-      round_id: "r1",
-    },
+    resource: "performance",
+    method: "get",
+    params: [
+      "p1",
+      { from: 1_700_000_000, to: 1_800_000_000, round_id: "r1" },
+    ],
   },
   {
     name: "search_judgments",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/judgments",
-    query: undefined,
+    resource: "judgments",
+    method: "list",
+    params: ["p1", undefined],
   },
   {
     name: "search_judgments",
     args: { project_id: "p1", user_id: "u1", round_id: "r1", limit: 5, offset: 10 },
-    method: "GET",
-    path: "/api/projects/p1/judgments",
-    query: { user_id: "u1", round_id: "r1", limit: 5, offset: 10 },
+    resource: "judgments",
+    method: "list",
+    params: ["p1", { user_id: "u1", round_id: "r1", limit: 5, offset: 10 }],
   },
   {
     name: "list_audit_logs",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/audit-logs",
-    query: undefined,
+    resource: "audit",
+    method: "list",
+    params: ["p1", undefined],
   },
   {
     name: "list_audit_logs",
@@ -155,24 +150,23 @@ const requestCases: RequestCase[] = [
       to: 1_800_000_000,
       page: 2,
     },
-    method: "GET",
-    path: "/api/projects/p1/audit-logs",
-    query: {
-      action: "export.labels",
-      entity: "project",
-      from: 1_700_000_000,
-      to: 1_800_000_000,
-      page: 2,
-    },
+    resource: "audit",
+    method: "list",
+    params: [
+      "p1",
+      {
+        action: "export.labels",
+        entity: "project",
+        from: 1_700_000_000,
+        to: 1_800_000_000,
+        page: 2,
+      },
+    ],
   },
 ];
 
-interface CsvCase {
-  name: string;
-  args: Record<string, unknown>;
-  method: string;
-  path: string;
-  query: Record<string, string | number | boolean> | undefined;
+interface CsvCase extends ResourceCase {
+  csv: string;
 }
 
 const csvCases: CsvCase[] = [
@@ -184,49 +178,51 @@ const csvCases: CsvCase[] = [
       to: 1_800_000_000,
       round_id: "r1",
     },
-    method: "GET",
-    path: "/api/projects/p1/performance.csv",
-    query: {
-      from: 1_700_000_000,
-      to: 1_800_000_000,
-      round_id: "r1",
-    },
+    resource: "exports",
+    method: "performanceCsv",
+    params: [
+      "p1",
+      { from: 1_700_000_000, to: 1_800_000_000, round_id: "r1" },
+    ],
+    csv: "RATERS\nuser_id,name\n",
   },
   {
     name: "export_labels_csv",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/labels.csv",
-    query: undefined,
+    resource: "exports",
+    method: "labelsCsv",
+    params: ["p1"],
+    csv: "query_text,product_id,grade\n",
   },
 ];
 
-describe("analysisTools request construction", () => {
+describe("analysisTools resource calls", () => {
   it.each(requestCases)(
-    "$name calls $method $path",
-    async ({ name, args, method, path, query }) => {
-      const { client, request } = mockClient();
+    "$name calls $resource.$method",
+    async ({ name, args, resource, method, params }) => {
+      const { client, mocks } = fakeClient(shape);
 
       const result = await findTool(name).handler(client, args);
 
-      expect(request).toHaveBeenCalledWith(method, path, {
-        query,
-        body: undefined,
-      });
+      expect(mocks[resource]![method]).toHaveBeenCalledTimes(1);
+      expect(mocks[resource]![method]).toHaveBeenCalledWith(...params);
+      expect(totalCalls(mocks)).toBe(1);
       expect(result).toEqual({ ok: true });
     },
   );
 
   it.each(csvCases)(
-    "$name streams raw CSV through requestText",
-    async ({ name, args, method, path, query }) => {
-      const { client, request, requestText } = mockClient();
+    "$name decodes the $resource.$method bytes as text",
+    async ({ name, args, resource, method, params, csv }) => {
+      const { client, mocks } = fakeClient(shape);
+      mocks[resource]![method]!.mockResolvedValue(new TextEncoder().encode(csv));
 
       const result = await findTool(name).handler(client, args);
 
-      expect(requestText).toHaveBeenCalledWith(method, path, { query });
-      expect(request).not.toHaveBeenCalled();
-      expect(result).toBe("csv text");
+      expect(mocks[resource]![method]).toHaveBeenCalledTimes(1);
+      expect(mocks[resource]![method]).toHaveBeenCalledWith(...params);
+      expect(totalCalls(mocks)).toBe(1);
+      expect(result).toBe(csv);
     },
   );
 
@@ -243,7 +239,7 @@ describe("analysisTools request construction", () => {
       vi.stubGlobal("fetch", fetchMock);
       const parseSpy = vi.spyOn(JSON, "parse");
 
-      const client = new ApiClient(baseConfig);
+      const client = createClient(baseConfig);
       const result = await findTool(name).handler(client, args);
 
       expect(result).toBe(csv);
@@ -252,19 +248,16 @@ describe("analysisTools request construction", () => {
     },
   );
 
-  it("encodes path ids before joining them", async () => {
-    const { client, request } = mockClient();
+  it("forwards ids raw; the api-client resource encodes them", async () => {
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("get_query_judgments").handler(client, {
       round_id: "r/1?#",
       query_id: "q/2",
     });
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/rounds/r%2F1%3F%23/queries/q%2F2/judgments",
-      { query: undefined, body: undefined },
-    );
+    expect(mocks.judgments!.byRoundQuery).toHaveBeenCalledWith("r/1?#", "q/2");
+    expect(totalCalls(mocks)).toBe(1);
   });
 
   it("exports exactly the nine analysis tools in table order", () => {
@@ -488,21 +481,19 @@ describe("analysisTools parse-then-handler pass-through", () => {
     const parsed = z
       .object(findTool("get_performance").schema)
       .parse({ project_id: "p1", from: "abc", to: "", round_id: "r1" });
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("get_performance").handler(client, parsed);
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p1/performance",
-      {
-        query: { from: "abc", to: "", round_id: "r1" },
-        body: undefined,
-      },
-    );
-    const query = (request.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-    }).query;
+    expect(mocks.performance!.get).toHaveBeenCalledWith("p1", {
+      from: "abc",
+      to: "",
+      round_id: "r1",
+    });
+    const query = mocks.performance!.get!.mock.calls[0]![1] as Record<
+      string,
+      unknown
+    >;
     expect(query.to).toBe("");
     expect(query.to).not.toBe(0);
   });
@@ -511,37 +502,35 @@ describe("analysisTools parse-then-handler pass-through", () => {
     const parsed = z
       .object(findTool("get_performance_csv").schema)
       .parse({ project_id: "p1", from: "123abc", to: -1 });
-    const { client, request, requestText } = mockClient();
+    const { client, mocks } = fakeClient(shape);
+    mocks.exports!.performanceCsv!.mockResolvedValue(new Uint8Array());
 
     await findTool("get_performance_csv").handler(client, parsed);
 
-    expect(requestText).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p1/performance.csv",
-      { query: { from: "123abc", to: -1 } },
-    );
-    expect(request).not.toHaveBeenCalled();
+    expect(mocks.exports!.performanceCsv).toHaveBeenCalledWith("p1", {
+      from: "123abc",
+      to: -1,
+    });
+    expect(totalCalls(mocks)).toBe(1);
   });
 
   it("list_audit_logs forwards lenient timestamps and page verbatim", async () => {
     const parsed = z
       .object(findTool("list_audit_logs").schema)
       .parse({ project_id: "p1", from: "1e3", to: "-5", page: 0 });
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("list_audit_logs").handler(client, parsed);
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p1/audit-logs",
-      {
-        query: { from: "1e3", to: "-5", page: 0 },
-        body: undefined,
-      },
-    );
-    const query = (request.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-    }).query;
+    expect(mocks.audit!.list).toHaveBeenCalledWith("p1", {
+      from: "1e3",
+      to: "-5",
+      page: 0,
+    });
+    const query = mocks.audit!.list!.mock.calls[0]![1] as Record<
+      string,
+      unknown
+    >;
     // The worker, not the MCP schema, falls back to page 1.
     expect(query.page).toBe(0);
   });
@@ -550,64 +539,56 @@ describe("analysisTools parse-then-handler pass-through", () => {
     const parsed = z
       .object(findTool("list_audit_logs").schema)
       .parse({ project_id: "p1", page: "2abc" });
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("list_audit_logs").handler(client, parsed);
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p1/audit-logs",
-      { query: { page: "2abc" }, body: undefined },
-    );
-    const query = (request.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-    }).query;
+    expect(mocks.audit!.list).toHaveBeenCalledWith("p1", { page: "2abc" });
+    const query = mocks.audit!.list!.mock.calls[0]![1] as Record<
+      string,
+      unknown
+    >;
     // Not parseInt'd to 2 on the MCP side.
     expect(query.page).toBe("2abc");
   });
 
-  it("get_round_metrics forwards numeric strings verbatim instead of coercing", async () => {
+  it("get_round_metrics adapts numeric strings into the api-client options", async () => {
     const parsed = z.object(findTool("get_round_metrics").schema).parse({
       round_id: "r1",
       k: "5,10",
       relevance_threshold: "2",
     });
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("get_round_metrics").handler(client, parsed);
 
-    expect(request).toHaveBeenCalledWith("GET", "/api/rounds/r1/metrics", {
-      query: { k: "5,10", relevance_threshold: "2" },
-      body: undefined,
+    expect(mocks.rounds!.metrics).toHaveBeenCalledWith("r1", {
+      k: [5, 10],
+      relevanceThreshold: 2,
     });
-    const query = (request.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-    }).query;
-    expect(query.k).toBe("5,10");
-    expect(query.relevance_threshold).toBe("2");
-    expect(query.relevance_threshold).not.toBe(2);
+    const opts = mocks.rounds!.metrics!.mock.calls[0]![1] as {
+      k: unknown;
+      relevanceThreshold: unknown;
+    };
+    // The resource joins the numbers back into k=5,10 and serializes the
+    // threshold as relevance_threshold=2, matching the old query exactly.
+    expect(opts.k).toEqual([5, 10]);
+    expect(opts.relevanceThreshold).toBe(2);
   });
 
-  it("compare_rounds forwards a numeric-string k verbatim instead of coercing", async () => {
+  it("compare_rounds forwards a numeric-string k as a number", async () => {
     const parsed = z.object(findTool("compare_rounds").schema).parse({
       round_a: "r1",
       round_b: "r2",
       k: "10",
     });
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("compare_rounds").handler(client, parsed);
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/rounds/r1/compare/r2",
-      { query: { k: "10" }, body: undefined },
-    );
-    const query = (request.mock.calls[0][2] as {
-      query: Record<string, unknown>;
-    }).query;
-    expect(query.k).toBe("10");
-    expect(query.k).not.toBe(10);
+    expect(mocks.rounds!.compare).toHaveBeenCalledWith("r1", "r2", { k: 10 });
+    const opts = mocks.rounds!.compare!.mock.calls[0]![2] as { k: unknown };
+    expect(opts.k).toBe(10);
   });
 });
 

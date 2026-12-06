@@ -78,6 +78,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
+      '@queryjudge/api-client':
+        specifier: workspace:*
+        version: link:../api-client
       zod:
         specifier: ^3.25.76
         version: 3.25.76

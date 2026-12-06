@@ -5,7 +5,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) stdio server for [Qu
 It exposes the QueryJudge REST API as **51 tools in three groups**, so an agent can operate evaluations (projects, query sets, rounds, search sources, LLM judges), take part in evaluation work (rater exams, tasks, blind arbitration), and analyze results (metrics, comparisons, QC, performance, audit logs).
 
 - Node.js **>= 20**.
-- Pure HTTP client: no database access, no business logic re-implemented, no data persisted. The token is read from the environment at startup.
+- Pure HTTP client built on `@queryjudge/api-client`: no database access, no business logic re-implemented, no data persisted. The token is read from the environment at startup.
 - One tool per API endpoint. Role checks, tenant isolation, admission exams, golden-task mixing, and circuit breakers all remain enforced by the Worker; this package only forwards the 401/403 and other error codes.
 - Tool results larger than 256 KB are truncated at a UTF-8 boundary and marked `truncated: true`.
 
@@ -29,9 +29,12 @@ npx -y @queryjudge/mcp
 | --- | --- | --- | --- |
 | `QUERYJUDGE_BASE_URL` | yes | — | Instance root, e.g. `https://queryjudge.example.com`. Trailing slashes are trimmed. |
 | `QUERYJUDGE_API_TOKEN` | yes | — | API token (`qj_` + 64 hex). Sent as `Authorization: Bearer …`. |
+| `QUERYJUDGE_API_PREFIX` | no | `/v1` | API path prefix. Servers older than **2.5.0** serve only `/api`; set it to `/api` for those deployments. |
 | `QUERYJUDGE_TIMEOUT_MS` | no | `10000` | Per-request timeout in milliseconds; must be a positive integer. Raise it for large imports or CSV exports. |
 
 If a required variable is missing or invalid, the process exits non-zero and prints copy-paste examples for Claude Code, Cursor, and Codex to stderr. Tokens are never printed or logged.
+
+> **Upgrading from 0.1.x:** the server now speaks the versioned `/v1` API by default. If you run a QueryJudge server older than 2.5.0, keep the old behavior by setting `QUERYJUDGE_API_PREFIX=/api`.
 
 ### Claude Code
 
@@ -190,6 +193,7 @@ The stdio connection stays alive, and later calls are unaffected.
 | `{ "task": null, "qualification": "suspended" }` | The circuit breaker suspended the rater after repeated golden-task errors. | Review the QC report; passing the exam again lifts the suspension. |
 | `400 invalid_params` (with `issues`) | Arguments do not match the tool's input schema. | Compare the call with the tool schema; `issues` points at the offending field. |
 | `error: timeout` | A request exceeded `QUERYJUDGE_TIMEOUT_MS`. | Raise the variable (imports and exports are the usual cause). |
+| `error: unexpected_html` | The server returned HTML instead of the API, usually because it predates 2.5.0 and does not serve `/v1`. | Set `QUERYJUDGE_API_PREFIX=/api` or upgrade the server. |
 | `error: network_error: …` | Wrong base URL, TLS failure, or the instance is unreachable. | Check `QUERYJUDGE_BASE_URL` and network access. |
 | `409 round_not_draft` / `round_not_done` / `round_collecting` | The operation is not valid for the round's current state. | Read the round status via `get_round` and adjust the workflow. |
 | `409 unresolved_invalidations` | Invalidated pairs must be resolved before starting. | Call `list_invalidations` and `resolve_invalidations`. |
@@ -213,4 +217,4 @@ node scripts/e2e-mcp.mjs   # end-to-end smoke: real worker dev + stdio client (f
 
 ## License
 
-AGPL-3.0. See the [repository](https://github.com/zecynx/queryjudge) for the full license and commercial dual-licensing terms.
+MIT. See [LICENSE](./LICENSE).

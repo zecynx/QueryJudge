@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { ApiClient } from "../src/client.js";
 import { participateTools } from "../src/tools/participate.js";
 import type { ToolDef } from "../src/tools/types.js";
+import { fakeClient, totalCalls, type ResourceCase } from "./fake-client.js";
 
 function findTool(name: string): ToolDef {
   const tool = participateTools.find((candidate) => candidate.name === name);
@@ -12,123 +12,103 @@ function findTool(name: string): ToolDef {
   return tool;
 }
 
-function mockClient(): {
-  client: ApiClient;
-  request: ReturnType<typeof vi.fn>;
-} {
-  const request = vi.fn().mockResolvedValue({ ok: true });
-  return { client: { request } as unknown as ApiClient, request };
-}
+const shape = {
+  exam: ["start", "next", "submit"],
+  tasks: ["next", "submit", "myAssignments"],
+  arbitration: ["next", "submit"],
+} as const;
 
-interface RequestCase {
-  name: string;
-  args: Record<string, unknown>;
-  method: string;
-  path: string;
-  query: Record<string, string | number | boolean> | undefined;
-  body: unknown;
-}
-
-const requestCases: RequestCase[] = [
+const requestCases: ResourceCase[] = [
   {
     name: "start_exam",
     args: { project_id: "p1" },
-    method: "POST",
-    path: "/api/projects/p1/exam/start",
-    query: undefined,
-    body: undefined,
+    resource: "exam",
+    method: "start",
+    params: ["p1"],
   },
   {
     name: "next_exam_question",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/exam/next",
-    query: undefined,
-    body: undefined,
+    resource: "exam",
+    method: "next",
+    params: ["p1"],
   },
   {
     name: "submit_exam_answer",
     args: { assignment_id: "a1", grade: 3 },
-    method: "POST",
-    path: "/api/exam/a1/submit",
-    query: undefined,
-    body: { grade: 3 },
+    resource: "exam",
+    method: "submit",
+    params: ["a1", { grade: 3 }],
   },
   {
     name: "submit_exam_answer",
     args: { assignment_id: "a1", grade: 1, reason: "off-topic" },
-    method: "POST",
-    path: "/api/exam/a1/submit",
-    query: undefined,
-    body: { grade: 1, reason: "off-topic" },
+    resource: "exam",
+    method: "submit",
+    params: ["a1", { grade: 1, reason: "off-topic" }],
   },
   {
     name: "next_task",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/tasks/next",
-    query: undefined,
-    body: undefined,
+    resource: "tasks",
+    method: "next",
+    params: ["p1"],
   },
   {
     name: "submit_task",
     args: { assignment_id: "a2", grade: 1, reason: "wrong product" },
-    method: "POST",
-    path: "/api/tasks/a2/submit",
-    query: undefined,
-    body: { grade: 1, reason: "wrong product" },
+    resource: "tasks",
+    method: "submit",
+    params: ["a2", { grade: 1, reason: "wrong product" }],
   },
   {
     name: "submit_task",
     args: { assignment_id: "a2", grade: 3 },
-    method: "POST",
-    path: "/api/tasks/a2/submit",
-    query: undefined,
-    body: { grade: 3 },
+    resource: "tasks",
+    method: "submit",
+    params: ["a2", { grade: 3 }],
   },
   {
     name: "my_assignments",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/my/assignments",
-    query: undefined,
-    body: undefined,
+    resource: "tasks",
+    method: "myAssignments",
+    params: ["p1", undefined],
   },
   {
     name: "my_assignments",
     args: { project_id: "p1", limit: 5, offset: 10, status: "submitted" },
-    method: "GET",
-    path: "/api/projects/p1/my/assignments",
-    query: { limit: 5, offset: 10, status: "submitted" },
-    body: undefined,
+    resource: "tasks",
+    method: "myAssignments",
+    params: ["p1", { limit: 5, offset: 10, status: "submitted" }],
   },
   {
     name: "next_arbitration",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/arbitration/next",
-    query: undefined,
-    body: undefined,
+    resource: "arbitration",
+    method: "next",
+    params: ["p1"],
   },
   {
     name: "submit_arbitration",
     args: { pair_id: "pair1", grade: 2, reason: "settles the disagreement" },
-    method: "POST",
-    path: "/api/arbitration/pair1/submit",
-    query: undefined,
-    body: { grade: 2, reason: "settles the disagreement" },
+    resource: "arbitration",
+    method: "submit",
+    params: ["pair1", { grade: 2, reason: "settles the disagreement" }],
   },
 ];
 
-describe("participateTools request construction", () => {
+describe("participateTools resource calls", () => {
   it.each(requestCases)(
-    "$name calls $method $path",
-    async ({ name, args, method, path, query, body }) => {
-      const { client, request } = mockClient();
+    "$name calls $resource.$method",
+    async ({ name, args, resource, method, params }) => {
+      const { client, mocks } = fakeClient(shape);
 
       const result = await findTool(name).handler(client, args);
 
-      expect(request).toHaveBeenCalledWith(method, path, { query, body });
+      expect(mocks[resource]![method]).toHaveBeenCalledTimes(1);
+      expect(mocks[resource]![method]).toHaveBeenCalledWith(...params);
+      expect(totalCalls(mocks)).toBe(1);
       expect(result).toEqual({ ok: true });
     },
   );

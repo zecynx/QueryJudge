@@ -261,6 +261,9 @@ async function connectMcp({ baseUrl, token, label }) {
     env: childEnv({
       QUERYJUDGE_BASE_URL: baseUrl,
       QUERYJUDGE_API_TOKEN: token,
+      // Pin the versioned prefix so a developer's shell cannot point the
+      // smoke test at the legacy /api alias.
+      QUERYJUDGE_API_PREFIX: "/v1",
     }),
     stderr: "pipe",
   });
@@ -565,13 +568,18 @@ try {
   log(`admin token created: ${adminTokenResponse.prefix}…`);
 
   // Step 3 — build MCP and connect two stdio clients.
-  step("step 3/6: build MCP + connect stdio clients");
+  step("step 3/6: build api-client + MCP, connect stdio clients");
+  runSync("pnpm --filter @queryjudge/api-client build", "pnpm", [
+    "--filter",
+    "@queryjudge/api-client",
+    "build",
+  ]);
   runSync("pnpm --filter @queryjudge/mcp build", "pnpm", [
     "--filter",
     "@queryjudge/mcp",
     "build",
   ]);
-  log("MCP package built");
+  log("api-client and MCP packages built");
 
   const raterMcp = await connectMcp({ baseUrl, token: raterToken, label: "rater" });
   mcpConnections.push(raterMcp);

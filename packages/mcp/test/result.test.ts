@@ -35,7 +35,12 @@ describe("toErrorResult", () => {
     expect(api.content[0].text).toContain("HTTP 403");
 
     const withIssues = toErrorResult(
-      new ApiError(400, "validation_failed", [{ path: ["name"], message: "Required" }]),
+      new ApiError(
+        400,
+        "validation_failed",
+        "validation_failed",
+        [{ path: ["name"], message: "Required" }],
+      ),
     );
     expect(withIssues.content[0].text).toContain("validation_failed");
     expect(withIssues.content[0].text).toContain("Required");

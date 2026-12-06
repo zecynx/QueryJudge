@@ -9,7 +9,7 @@ import { participateTools } from "./tools/participate.js";
 import type { ToolDef } from "./tools/types.js";
 
 const SERVER_NAME = "queryjudge";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.2.0";
 
 /**
  * Server-level guidance sent to every MCP client during initialization.
