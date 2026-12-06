@@ -792,11 +792,11 @@ Run: `pnpm --filter @queryjudge/cli test -- export`
 
 - [ ] **Step 3: 实现**
 
-- `export metrics`：`--k` 只接受单个正整数（默认 10），请求 `k: [k]`、`perQuery: true`；JSON 原样；CSV 用 `csvCell` 等价实现（逗号/引号/换行加引号、公式前缀 `'`）；数值 `toFixed(3)`；末行 `OVERALL,,<overall>`。
+- `export metrics`：`--k` 只接受单个正整数（默认 10），请求 `k: [k]`、`perQuery: true`；JSON 原样；CSV 用 `csvCell` 等价实现（逗号/引号/换行加引号、公式前缀 `'`）；数值 `toFixed(3)`；末行 `OVERALL,,<overall>`。CSV 缺少 `per_query` 或请求的 k 时退出 3（R17）；JSON 不强制。
 - `export performance`：`--format csv` 用 `exports.performanceCsv` 字节透传；`json` 用 `performance.get`。
-- `export labels`：字节透传。
-- `export project`：字节透传，默认文件名 `export.tar.gz`。
-- `-o` 缺省：文本写 stdout；二进制（labels/project）必须给 `-o` 或 `-`，否则 `UsageError`。
+- `export labels`：字节透传；未给 `-o` 时写 `labels.csv`（R16）。
+- `export project`：字节透传；未给 `-o` 时写 `export.tar.gz`（R16）。
+- `-o` 缺省：文本写 stdout；二进制写默认文件名；`-o -` 写 stdout。文件写入用同目录临时文件 + rename，失败退出 2。
 
 - [ ] **Step 4: 确认 GREEN + 构建**
 
