@@ -79,7 +79,10 @@ async function pickCandidate(
         ),
       ),
     )
-    .groupBy(pairs.id)
+    // Postgres requires every selected non-aggregate column to be grouped;
+    // pairs.id alone is not enough because eval_rounds.id is selected too.
+    // Adding it is a no-op for SQLite (round_id ↔ eval_rounds.id via FK).
+    .groupBy(pairs.id, evalRounds.id)
     .having(sql`count(${assignments.id}) < ${pairs.humanVotesRequired}`)
     .orderBy(asc(pairs.id))
     .limit(1);
