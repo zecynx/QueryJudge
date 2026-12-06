@@ -7,6 +7,7 @@ import HeroBoard from "../components/landing/HeroBoard.vue";
 import FooterCta from "../components/landing/FooterCta.vue";
 import LandingIcon from "../components/landing/LandingIcon.vue";
 import ModeGrid from "../components/landing/ModeGrid.vue";
+import PainsTriptych from "../components/landing/PainsTriptych.vue";
 import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
@@ -57,13 +58,11 @@ interface Pillar {
 
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
-const pains = computed(() => tm("page.landing.pains") as Pillar[]);
 const flowSteps = computed(() => tm("page.landing.flow") as FlowStep[]);
 const flowIcons = ["plug", "layers", "scale"] as const;
 const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
-const painIcons = ["chart-question", "clock-coin", "split-check"] as const;
 const qcIcons = ["gate-check", "star-pulse", "blind-eye", "sample-grid"] as const;
 const aiIcons = ["cascade", "model-stack", "recycle", "api", "report"] as const;
 
@@ -195,15 +194,7 @@ async function enterAs(role: DemoRole): Promise<void> {
             <h2 class="section-title">{{ t("page.landing.painsTitle") }}</h2>
           </div>
         </header>
-        <ul class="pillar-grid pillar-grid--pains">
-          <li v-for="(pain, index) in pains" :key="pain.title" class="pillar">
-            <span class="feature-icon"><LandingIcon :name="painIcons[index]" /></span>
-            <div class="pillar-body">
-              <h3 class="pillar-title">{{ pain.title }}</h3>
-              <p class="pillar-desc">{{ pain.desc }}</p>
-            </div>
-          </li>
-        </ul>
+        <PainsTriptych />
       </section>
 
       <section id="how" class="section">
@@ -693,10 +684,6 @@ section[id] {
   list-style: none;
 }
 
-.pillar-grid--pains {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 .pillar {
   min-width: 0;
   padding: 18px 0;
@@ -927,10 +914,6 @@ section[id] {
 
   .flow-step > div {
     min-width: 0;
-  }
-
-  .pillar-grid--pains {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .deploy-grid {

@@ -1419,6 +1419,12 @@ export default {
           desc: "团队各自写脚本调 LLM，口径不一、不可复现，结果难以背书。",
         },
       ],
+      painsVisualBefore: "改版前",
+      painsVisualAfter: "改版后",
+      painsVisualWeeks: "数周",
+      painsScriptA: "脚本 A",
+      painsScriptB: "脚本 B",
+      painsScriptC: "脚本 C",
       flowTitle: "三步完成一轮评测",
       flowNote: "接入、建轮次、处理复核，评测结果自动汇入报告。",
       flow: [
