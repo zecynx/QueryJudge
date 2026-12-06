@@ -1,6 +1,12 @@
 import { createExportsResource } from "./resources/exports.js";
+import { createGoldenTasksResource } from "./resources/golden-tasks.js";
+import { createLlmConfigsResource } from "./resources/llm-configs.js";
 import { createPerformanceResource } from "./resources/performance.js";
+import { createProjectsResource } from "./resources/projects.js";
+import { createQueriesResource } from "./resources/queries.js";
+import { createQuerySetsResource } from "./resources/query-sets.js";
 import { createRoundsResource } from "./resources/rounds.js";
+import { createSearchSourcesResource } from "./resources/search-sources.js";
 import type {
   ClientOptions,
   QueryJudgeClient,
@@ -153,6 +159,12 @@ export function createClient(options: ClientOptions): QueryJudgeClient {
     rounds: createRoundsResource(request),
     performance: createPerformanceResource(request),
     exports: createExportsResource(requestBytes),
+    projects: createProjectsResource(request),
+    queries: createQueriesResource(request),
+    querySets: createQuerySetsResource(request),
+    goldenTasks: createGoldenTasksResource(request),
+    searchSources: createSearchSourcesResource(request),
+    llmConfigs: createLlmConfigsResource(request),
   };
 }
 

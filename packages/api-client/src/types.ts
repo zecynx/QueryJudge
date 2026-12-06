@@ -129,6 +129,71 @@ export interface ExportsResource {
   projectArchive(projectId: string): Promise<Uint8Array>;
 }
 
+/** Project endpoints. */
+export interface ProjectsResource {
+  list(query?: Record<string, QueryValue>): Promise<unknown>;
+  get(projectId: string): Promise<unknown>;
+}
+
+/** Query-library endpoints. */
+export interface QueriesResource {
+  list(
+    projectId: string,
+    query?: Record<string, QueryValue>,
+  ): Promise<unknown>;
+  import(projectId: string, body: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Query-set (sampling draw) endpoints. */
+export interface QuerySetsResource {
+  list(projectId: string): Promise<unknown>;
+  get(
+    projectId: string,
+    setId: string,
+    query?: Record<string, QueryValue>,
+  ): Promise<unknown>;
+  create(projectId: string, body: Record<string, unknown>): Promise<unknown>;
+  preview(projectId: string, body: Record<string, unknown>): Promise<unknown>;
+  update(
+    projectId: string,
+    setId: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown>;
+  delete(projectId: string, setId: string): Promise<unknown>;
+}
+
+/** Golden-task bank endpoints. */
+export interface GoldenTasksResource {
+  list(projectId: string): Promise<unknown>;
+  create(projectId: string, body: Record<string, unknown>): Promise<unknown>;
+  update(
+    projectId: string,
+    taskId: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown>;
+}
+
+/** Search-source endpoints. */
+export interface SearchSourcesResource {
+  list(projectId: string): Promise<unknown>;
+  test(
+    projectId: string,
+    sourceId: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown>;
+  templates(query?: Record<string, QueryValue>): Promise<unknown>;
+}
+
+/** LLM judge configuration endpoints. */
+export interface LlmConfigsResource {
+  list(projectId: string): Promise<unknown>;
+  test(
+    projectId: string,
+    configId: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown>;
+}
+
 /** The typed HTTP client returned by {@link createClient}. */
 export interface QueryJudgeClient {
   /**
@@ -152,4 +217,16 @@ export interface QueryJudgeClient {
   performance: PerformanceResource;
   /** Streamed binary exports (CSV, project archive). */
   exports: ExportsResource;
+  /** Project lookup endpoints. */
+  projects: ProjectsResource;
+  /** Query-library endpoints. */
+  queries: QueriesResource;
+  /** Query-set (sampling draw) endpoints. */
+  querySets: QuerySetsResource;
+  /** Golden-task bank endpoints. */
+  goldenTasks: GoldenTasksResource;
+  /** Search-source endpoints. */
+  searchSources: SearchSourcesResource;
+  /** LLM judge configuration endpoints. */
+  llmConfigs: LlmConfigsResource;
 }
