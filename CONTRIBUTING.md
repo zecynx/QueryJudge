@@ -7,6 +7,7 @@
 - Node.js >= 22.12（见 `.nvmrc`），pnpm 10
 - Cloudflare [wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI（本地开发经 Miniflare 运行 D1/KV/Queues，无需真实 Cloudflare 账号）
 - Docker 可选：仅用于本地构建/验证生产镜像，没有 Docker 也能用文末的部署布局检查覆盖同一路径
+- Postgres 17 可选：仅 PG 方言与 `server-pg.mjs` 的开发/测试需要（见 [Postgres 方言](#postgres-方言)）；默认 SQLite 开发无需安装
 
 包结构：
 
@@ -114,6 +115,45 @@ for i in $(seq 1 30); do
 done
 curl -fsS http://localhost:3100/ | grep -q '<div id="app">'
 ```
+
+## Postgres 方言
+
+Node server 默认走 SQLite；设置 `DATABASE_URL` 时改走 Postgres。PG 相关开发与验证独立于 SQLite 全量套件：
+
+```bash
+pnpm build:pg                                       # 组装 .build/core-pg、类型检查、构建 server-pg.mjs
+PG_TEST_URL=... pnpm --filter @queryjudge/server test:pg
+```
+
+- **`pnpm build:pg`**：把 `packages/core/src` 与 PG 覆盖层 `packages/core/dialect/pg/db` 组装成 `.build/core-pg`，用 `tsconfig.pg.json` 对 core/server 做专用类型检查，再用 esbuild 打包 `packages/server/dist/server-pg.mjs`。它不修改 SQLite 的 `server.mjs`，也不影响三个 npm 客户端包；发布仍走 `pnpm publish`，没有新增发布物。
+- **`PG_TEST_URL` 是强制项**：`test:pg` 在变量缺失时直接非零退出，不静默跳过。它指向一个可 `CREATE SCHEMA` 的 Postgres 数据库；三个套件各自建 `adapter_*` / `api_*` / `drift_*` 临时 schema 并在结束时删除，不会污染 `public`。
+- **本地起临时实例**（brew，无需 Docker）：
+
+  ```bash
+  brew install postgresql@17
+  export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"   # Intel Mac: /usr/local/opt/postgresql@17/bin
+
+  PGDATA=$(mktemp -d)
+  initdb -D "$PGDATA" -U postgres --auth=trust --no-locale
+  pg_ctl -D "$PGDATA" -o "-p 55432 -k $PGDATA" -l "$PGDATA/server.log" start
+  createdb -h 127.0.0.1 -p 55432 -U postgres queryjudge_test
+
+  PG_TEST_URL=postgres://postgres@127.0.0.1:55432/queryjudge_test \
+    pnpm --filter @queryjudge/server test:pg
+
+  pg_ctl -D "$PGDATA" stop && rm -rf "$PGDATA"
+  ```
+
+  也可以指向现有 PG（需建库权限）；CI 的 `pg` job 用 `postgres:17` service，`PG_TEST_URL=postgres://postgres:postgres@localhost:5432/queryjudge_test`。
+- **三个 PG 套件**：`test/pg/db.test.ts`（适配器、并发不变量、session store、重试分类）、`test/pg/api.test.ts`（以 `openPg` 启动真实 server 的 `/v1` 流程）、`test/pg/schema-drift.test.ts`（**漂移门禁**：分别用 SQLite 迁移与 PG 迁移建库，比较表、列类型、默认值、枚举与索引，任何漂移即失败）。
+- **PG 迁移**在 `packages/core/drizzle-pg`（SQLite 仍在 `packages/core/drizzle`）。core schema 变更后：
+
+  ```bash
+  pnpm --filter @queryjudge/core db:generate:pg   # 生成并规范化 PG 迁移
+  pnpm build:pg
+  ```
+
+  两套迁移都要提交；PG 迁移同样必须幂等、只增不毁。
 
 ## 数据库迁移
 

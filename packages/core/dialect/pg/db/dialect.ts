@@ -1,6 +1,7 @@
-// Raw-SQL dialect boundary. Every hand-written statement lives here so a
-// future non-D1 dialect only has to be rewritten in this module; callers keep
-// using typed Drizzle queries plus these typed helpers.
+// Raw-SQL dialect boundary (Postgres overlay of packages/core/src/db/dialect.ts).
+// scripts/build-pg.mjs assembles this file over core/src for the PG build, so
+// callers keep using typed Drizzle queries plus these helpers without dialect
+// branching.
 import { sql } from "drizzle-orm";
 import { API_TOKEN_LIMIT } from "../auth/api-token";
 import type { Database, DatabaseBatch, DrizzleDb } from "./database";

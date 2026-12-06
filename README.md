@@ -61,7 +61,7 @@ docker run -d --name queryjudge -p 3000:3000 \
 
 ## Node 自部署（server）
 
-`packages/server` 是平台无关的 Node 22 运行时：`better-sqlite3` + 进程内队列/调度器 + 静态托管 `packages/web/dist`，与 Cloudflare Worker 共用 `packages/core` 的领域逻辑和迁移。Docker 镜像只是它的打包方式；不用 Docker 也能直接跑。
+`packages/server` 是平台无关的 Node 22 运行时：默认 `better-sqlite3` + 进程内队列/调度器 + 静态托管 `packages/web/dist`，与 Cloudflare Worker 共用 `packages/core` 的领域逻辑和迁移。设置 `DATABASE_URL` 时同一套 server 改连 Postgres（见 [Postgres（可选）](#postgres可选)）。Docker 镜像只是它的打包方式；不用 Docker 也能直接跑。
 
 ### 环境变量
 
@@ -69,7 +69,10 @@ docker run -d --name queryjudge -p 3000:3000 \
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP 监听端口（`0` 表示由系统分配临时端口） |
 | `HOST` | `0.0.0.0` | 监听地址 |
-| `DATABASE_PATH` | `./data/queryjudge.db` | SQLite 文件路径，父目录自动创建（WAL 模式） |
+| `DATABASE_PATH` | `./data/queryjudge.db` | SQLite 文件路径，父目录自动创建（WAL 模式）；设置 `DATABASE_URL` 时被忽略 |
+| `DATABASE_URL` | 无 | Postgres 连接串；设置后改用 Postgres（镜像内由入口脚本切到 `server-pg.mjs`）。启动时自动迁移 |
+| `DATABASE_POOL_SIZE` | `10` | Postgres 连接池上限（正整数）；SQLite 路径忽略 |
+| `PG_MIGRATIONS_DIR` | `../core/drizzle-pg` | Postgres Drizzle 迁移目录；启动时自动、幂等应用（镜像内为 `/app/drizzle-pg`） |
 | `MIGRATIONS_DIR` | `../core/drizzle` | Drizzle 迁移目录；启动时自动、幂等应用 |
 | `STATIC_DIR` | `../web/dist` | 前端静态资源目录（`pnpm --filter web build` 的产物） |
 | `CREDENTIAL_KEY` | 无 | 搜索源/LLM 凭证加密主密钥；**未设置时带凭证的写入 503 `encryption_not_configured`（fail-closed）** |
@@ -81,7 +84,7 @@ docker run -d --name queryjudge -p 3000:3000 \
 
 > **纯 HTTP 远程访问无法保持登录**：session cookie 默认带 `Secure`，浏览器只在 HTTPS（或 `localhost`）下保存它。用 `http://<host>:3000` 从其他机器访问时，请在前面放一个 TLS 反向代理（推荐）；只有完全可信的内网才可设 `COOKIE_SECURE=false`，否则登录看似成功、刷新即掉线。
 
-数据库迁移在进程启动时自动执行，无需单独的 migrate 步骤。
+数据库迁移在进程启动时自动执行，无需单独的 migrate 步骤；SQLite 读 `MIGRATIONS_DIR`，Postgres 读 `PG_MIGRATIONS_DIR`（见 [Postgres（可选）](#postgres可选)）。
 
 ### 从源码运行
 
@@ -104,6 +107,87 @@ pnpm --filter @queryjudge/server dev    # http://localhost:3000
 ```
 
 生产部署建议前置反向代理（TLS、域名与压缩），SQLite 文件放在持久卷上，并定期备份 `/data`。
+
+## Postgres（可选）
+
+**SQLite 仍是默认存储。** 设置 `DATABASE_URL` 后，同一个镜像（入口脚本按 `DATABASE_URL` 自动选择 `server-pg.mjs`）改连 Postgres 17；`/v1` 与 `/api` 契约、双盲/仲裁/指标、进程内队列、cron 与 Demo 行为都不变。**没有 SQLite → Postgres 的数据迁移**：PG 从空库开始，注册、导入查询/结果或接搜索源重建数据。Cloudflare 官方 Demo 仍用 D1，与 PG 路径互不影响。
+
+### 用 Docker Compose 启动
+
+```yaml
+# docker-compose.yml
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: queryjudge
+    volumes:
+      - queryjudge-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d queryjudge"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  queryjudge:
+    image: ghcr.io/<owner>/queryjudge:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://postgres:change-me@postgres:5432/queryjudge
+      CREDENTIAL_KEY: <openssl rand -hex 32>
+volumes:
+  queryjudge-pg:
+```
+
+把 `<owner>` 换成镜像所属账号、`CREDENTIAL_KEY` 换成 `openssl rand -hex 32` 的输出（PG 密码同理换成自己的），然后：
+
+```bash
+docker compose up -d     # 打开 http://localhost:3000
+```
+
+也可以直接用已有的 Postgres 起单个容器（无需数据卷，数据在 PG 侧）：
+
+```bash
+docker run -d --name queryjudge -p 3000:3000 \
+  -e DATABASE_URL=postgres://user:password@postgres.example.com:5432/queryjudge \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+  ghcr.io/<owner>/queryjudge:latest
+```
+
+### Postgres 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATABASE_URL` | 无 | Postgres 连接串；设置即启用 PG（镜像入口脚本会切到 `server-pg.mjs`，从源码运行时需显式运行该入口）。同时设置 `DATABASE_PATH` 时以它为准，启动日志会提示 `DATABASE_PATH` 被忽略；成功启动的日志只显示 scheme/host/database，不含密码 |
+| `DATABASE_POOL_SIZE` | `10` | 连接池上限（正整数）。与 `SCORING_CONCURRENCY` 独立：后者限制进程内抓取/LLM 队列的并发任务数 |
+| `PG_MIGRATIONS_DIR` | `../core/drizzle-pg` | PG 迁移目录；镜像内默认 `/app/drizzle-pg`。只有自定义部署布局才需要改 |
+
+### 迁移与运行时语义
+
+- **启动时自动迁移**：连接 → 在专用连接上取 `pg_advisory_lock` → 应用 `PG_MIGRATIONS_DIR` 下的迁移（账本表 `drizzle.__drizzle_migrations`）→ 建 `sessions` 表 → 恢复未完成作业 → 开始监听。任一步失败即启动失败、不接流量；无需单独的 migrate 步骤。advisory lock 只保证同一数据库的并发启动不会并发执行迁移，不代表支持多实例运行（见下）。
+- **并发**：写路径（`unitOfWork` 与写 SQL）以 `SERIALIZABLE` 隔离级别执行；遇到序列化失败/死锁（SQLSTATE `40001` / `40P01`）自动重放整个事务，最多 6 次尝试（指数退避 + 抖动）。唯一约束错误按方言统一分类，重复邮箱/邀请仍是 409，重复领取、重复仲裁/重评仍是幂等。
+- **单进程**：抓取与 LLM 队列、每小时自愈调度器都在 server 进程内，因此**一个数据库只跑一个 server 实例**；扩容请垂直加资源（`SCORING_CONCURRENCY`、`DATABASE_POOL_SIZE`），不要多副本共享同一 PG。多进程/外部队列不在本版本范围内。
+- **回退**：去掉 `DATABASE_URL` 即回到 SQLite 文件；PG 中的数据不会自动回灌，反向也一样。
+- **官方 Demo**：Cloudflare 部署（D1 + KV + Queues）保持不变；PG 只影响 Node 自部署。
+
+### 从源码运行（Postgres）
+
+```bash
+pnpm --filter web build
+pnpm --filter @queryjudge/server build:pg   # → packages/server/dist/server-pg.mjs
+
+DATABASE_URL=postgres://user:password@localhost:5432/queryjudge \
+PG_MIGRATIONS_DIR=./packages/core/drizzle-pg \
+STATIC_DIR=./packages/web/dist \
+CREDENTIAL_KEY=$(openssl rand -hex 32) \
+PORT=3000 node packages/server/dist/server-pg.mjs
+```
+
+根目录的 `pnpm build:pg` 会先组装并类型检查 PG 覆盖层，再产出同一个 `server-pg.mjs`；SQLite 入口 `server.mjs` 不受影响。
 
 ## 官方 Demo 部署（Cloudflare）
 
@@ -179,7 +263,7 @@ Workers AI 走 wrangler.toml 的 `[ai]` 绑定，**生产部署即可用**；本
 
 ## 发布（npm 包与镜像）
 
-本次发版 tag 为 `v2.5.0`；三个客户端包独立演进：
+本次发版 tag 为 `v2.6.0`；三个客户端包独立演进（版本不随仓库 tag 变化）：
 
 | 包 | 版本 | 许可 | 说明 |
 | --- | --- | --- | --- |
@@ -203,7 +287,7 @@ pnpm --filter @queryjudge/mcp build
 pnpm check:client-boundary
 
 # 发版：打 tag 并推送（会触发 npm / GHCR / Demo 部署）
-git tag v2.5.0 && git push origin v2.5.0
+git tag v2.6.0 && git push origin v2.6.0
 ```
 
 > `NPM_TOKEN` 需要 npm 账号的 publish 权限；GHCR 使用仓库内置的 `GITHUB_TOKEN`（需 `packages: write`）。未配置 `NPM_TOKEN` 时 npm job 会打印跳过说明，测试、deploy 预检与非 tag 镜像构建不受影响。
@@ -595,6 +679,7 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 ```
 
 - 全栈同源部署：前端 `vite build` 产物由 Cloudflare Worker 的 `[assets]` 或 Node server 的 `STATIC_DIR` 托管，无独立静态站点；core 代码经 `@queryjudge/core` workspace 依赖打包进对应 runtime。
+- Node 存储二选一：默认 SQLite 文件；设置 `DATABASE_URL` 时同一进程改连 Postgres（见 [Postgres（可选）](#postgres可选)）。Cloudflare 侧的 D1 路径不变。
 - 多租户行级隔离：所有业务表带 `tenant_id`，请求经中间件强制注入租户条件（自部署默认单租户）。
 - 认证：邮箱 + 密码（argon2id）；session 在 Cloudflare 侧存 KV、Node 侧存 SQLite `sessions` 表。首个注册用户自动成为租户管理员，此后公开注册关闭，改为管理员邀请。
 
@@ -607,8 +692,8 @@ packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
 ### 技术栈与要求
 
 - Node.js >= 22.12（见 `.nvmrc`），pnpm 10；生产自部署可用 Docker（见[快速开始](#快速开始docker)），无需本地 Node
-- 两种 runtime：Cloudflare Workers + D1 + KV + Queues + Cron（[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI），或 Node 22 + better-sqlite3 + 进程内队列/调度器
-- Core：Hono + Drizzle ORM + zod（平台无关）；Worker：Cloudflare Workers 适配层（D1/KV/Queues/Cron）；Server：Node 适配层（better-sqlite3/进程内队列/SQLite session）；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
+- 两种 runtime：Cloudflare Workers + D1 + KV + Queues + Cron（[wrangler](https://developers.cloudflare.com/workers/wrangler/) CLI），或 Node 22 + 进程内队列/调度器（存储默认 better-sqlite3，可选 `pg` 连 Postgres 17）
+- Core：Hono + Drizzle ORM + zod（平台无关）；Worker：Cloudflare Workers 适配层（D1/KV/Queues/Cron）；Server：Node 适配层（better-sqlite3 或 pg / 进程内队列 / SQLite 或 PG session）；Web：Vue 3 + Vite + Element Plus + Pinia + vue-i18n
 
 ## 开发
 
@@ -641,6 +726,8 @@ pnpm check:client-boundary                          # 客户端不得依赖 core
 pnpm e2e:mcp                                        # 真实 worker + MCP + CLI 全链路 smoke（先构建 web）
 pnpm --filter web build                             # 前端构建到 packages/web/dist
 pnpm --filter @queryjudge/server build              # Node 运行时构建到 packages/server/dist/server.mjs
+pnpm build:pg                                       # 组装/类型检查 PG 覆盖层并构建 packages/server/dist/server-pg.mjs
+PG_TEST_URL=... pnpm --filter @queryjudge/server test:pg  # Postgres 适配器/HTTP/漂移门禁套件
 pnpm --filter @queryjudge/server dev                # Node 运行时开发模式（tsx watch）
 pnpm --filter @queryjudge/core exec drizzle-kit generate   # schema 变更后生成迁移到 packages/core/drizzle/
 ```
