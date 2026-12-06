@@ -13,6 +13,11 @@ export async function openPg(config: ServerConfig): Promise<OpenedDatabase> {
     throw new Error("DATABASE_URL is required for the Postgres entrypoint");
   }
 
+  if (process.env.DATABASE_PATH !== undefined && process.env.DATABASE_PATH !== "") {
+    // Only this path ignores DATABASE_PATH; the SQLite entrypoint still uses it.
+    console.log("DATABASE_URL is set; DATABASE_PATH will be ignored");
+  }
+
   const { pool, db } = openPgDatabase(config.databaseUrl, {
     poolSize: config.databasePoolSize,
   });
@@ -34,12 +39,17 @@ export async function openPg(config: ServerConfig): Promise<OpenedDatabase> {
 
   console.log(`using postgres at ${formatPgUrlForLog(config.databaseUrl)}`);
 
+  let closePromise: Promise<void> | undefined;
+
   return {
     db,
     sessions: createPgSessionStore(pool),
-    async close() {
-      await pool.end();
-      console.log("postgres pool closed");
+    close() {
+      closePromise ??= (async () => {
+        await pool.end();
+        console.log("postgres pool closed");
+      })();
+      return closePromise;
     },
   };
 }

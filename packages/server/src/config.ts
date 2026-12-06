@@ -51,11 +51,6 @@ export function formatPgUrlForLog(url: string): string {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const databaseUrl = optional(env.DATABASE_URL);
-  if (databaseUrl !== undefined && optional(env.DATABASE_PATH) !== undefined) {
-    // One line, no credentials: operators need to know which store wins.
-    console.log("DATABASE_URL is set; DATABASE_PATH will be ignored");
-  }
-
   return {
     port: portNumber(env.PORT, 3000),
     host: env.HOST || "0.0.0.0",

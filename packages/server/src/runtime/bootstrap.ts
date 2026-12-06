@@ -12,7 +12,7 @@ import { startScheduler } from "../adapters/scheduler";
 import { loadConfig, type ServerConfig } from "../config";
 import { migrateDatabase, openDatabase } from "../db/sqlite";
 import { createHttpApp } from "../http/app";
-import { buildRuntime } from "./services";
+import { buildRuntime, type ServerRuntime } from "./services";
 
 export interface RunningServer {
   port: number;
@@ -29,6 +29,14 @@ export interface OpenedDatabase {
 }
 
 export type DatabaseOpener = (config: ServerConfig) => Promise<OpenedDatabase>;
+
+/** Builds the runtime around an already-open database. Exposed as a parameter
+ *  seam on `startServer` so startup-failure cleanup can be tested directly. */
+export type RuntimeBuilder = (
+  config: ServerConfig,
+  db: Database,
+  sessions: SessionStore,
+) => ServerRuntime;
 
 /** Default opener: the SQLite file store used when DATABASE_URL is unset. */
 export async function openSqlite(config: ServerConfig): Promise<OpenedDatabase> {
@@ -54,25 +62,28 @@ export async function openSqlite(config: ServerConfig): Promise<OpenedDatabase> 
 export async function startServer(
   config: ServerConfig = loadConfig(),
   open: DatabaseOpener = openSqlite,
+  build: RuntimeBuilder = buildRuntime,
 ): Promise<RunningServer> {
   const { db, sessions, close } = await open(config);
-  const runtime = buildRuntime(config, db, sessions);
 
-  try {
-    await runtime.recovery();
-  } catch (err) {
-    // Recovery is best-effort: a transient failure must not prevent the
-    // server from accepting traffic.
-    console.error("startup recovery failed", err);
-  }
-
-  const app = createHttpApp({
-    services: runtime.services,
-    staticDir: config.staticDir,
-  });
-
+  let runtime: ServerRuntime;
   let server: ReturnType<typeof serve>;
   try {
+    runtime = build(config, db, sessions);
+
+    try {
+      await runtime.recovery();
+    } catch (err) {
+      // Recovery is best-effort: a transient failure must not prevent the
+      // server from accepting traffic.
+      console.error("startup recovery failed", err);
+    }
+
+    const app = createHttpApp({
+      services: runtime.services,
+      staticDir: config.staticDir,
+    });
+
     server = serve({
       fetch: app.fetch,
       port: config.port,
@@ -87,6 +98,8 @@ export async function startServer(
       });
     });
   } catch (err) {
+    // Any setup failure must release the handle exactly once; a leaked PG pool
+    // keeps the event loop alive, turning a startup error into a hang.
     await close();
     throw err;
   }

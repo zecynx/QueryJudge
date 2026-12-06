@@ -1,9 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import type { Database, SessionStore } from "@queryjudge/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig, type ServerConfig } from "../src/config";
-import { startServer, type RunningServer } from "../src/runtime/bootstrap";
+import {
+  startServer,
+  type DatabaseOpener,
+  type RunningServer,
+} from "../src/runtime/bootstrap";
 
 const MIGRATIONS = join(import.meta.dirname, "../../core/drizzle");
 const INDEX_HTML = '<!doctype html><html><body><div id="app"></div></body></html>';
@@ -80,6 +85,23 @@ describe("startServer", () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ needsSetup: false });
+  });
+
+  it("closes the opened database when runtime setup fails", async () => {
+    const close = vi.fn(async () => {});
+    const opener: DatabaseOpener = async () => ({
+      db: {} as Database,
+      sessions: {} as SessionStore,
+      close,
+    });
+
+    await expect(
+      startServer(tempConfig(), opener, () => {
+        throw new Error("runtime build failed");
+      }),
+    ).rejects.toThrow("runtime build failed");
+
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("closes open connections and persists data across restarts", async () => {
