@@ -564,12 +564,17 @@ section[id] {
 }
 
 .section-index {
-  flex-shrink: 0;
-  color: var(--accent);
+  display: inline-block;
+  box-sizing: border-box;
+  height: 20px;
+  margin-top: 6px;
+  padding-right: 16px;
+  border-right: 1px solid var(--line);
+  color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
-  line-height: 1.9;
+  line-height: 20px;
 }
 
 .section-head-main {
@@ -1059,6 +1064,13 @@ section[id] {
 
   .section-head {
     gap: 16px;
+  }
+
+  .section-index {
+    height: 18px;
+    margin-top: 4px;
+    padding-right: 12px;
+    line-height: 18px;
   }
 
   .deploy-main {

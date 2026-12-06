@@ -1,0 +1,20 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const source = readFileSync(resolve(process.cwd(), "src/pages/LandingPage.vue"), "utf8");
+
+describe("landing hierarchy", () => {
+  it("marks six chapters with numbers only", () => {
+    const indices = [...source.matchAll(/class="section-index"[^>]*>(\d{2})</g)].map(
+      (match) => match[1],
+    );
+    expect(indices).toEqual(["01", "02", "03", "04", "05", "06"]);
+  });
+
+  it("demotes chapter numbers below section titles", () => {
+    expect(source).toMatch(/\.section-index\s*\{[^}]*color:\s*var\(--text-faint\)/s);
+    expect(source).toMatch(/\.section-index\s*\{[^}]*border-right:\s*1px solid var\(--line\)/s);
+  });
+});
