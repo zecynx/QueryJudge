@@ -1,0 +1,45 @@
+import { formatPgUrlForLog, type ServerConfig } from "../config";
+import {
+  createPgSessionStore,
+  ensurePgSessionSchema,
+  migratePgDatabase,
+  openPgDatabase,
+} from "../db/postgres";
+import type { OpenedDatabase } from "./bootstrap";
+
+/** Opens the Postgres store: pool, migrations, session schema and store. */
+export async function openPg(config: ServerConfig): Promise<OpenedDatabase> {
+  if (config.databaseUrl === undefined) {
+    throw new Error("DATABASE_URL is required for the Postgres entrypoint");
+  }
+
+  const { pool, db } = openPgDatabase(config.databaseUrl, {
+    poolSize: config.databasePoolSize,
+  });
+
+  // Idle clients can fail after startup (network partition, server restart).
+  // Without a listener node-postgres rethrows the error as unhandled and the
+  // process exits; log it and let the pool replace the client instead.
+  pool.on("error", (err) => {
+    console.error("postgres idle client error", err);
+  });
+
+  try {
+    await migratePgDatabase(pool, config.pgMigrationsDir);
+    await ensurePgSessionSchema(pool);
+  } catch (err) {
+    await pool.end().catch(() => undefined);
+    throw err;
+  }
+
+  console.log(`using postgres at ${formatPgUrlForLog(config.databaseUrl)}`);
+
+  return {
+    db,
+    sessions: createPgSessionStore(pool),
+    async close() {
+      await pool.end();
+      console.log("postgres pool closed");
+    },
+  };
+}

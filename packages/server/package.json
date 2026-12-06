@@ -7,6 +7,7 @@
   "main": "./dist/server.mjs",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server.mjs --external:better-sqlite3",
+    "build:pg": "node ../../scripts/build-pg.mjs",
     "start": "node dist/server.mjs",
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",

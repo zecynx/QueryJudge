@@ -1,7 +1,13 @@
 import type { Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { runHourlyRecovery, seedDemoData } from "@queryjudge/core";
+import {
+  runHourlyRecovery,
+  seedDemoData,
+  type Database,
+  type SessionStore,
+} from "@queryjudge/core";
+import { createSessionStore, ensureSessionSchema } from "../adapters/sessions";
 import { startScheduler } from "../adapters/scheduler";
 import { loadConfig, type ServerConfig } from "../config";
 import { migrateDatabase, openDatabase } from "../db/sqlite";
@@ -14,19 +20,43 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-export async function startServer(
-  config: ServerConfig = loadConfig(),
-): Promise<RunningServer> {
+/** Everything the server needs from a database, whatever its dialect. The
+ *  opener owns both connection startup (migrate, session schema) and teardown. */
+export interface OpenedDatabase {
+  db: Database;
+  sessions: SessionStore;
+  close(): Promise<void>;
+}
+
+export type DatabaseOpener = (config: ServerConfig) => Promise<OpenedDatabase>;
+
+/** Default opener: the SQLite file store used when DATABASE_URL is unset. */
+export async function openSqlite(config: ServerConfig): Promise<OpenedDatabase> {
   const { raw, db } = openDatabase(config.databasePath);
 
   try {
     migrateDatabase(db, config.migrationsDir);
+    ensureSessionSchema(raw);
   } catch (err) {
     raw.close();
     throw err;
   }
 
-  const runtime = buildRuntime(config, db, raw);
+  return {
+    db,
+    sessions: createSessionStore(raw),
+    async close() {
+      raw.close();
+    },
+  };
+}
+
+export async function startServer(
+  config: ServerConfig = loadConfig(),
+  open: DatabaseOpener = openSqlite,
+): Promise<RunningServer> {
+  const { db, sessions, close } = await open(config);
+  const runtime = buildRuntime(config, db, sessions);
 
   try {
     await runtime.recovery();
@@ -57,7 +87,7 @@ export async function startServer(
       });
     });
   } catch (err) {
-    raw.close();
+    await close();
     throw err;
   }
 
@@ -93,7 +123,7 @@ export async function startServer(
         });
         await runtime.queues.searchFetch.idle();
         await runtime.queues.llmAnnotate.idle();
-        raw.close();
+        await close();
       })();
       return closePromise;
     },
