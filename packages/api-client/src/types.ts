@@ -23,6 +23,112 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+/** Lifecycle state of an evaluation round. */
+export type RoundStatus = "collecting" | "draft" | "rating" | "arbitrating" | "done";
+
+/** An evaluation round as returned by `GET /rounds/:id`. */
+export interface Round {
+  id: string;
+  projectId: string;
+  name: string;
+  status: RoundStatus;
+  createdAt: string;
+  pairCounts: Record<string, number>;
+  judging?: { mode: string; llm_config_ids: string[]; routing?: unknown };
+  query_set?: { id: string; name: string } | null;
+}
+
+/** Live progress counters for a round. */
+export interface RoundProgress {
+  status: RoundStatus;
+  project_id: string;
+  total: number;
+  pending: number;
+  rating: number;
+  arbitration: number;
+  invalidated: number;
+  finalized: number;
+  percent: number;
+  reuse: { reused: number; fresh_judged: number; invalidated_pending: number };
+  fetch: { total: number; pending: number; success: number; failed: number } | null;
+  llm?: { total: number; pending: number; success: number; failed: number } | null;
+}
+
+/** One query's NDCG breakdown in a metrics report. */
+export interface PerQueryMetric {
+  query_id: string;
+  query_text: string;
+  ndcg: Record<string, number>;
+}
+
+/** Metrics report returned by `GET /rounds/:id/metrics`. */
+export interface RoundMetrics {
+  round_id: string;
+  status: RoundStatus;
+  graded_pairs: number;
+  total_pairs: number;
+  ks: number[];
+  gain: string;
+  weight: string;
+  relevance_threshold: number;
+  overall: {
+    ndcg: Record<string, number | null>;
+    precision: Record<string, number | null>;
+    mrr: Record<string, number | null>;
+  };
+  by_category: Record<string, { queries: number; ndcg: Record<string, number | null> }>;
+  by_query_type: Record<string, { queries: number; ndcg: Record<string, number | null> }>;
+  coverage: Record<string, number>;
+  per_query?: PerQueryMetric[];
+}
+
+/** Body accepted by `POST /projects/:id/rounds`. */
+export interface CreateRoundBody {
+  name: string;
+  search_source_id?: string;
+  query_set_id?: string;
+  top_n?: number;
+  judging?: unknown;
+}
+
+/** Query options for a round metrics report. */
+export interface MetricsOptions {
+  k?: number[];
+  gain?: "exp" | "linear";
+  weight?: "frequency" | "none";
+  relevanceThreshold?: number;
+  perQuery?: boolean;
+}
+
+/** Round and metrics endpoints used by the CLI. */
+export interface RoundsResource {
+  list(projectId: string, query?: { page?: number; page_size?: number }): Promise<unknown>;
+  get(roundId: string): Promise<Round>;
+  create(projectId: string, body: CreateRoundBody): Promise<{ round: Round }>;
+  start(roundId: string): Promise<{ round: Round }>;
+  progress(roundId: string): Promise<RoundProgress>;
+  metrics(roundId: string, opts?: MetricsOptions): Promise<RoundMetrics>;
+  compare(a: string, b: string, opts?: { k?: number }): Promise<unknown>;
+}
+
+/** Performance report endpoint used by the CLI. */
+export interface PerformanceResource {
+  get(
+    projectId: string,
+    query?: { from?: string; to?: string; round_id?: string },
+  ): Promise<unknown>;
+}
+
+/** Binary export endpoints used by the CLI. */
+export interface ExportsResource {
+  labelsCsv(projectId: string): Promise<Uint8Array>;
+  performanceCsv(
+    projectId: string,
+    query?: { from?: string; to?: string; round_id?: string },
+  ): Promise<Uint8Array>;
+  projectArchive(projectId: string): Promise<Uint8Array>;
+}
+
 /** The typed HTTP client returned by {@link createClient}. */
 export interface QueryJudgeClient {
   /**
@@ -40,4 +146,10 @@ export interface QueryJudgeClient {
    * Application code should prefer the resource methods once available.
    */
   requestBytes(method: string, path: string, opts?: RequestOptions): Promise<Uint8Array>;
+  /** Evaluation round and metrics endpoints. */
+  rounds: RoundsResource;
+  /** Real-time performance report endpoint. */
+  performance: PerformanceResource;
+  /** Streamed binary exports (CSV, project archive). */
+  exports: ExportsResource;
 }

@@ -1,3 +1,6 @@
+import { createExportsResource } from "./resources/exports.js";
+import { createPerformanceResource } from "./resources/performance.js";
+import { createRoundsResource } from "./resources/rounds.js";
 import type {
   ClientOptions,
   QueryJudgeClient,
@@ -112,37 +115,44 @@ export function createClient(options: ClientOptions): QueryJudgeClient {
     return response;
   }
 
+  async function request<T = unknown>(
+    method: string,
+    path: string,
+    opts?: RequestOptions,
+  ): Promise<T> {
+    const response = await send(method, path, opts);
+    const text = await response.text();
+    if (text === "") {
+      return undefined as T;
+    }
+    return JSON.parse(text) as T;
+  }
+
+  async function requestText(
+    method: string,
+    path: string,
+    opts?: RequestOptions,
+  ): Promise<string> {
+    const response = await send(method, path, opts);
+    return response.text();
+  }
+
+  async function requestBytes(
+    method: string,
+    path: string,
+    opts?: RequestOptions,
+  ): Promise<Uint8Array> {
+    const response = await send(method, path, opts);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   return {
-    async request<T = unknown>(
-      method: string,
-      path: string,
-      opts?: RequestOptions,
-    ): Promise<T> {
-      const response = await send(method, path, opts);
-      const text = await response.text();
-      if (text === "") {
-        return undefined as T;
-      }
-      return JSON.parse(text) as T;
-    },
-
-    async requestText(
-      method: string,
-      path: string,
-      opts?: RequestOptions,
-    ): Promise<string> {
-      const response = await send(method, path, opts);
-      return response.text();
-    },
-
-    async requestBytes(
-      method: string,
-      path: string,
-      opts?: RequestOptions,
-    ): Promise<Uint8Array> {
-      const response = await send(method, path, opts);
-      return new Uint8Array(await response.arrayBuffer());
-    },
+    request,
+    requestText,
+    requestBytes,
+    rounds: createRoundsResource(request),
+    performance: createPerformanceResource(request),
+    exports: createExportsResource(requestBytes),
   };
 }
 
