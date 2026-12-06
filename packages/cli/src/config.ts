@@ -98,13 +98,6 @@ function pick(
   return undefined;
 }
 
-function validateTimeout(timeoutMs: number, source: string): number {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new UsageError(`${source} 必须是正数（毫秒）`);
-  }
-  return timeoutMs;
-}
-
 function envTimeout(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env.QUERYJUDGE_TIMEOUT_MS?.trim();
   if (raw === undefined || raw === "") {
@@ -162,10 +155,9 @@ export function resolveConfig(input: {
       file.apiPrefix,
     ) || DEFAULT_API_PREFIX;
 
-  const requestTimeoutMs =
-    input.flags.timeoutMs !== undefined
-      ? validateTimeout(input.flags.timeoutMs, "--timeout")
-      : envTimeout(input.env) ?? DEFAULT_TIMEOUT_MS;
+  // `--timeout` is the whole-command budget. Per-request timeouts come only
+  // from QUERYJUDGE_TIMEOUT_MS or the default.
+  const requestTimeoutMs = envTimeout(input.env) ?? DEFAULT_TIMEOUT_MS;
 
   return {
     baseUrl,

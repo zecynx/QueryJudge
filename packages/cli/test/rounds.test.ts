@@ -339,6 +339,27 @@ describe("round wait", () => {
     expect(h.err.join("")).toContain("rating");
   });
 
+  it("caps the final sleep to the remaining command budget", async () => {
+    const client = fakeClient({ get: async () => round("r1", "rating") });
+    const h = harness(client);
+
+    const code = await h.run([
+      "round",
+      "wait",
+      "r1",
+      "--timeout",
+      "12",
+      "--interval",
+      "5",
+    ]);
+
+    expect(code).toBe(EXIT_RUNTIME);
+    expect(h.clock.sleeps).toEqual([5_000, 5_000, 2_000]);
+    expect(h.clock.sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(12_000);
+    expect(h.clock.current()).toBe(12_000);
+    expect(h.err.join("")).toContain("rating");
+  });
+
   it("refuses to wait on a draft round and points at round start", async () => {
     const h = harness(fakeClient({ get: async () => round("r1", "draft") }));
 

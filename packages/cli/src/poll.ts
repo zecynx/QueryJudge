@@ -29,6 +29,7 @@ export async function pollUntil<T>(opts: PollOptions<T>): Promise<T> {
         `轮询超时（最后观测：${opts.describe(value)}）`,
       );
     }
-    await opts.sleep(opts.intervalMs);
+    const remaining = Math.max(0, deadline - opts.now());
+    await opts.sleep(Math.min(opts.intervalMs, remaining));
   }
 }

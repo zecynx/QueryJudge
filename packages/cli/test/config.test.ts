@@ -49,12 +49,20 @@ describe("resolveConfig", () => {
     expect(cfg.requestTimeoutMs).toBe(2500);
   });
 
-  it("prefers a flag timeout over the environment", () => {
+  it("keeps --timeout out of the per-request timeout", () => {
     const cfg = resolveConfig({
       flags: { baseUrl: "https://qj", token: "qj_x", timeoutMs: 300 },
       env: { QUERYJUDGE_TIMEOUT_MS: "2500" },
     });
-    expect(cfg.requestTimeoutMs).toBe(300);
+    expect(cfg.requestTimeoutMs).toBe(2500);
+  });
+
+  it("uses the default request timeout when only --timeout is set", () => {
+    const cfg = resolveConfig({
+      flags: { baseUrl: "https://qj", token: "qj_x", timeoutMs: 3_600_000 },
+      env: {},
+    });
+    expect(cfg.requestTimeoutMs).toBe(10_000);
   });
 });
 
