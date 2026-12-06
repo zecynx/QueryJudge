@@ -359,21 +359,27 @@ describe("postgres http api", () => {
     const projectId = await createProject("pg ordering");
     const roundId = await createRound(projectId, "ordering round");
 
-    const queryTexts = ["包包", "帽子", "鞋子"];
-    const queries = await importQueries(projectId, queryTexts);
+    // C sorts uppercase ASCII before lowercase ("Banana" < "apple"), while a
+    // linguistic locale (en_US) sorts them the other way. ASCII also sorts
+    // before the Han characters. Seed both tables in a deliberately
+    // non-sorted order so a dropped ORDER BY cannot pass by insertion order.
+    const queryTexts = ["Banana", "apple", "包包", "帽子", "鞋子"];
+    const seedQueryTexts = ["鞋子", "apple", "帽子", "Banana", "包包"];
+    const queries = await importQueries(projectId, seedQueryTexts);
     const queryByName = new Map(queries.map((row) => [row.text, row.id]));
 
-    const names = ["张三", "李四", "王五"];
-    const shuffledNames = ["王五", "张三", "李四"];
-    const shuffledQueries = ["鞋子", "包包", "帽子"];
-    expect(cOrder(shuffledNames)).toEqual(names);
-    expect(cOrder(shuffledQueries)).toEqual(queryTexts);
+    const names = ["Banana", "apple", "张三", "李四", "王五"];
+    const seedNames = ["王五", "apple", "张三", "Banana", "李四"];
+    expect(cOrder(seedNames)).toEqual(names);
+    expect(cOrder(seedQueryTexts)).toEqual(queryTexts);
+    expect(seedNames).not.toEqual(names);
+    expect(seedQueryTexts).not.toEqual(queryTexts);
 
-    const orderUserIds = names.map(() => randomUUID());
+    const userIdByName = new Map(seedNames.map((name) => [name, randomUUID()]));
     await seedDb.unitOfWork((tx) => [
       tx.insert(schema.users).values(
-        names.map((name, index) => ({
-          id: orderUserIds[index]!,
+        seedNames.map((name, index) => ({
+          id: userIdByName.get(name)!,
           tenantId: adminTenantId,
           email: `order-${index}-${randomUUID()}@example.com`,
           name,
@@ -381,17 +387,17 @@ describe("postgres http api", () => {
         })),
       ),
       tx.insert(schema.raterQualifications).values(
-        names.map((name, index) => ({
+        seedNames.map((name) => ({
           id: randomUUID(),
           projectId,
-          userId: orderUserIds[index]!,
+          userId: userIdByName.get(name)!,
           status: "suspended" as const,
           suspendedAt: new Date(),
           suspendReason: `ordering-${name}`,
         })),
       ),
       tx.insert(schema.goldLabels).values(
-        queryTexts.map((text, index) => ({
+        seedQueryTexts.map((text, index) => ({
           id: randomUUID(),
           projectId,
           queryId: queryByName.get(text)!,
@@ -465,29 +471,8 @@ describe("postgres http api", () => {
 
   it("keeps duplicate claims, resamples, and arbitrations idempotent", async () => {
     // --- duplicate claim + duplicate submission ---------------------------
-    const claimFixture = await seedProjectRound("pg duplicate claim");
-    await seedDb.insert(schema.raterQualifications).values({
-      id: randomUUID(),
-      projectId: claimFixture.projectId,
-      userId: adminUserId,
-      status: "qualified",
-      examScore: 1,
-      qualifiedAt: new Date(),
-    });
-
-    const taskResponses = await Promise.all([
-      request(`/v1/projects/${claimFixture.projectId}/tasks/next`),
-      request(`/v1/projects/${claimFixture.projectId}/tasks/next`),
-    ]);
-    expect(taskResponses.map((res) => res.status)).toEqual([200, 200]);
-    const claims = await Promise.all(
-      taskResponses.map((res) => jsonOf<{ task: TaskBody | null }>(res)),
-    );
-    const claimed = claims.flatMap((body) => (body.task ? [body.task] : []));
-    expect(claimed.length).toBeGreaterThanOrEqual(1);
-    expect(new Set(claimed.map((task) => task.assignment_id)).size).toBe(1);
-
-    const assignmentId = claimed[0]!.assignment_id;
+    const { assignmentId, fixture: claimFixture } =
+      await exerciseDuplicateClaim();
     const assignmentRows = await seedDb.allSql<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM assignments
       WHERE pair_id = ${claimFixture.pairId} AND user_id = ${adminUserId}
@@ -920,6 +905,52 @@ async function seedProjectRound(
   ]);
 
   return { projectId, roundId, queryId, snapshotId, pairId };
+}
+
+/**
+ * Races two task claims on one pair and returns the shared assignment. Both
+ * requests must pick the pair before either INSERT commits; the loser then
+ * hits the (pair_id, user_id) unique index and the route reselects the
+ * winner's row. If one request's candidate read happens after the other's
+ * commit, it correctly returns `{ task: null }` without exercising that
+ * reselect branch, so retry on a fresh pair until the branch is observed.
+ */
+async function exerciseDuplicateClaim(): Promise<{
+  assignmentId: string;
+  fixture: SeededRound;
+}> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const fixture = await seedProjectRound(`pg duplicate claim ${attempt}`);
+    await seedDb.insert(schema.raterQualifications).values({
+      id: randomUUID(),
+      projectId: fixture.projectId,
+      userId: adminUserId,
+      status: "qualified",
+      examScore: 1,
+      qualifiedAt: new Date(),
+    });
+
+    const responses = await Promise.all([
+      request(`/v1/projects/${fixture.projectId}/tasks/next`),
+      request(`/v1/projects/${fixture.projectId}/tasks/next`),
+    ]);
+    expect(responses.map((res) => res.status)).toEqual([200, 200]);
+    const claims = await Promise.all(
+      responses.map((res) => jsonOf<{ task: TaskBody | null }>(res)),
+    );
+    expect(claims).toHaveLength(2);
+
+    const firstTask = claims[0]!.task;
+    const secondTask = claims[1]!.task;
+    if (firstTask === null || secondTask === null) continue;
+
+    // Both claims carry the same assignment: the loser reselected the row
+    // created by the winner instead of creating a second assignment.
+    expect(firstTask.assignment_id).toBe(secondTask.assignment_id);
+    return { assignmentId: firstTask.assignment_id, fixture };
+  }
+
+  throw new Error("duplicate-claim race never exercised the reselect branch");
 }
 
 // ---------------------------------------------------------------------------
