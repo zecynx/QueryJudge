@@ -29,7 +29,7 @@ describe("landing hierarchy", () => {
     expect(source).not.toContain('class="flow-num"');
   });
 
-  it("replaces the mode ladder with the 2x2 ModeGrid", () => {
+  it("replaces the mode ladder with the HAI comparison board", () => {
     expect(source).not.toContain("mode-index");
     expect(source).toContain("<ModeGrid");
   });

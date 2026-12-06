@@ -10,6 +10,11 @@ interface ModeStep {
   name: string;
   desc: string;
   humanLoad: number;
+  humanRole: string;
+  quality: string;
+  qualityDetail: string;
+  output: string;
+  outputLevel: number;
   fit: string;
 }
 
@@ -31,140 +36,182 @@ const cards = computed(() =>
 </script>
 
 <template>
-  <ul class="mode-grid">
-    <li
-      v-for="(mode, index) in cards"
-      :key="mode.key"
-      class="mode-card"
-      :class="{ 'mode-card--default': index === 0 }"
-    >
-      <div class="mode-card-head">
-        <span class="mode-icon"><LandingIcon :name="mode.icon" /></span>
-        <div class="mode-name-line">
-          <span class="mode-name">{{ mode.name }}</span>
-          <span v-if="index === 0" class="mode-default">
-            {{ t("page.landing.modesDefault") }}
+  <div class="mode-board">
+    <div class="mode-board-head">
+      <span>{{ t("page.landing.modesBoardMode") }}</span>
+      <span>{{ t("page.landing.modesBoardRoutine") }}</span>
+      <span>{{ t("page.landing.modesBoardHuman") }}</span>
+      <span>{{ t("page.landing.modesBoardQuality") }}</span>
+      <span>{{ t("page.landing.modesBoardOutput") }}</span>
+    </div>
+
+    <ul class="mode-list">
+      <li v-for="(mode, index) in cards" :key="mode.key" class="mode-row">
+        <div class="mode-identity">
+          <span class="mode-icon"><LandingIcon :name="mode.icon" :size="20" /></span>
+          <div class="mode-identity-body">
+            <div class="mode-name-line">
+              <h3 class="mode-name">{{ mode.name }}</h3>
+              <span v-if="index === 0" class="mode-default">
+                {{ t("page.landing.modesDefault") }}
+              </span>
+            </div>
+            <p class="mode-desc">
+              {{ mode.desc }} <span class="mode-fit">· {{ mode.fit }}</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="mode-routine">
+          <span class="mode-label">{{ t("page.landing.modesBoardRoutine") }}</span>
+          <div class="mode-split-track" aria-hidden="true">
+            <span class="mode-split-ai" :style="{ width: `${mode.aiLoad}%` }" />
+            <span class="mode-split-human" :style="{ width: `${mode.humanLoad}%` }" />
+          </div>
+          <span class="mode-routine-value">AI {{ mode.aiLoad }} / 人 {{ mode.humanLoad }}</span>
+        </div>
+
+        <div class="mode-human">
+          <span class="mode-label">{{ t("page.landing.modesBoardHuman") }}</span>
+          <span class="mode-human-value">{{ mode.humanRole }}</span>
+        </div>
+
+        <div class="mode-quality">
+          <span class="mode-label">{{ t("page.landing.modesBoardQuality") }}</span>
+          <span class="mode-quality-tag">{{ mode.quality }}</span>
+          <span class="mode-quality-detail">{{ mode.qualityDetail }}</span>
+        </div>
+
+        <div class="mode-output">
+          <span class="mode-label">{{ t("page.landing.modesBoardOutput") }}</span>
+          <span class="mode-dots" aria-hidden="true">
+            <span v-for="dot in 4" :key="dot" :class="{ 'is-on': dot <= mode.outputLevel }" />
           </span>
+          <span class="mode-output-value">{{ mode.output }}</span>
         </div>
-      </div>
-      <p class="mode-desc">{{ mode.desc }}</p>
-      <div class="mode-split">
-        <div class="mode-split-labels">
-          <span>{{ t("page.landing.modesAiShare") }} {{ mode.aiLoad }}%</span>
-          <span>{{ t("page.landing.modesHumanShare") }} {{ mode.humanLoad }}%</span>
-        </div>
-        <div class="mode-split-track" aria-hidden="true">
-          <span class="mode-split-ai" :style="{ width: `${mode.aiLoad}%` }" />
-          <span class="mode-split-human" :style="{ width: `${mode.humanLoad}%` }" />
-        </div>
-      </div>
-      <div class="mode-fit">
-        <span class="mode-fit-label">{{ t("page.landing.modesFit") }}</span>
-        <span>{{ mode.fit }}</span>
-      </div>
-    </li>
-  </ul>
+      </li>
+    </ul>
+
+    <p class="mode-board-foot">{{ t("page.landing.modesFootNote") }}</p>
+  </div>
 </template>
 
 <style scoped>
-.mode-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  margin: 0;
-  padding: 1px;
-  border: 1px solid var(--line);
-  background: var(--line);
-  list-style: none;
-}
+.mode-board {
+  --mode-columns: minmax(200px, 1.5fr) minmax(140px, 1fr) minmax(140px, 1fr)
+    minmax(180px, 1.2fr) minmax(80px, 0.5fr);
 
-.mode-card {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
-  min-height: 230px;
-  padding: 24px;
+  border: 1px solid var(--line);
   background: var(--surface);
 }
 
-.mode-card--default {
-  background: var(--surface-raised);
-  box-shadow: inset 0 2px 0 var(--accent);
+.mode-board-head {
+  display: grid;
+  grid-template-columns: var(--mode-columns);
+  gap: 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
 }
 
-.mode-card-head {
+.mode-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mode-row {
+  display: grid;
+  grid-template-columns: var(--mode-columns);
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+}
+
+.mode-row + .mode-row {
+  border-top: 1px solid var(--line);
+}
+
+.mode-identity {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .mode-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--text-muted);
 }
 
-.mode-card--default .mode-icon {
+.mode-row:first-child .mode-icon {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.mode-identity-body {
+  min-width: 0;
 }
 
 .mode-name-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  min-height: 40px;
+  gap: 6px;
 }
 
 .mode-name {
+  margin: 0;
   color: var(--text);
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
 .mode-default {
-  padding: 1px 6px;
+  padding: 1px 5px;
   border: 1px solid var(--accent);
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9px;
   line-height: 1.5;
   white-space: nowrap;
 }
 
 .mode-desc {
-  margin: 12px 0 0;
+  margin: 4px 0 0;
   color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.mode-split {
-  margin-top: auto;
-  padding-top: 16px;
-}
-
-.mode-split-labels {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.mode-fit {
+  color: var(--text-faint);
+}
+
+.mode-routine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .mode-split-track {
   display: flex;
+  flex: 1;
+  min-width: 48px;
   height: 6px;
   background: var(--surface-hover);
 }
@@ -177,28 +224,90 @@ const cards = computed(() =>
   background: var(--line-strong);
 }
 
-.mode-fit {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 14px;
+.mode-routine-value {
+  flex-shrink: 0;
   color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.mode-fit-label {
+.mode-human {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.mode-quality {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.mode-quality-tag {
+  padding: 1px 5px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.mode-quality-detail {
   color: var(--text-faint);
 }
 
-@media (max-width: 640px) {
-  .mode-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.mode-output {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 
-  .mode-card {
-    min-height: 0;
-    padding: 16px;
-  }
+.mode-dots {
+  display: flex;
+  gap: 2px;
+}
+
+.mode-dots span {
+  width: 8px;
+  height: 8px;
+  background: var(--surface-hover);
+}
+
+.mode-dots .is-on {
+  background: var(--accent);
+}
+
+.mode-output-value {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.mode-label {
+  display: none;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.mode-board-foot {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.7;
 }
 </style>

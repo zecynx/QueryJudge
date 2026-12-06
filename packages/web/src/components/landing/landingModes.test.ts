@@ -17,35 +17,77 @@ beforeEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("HAI mode grid", () => {
-  it("renders four cards with icons, splits, and a single default badge", () => {
+describe("HAI mode matrix", () => {
+  it("renders four mode rows with one default badge", () => {
     const el = mount();
-    const cards = [...el.querySelectorAll<HTMLElement>(".mode-card")];
+    const rows = [...el.querySelectorAll<HTMLElement>(".mode-row")];
 
-    expect(cards).toHaveLength(4);
-    expect(el.querySelector(".mode-grid")).not.toBeNull();
+    expect(rows).toHaveLength(4);
     expect(el.querySelectorAll(".mode-default")).toHaveLength(1);
-    expect(el.querySelector(".mode-index")).toBeNull();
+    expect(el.querySelector(".mode-board-head")?.textContent).toContain("常规判定");
+    expect(el.querySelector(".mode-board-head")?.textContent).toContain("人工角色");
+    expect(el.querySelector(".mode-board-head")?.textContent).toContain("质量保障");
+    expect(el.querySelector(".mode-board-head")?.textContent).toContain("产量");
+    expect(el.querySelector(".mode-board-foot")?.textContent).toContain("分歧都进入人工盲仲裁");
 
-    for (const card of cards) {
-      expect(card.querySelector("svg")).not.toBeNull();
-      expect(card.querySelector(".mode-split-track")).not.toBeNull();
-      expect(card.textContent).toContain("适用");
+    for (const row of rows) {
+      expect(row.querySelector("svg")).not.toBeNull();
+      expect(row.querySelector(".mode-split-track")).not.toBeNull();
+      expect(row.querySelector(".mode-human")?.textContent).toBeTruthy();
+      expect(row.querySelector(".mode-quality-tag")?.textContent).toBeTruthy();
+      expect(row.querySelectorAll(".mode-output .mode-dots span")).toHaveLength(4);
     }
   });
 
-  it("shows each mode's AI/human split", () => {
+  it("separates routine votes from human arbitration", () => {
     const el = mount();
-    const shares = [...el.querySelectorAll<HTMLElement>(".mode-card")].map((card) => ({
-      ai: card.querySelector<HTMLElement>(".mode-split-ai")?.style.width,
-      human: card.querySelector<HTMLElement>(".mode-split-human")?.style.width,
+    const rows = [...el.querySelectorAll<HTMLElement>(".mode-row")].map((row) => ({
+      routine: row.querySelector<HTMLElement>(".mode-routine-value")?.textContent?.trim(),
+      human: row.querySelector<HTMLElement>(".mode-human-value")?.textContent?.trim(),
+      ai: row.querySelector<HTMLElement>(".mode-split-ai")?.style.width,
+      person: row.querySelector<HTMLElement>(".mode-split-human")?.style.width,
     }));
 
-    expect(shares).toEqual([
-      { ai: "95%", human: "5%" },
-      { ai: "100%", human: "0%" },
-      { ai: "50%", human: "50%" },
-      { ai: "0%", human: "100%" },
+    expect(rows[0]).toEqual({
+      routine: "AI 100 / 人 0",
+      human: "疑难分歧仲裁 · 故障降级",
+      ai: "100%",
+      person: "0%",
+    });
+    expect(rows[1]).toEqual({
+      routine: "AI 100 / 人 0",
+      human: "全量分歧仲裁",
+      ai: "100%",
+      person: "0%",
+    });
+    expect(rows[2]).toEqual({
+      routine: "AI 50 / 人 50",
+      human: "常规 1 票 · 分歧仲裁",
+      ai: "50%",
+      person: "50%",
+    });
+    expect(rows[3]).toEqual({
+      routine: "AI 0 / 人 100",
+      human: "常规 2 票 · 专家仲裁",
+      ai: "0%",
+      person: "100%",
+    });
+  });
+
+  it("compares quality and relative output", () => {
+    const el = mount();
+    const rows = [...el.querySelectorAll<HTMLElement>(".mode-row")].map((row) => ({
+      quality: row.querySelector<HTMLElement>(".mode-quality-tag")?.textContent?.trim(),
+      detail: row.querySelector<HTMLElement>(".mode-quality-detail")?.textContent?.trim(),
+      output: row.querySelector<HTMLElement>(".mode-output-value")?.textContent?.trim(),
+      on: row.querySelectorAll(".mode-output .mode-dots .is-on").length,
+    }));
+
+    expect(rows).toEqual([
+      { quality: "高", detail: "校准 · 复评 · 抽检", output: "最高", on: 4 },
+      { quality: "高", detail: "双模型交叉", output: "高", on: 3 },
+      { quality: "很高", detail: "人工独立判定", output: "中", on: 2 },
+      { quality: "最高", detail: "双盲 · 专家仲裁", output: "低", on: 1 },
     ]);
   });
 });

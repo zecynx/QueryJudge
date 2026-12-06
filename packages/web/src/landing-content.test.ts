@@ -24,7 +24,7 @@ describe("landing content (repositioning)", () => {
     expect(landing.pains).toHaveLength(3);
   });
 
-  it("mode grid has four modes in AI-first order", () => {
+  it("mode matrix has four modes in AI-first order", () => {
     expect(landing.modesTitle).toBe("HAI 协同评测");
     expect(landing.modes.map((mode) => mode.key)).toEqual([
       "cascade",
@@ -33,14 +33,24 @@ describe("landing content (repositioning)", () => {
       "human",
     ]);
     expect(landing.modesNote).toBe(
-      "默认 AI 级联；其余模式在自动化、质量保障与成本之间灵活取舍。",
+      "默认 AI 级联；四种人机分工，在质量保障与产量之间取舍。",
     );
-    // The grid is a tradeoff, not a monotonic dial: cascade keeps a small
-    // human backstop, panel needs none, then mixed/human cards rise.
-    expect(landing.modes[0].humanLoad).toBeGreaterThan(0);
-    expect(landing.modes[1].humanLoad).toBe(0);
-    expect(landing.modes[2].humanLoad).toBe(50);
-    expect(landing.modes[3].humanLoad).toBe(100);
+    expect(landing.modes.map((mode) => mode.humanLoad)).toEqual([0, 0, 50, 100]);
+    expect(landing.modes.map((mode) => mode.humanRole)).toEqual([
+      "疑难分歧仲裁 · 故障降级",
+      "全量分歧仲裁",
+      "常规 1 票 · 分歧仲裁",
+      "常规 2 票 · 专家仲裁",
+    ]);
+    expect(landing.modes.map((mode) => mode.quality)).toEqual(["高", "高", "很高", "最高"]);
+    expect(landing.modes.map((mode) => mode.qualityDetail)).toEqual([
+      "校准 · 复评 · 抽检",
+      "双模型交叉",
+      "人工独立判定",
+      "双盲 · 专家仲裁",
+    ]);
+    expect(landing.modes.map((mode) => mode.output)).toEqual(["最高", "高", "中", "低"]);
+    expect(landing.modes.map((mode) => mode.outputLevel)).toEqual([4, 3, 2, 1]);
   });
 
   it("flow has three steps ending in review and arbitration", () => {
