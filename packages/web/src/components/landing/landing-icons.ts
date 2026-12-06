@@ -17,6 +17,9 @@ export const LANDING_ICON_NAMES = [
   "recycle",
   "api",
   "report",
+  "server",
+  "cloud",
+  "database",
 ] as const;
 
 export type LandingIconName = (typeof LANDING_ICON_NAMES)[number];

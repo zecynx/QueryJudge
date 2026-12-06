@@ -24,7 +24,7 @@ describe("landing content (repositioning)", () => {
     expect(landing.pains).toHaveLength(3);
   });
 
-  it("mode ladder has four rows in AI-first order", () => {
+  it("mode grid has four modes in AI-first order", () => {
     expect(landing.modesTitle).toBe("HAI 协同评测");
     expect(landing.modes.map((mode) => mode.key)).toEqual([
       "cascade",
@@ -35,8 +35,8 @@ describe("landing content (repositioning)", () => {
     expect(landing.modesNote).toBe(
       "默认 AI 级联；其余模式在自动化、质量保障与成本之间灵活取舍。",
     );
-    // The ladder is a tradeoff, not a monotonic dial: cascade keeps a small
-    // human backstop, panel needs none, then mixed/human rows rise.
+    // The grid is a tradeoff, not a monotonic dial: cascade keeps a small
+    // human backstop, panel needs none, then mixed/human cards rise.
     expect(landing.modes[0].humanLoad).toBeGreaterThan(0);
     expect(landing.modes[1].humanLoad).toBe(0);
     expect(landing.modes[2].humanLoad).toBe(50);

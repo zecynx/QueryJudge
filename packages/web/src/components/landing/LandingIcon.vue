@@ -144,6 +144,26 @@ withDefaults(defineProps<{ name: LandingIconName; size?: number }>(), { size: 20
       <path d="M8 16l3-3 2 2 3-4" />
       <path d="M8 19h8" />
     </template>
+
+    <template v-else-if="name === 'server'">
+      <rect x="3" y="4" width="18" height="6" />
+      <rect x="3" y="14" width="18" height="6" />
+      <path d="M6 7h3" />
+      <path d="M6 17h3" />
+      <circle cx="17" cy="7" r="0.75" fill="currentColor" stroke="none" />
+      <circle cx="17" cy="17" r="0.75" fill="currentColor" stroke="none" />
+    </template>
+
+    <template v-else-if="name === 'cloud'">
+      <path d="M7 18h9a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 6.2 9.4 3.8 3.8 0 0 0 7 18z" />
+      <path d="M8 21h8" />
+    </template>
+
+    <template v-else-if="name === 'database'">
+      <ellipse cx="12" cy="6" rx="7" ry="3" />
+      <path d="M5 6v12c0 1.66 3.13 3 7 3s7-1.34 7-3V6" />
+      <path d="M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3" />
+    </template>
   </svg>
 </template>
 

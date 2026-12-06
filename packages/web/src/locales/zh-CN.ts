@@ -1435,7 +1435,6 @@ export default {
       modesTitle: "HAI 协同评测",
       modesNote: "默认 AI 级联；其余模式在自动化、质量保障与成本之间灵活取舍。",
       modesDefault: "默认",
-      modesHumanLoad: "人力投入",
       modesFit: "适用",
       modesAiShare: "AI",
       modesHumanShare: "人工",
