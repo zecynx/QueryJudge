@@ -63,6 +63,10 @@ const flowIcons = ["plug", "layers", "gavel"] as const;
 const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
+const painIcons = ["chart-question", "clock-coin", "split-check"] as const;
+const qcIcons = ["gate-check", "star-pulse", "blind-eye", "sample-grid"] as const;
+const aiIcons = ["cascade", "model-stack", "recycle", "api", "report"] as const;
+
 const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
 
 onMounted(async () => {
@@ -186,9 +190,12 @@ async function enterAs(role: DemoRole): Promise<void> {
           </div>
         </header>
         <ul class="pillar-grid pillar-grid--pains">
-          <li v-for="pain in pains" :key="pain.title" class="pillar">
-            <h3 class="pillar-title">{{ pain.title }}</h3>
-            <p class="pillar-desc">{{ pain.desc }}</p>
+          <li v-for="(pain, index) in pains" :key="pain.title" class="pillar">
+            <span class="feature-icon"><LandingIcon :name="painIcons[index]" /></span>
+            <div class="pillar-body">
+              <h3 class="pillar-title">{{ pain.title }}</h3>
+              <p class="pillar-desc">{{ pain.desc }}</p>
+            </div>
           </li>
         </ul>
       </section>
@@ -242,9 +249,12 @@ async function enterAs(role: DemoRole): Promise<void> {
           </div>
         </header>
         <ul class="pillar-grid">
-          <li v-for="item in qc" :key="item.title" class="pillar">
-            <h3 class="pillar-title">{{ item.title }}</h3>
-            <p class="pillar-desc">{{ item.desc }}</p>
+          <li v-for="(item, index) in qc" :key="item.title" class="pillar">
+            <span class="feature-icon"><LandingIcon :name="qcIcons[index]" /></span>
+            <div class="pillar-body">
+              <h3 class="pillar-title">{{ item.title }}</h3>
+              <p class="pillar-desc">{{ item.desc }}</p>
+            </div>
           </li>
         </ul>
       </section>
@@ -258,14 +268,22 @@ async function enterAs(role: DemoRole): Promise<void> {
           </div>
         </header>
         <ul class="pillar-grid">
-          <li v-for="item in ai" :key="item.title" class="pillar">
-            <div class="pillar-title-line">
-              <h3 class="pillar-title">{{ item.title }}</h3>
-              <span v-if="item.comingSoon" class="pillar-badge">
-                {{ t("page.landing.aiComingSoon") }}
-              </span>
+          <li
+            v-for="(item, index) in ai"
+            :key="item.title"
+            class="pillar"
+            :class="{ 'pillar--wide': item.comingSoon }"
+          >
+            <span class="feature-icon"><LandingIcon :name="aiIcons[index]" /></span>
+            <div class="pillar-body">
+              <div class="pillar-title-line">
+                <h3 class="pillar-title">{{ item.title }}</h3>
+                <span v-if="item.comingSoon" class="pillar-badge">
+                  {{ t("page.landing.aiComingSoon") }}
+                </span>
+              </div>
+              <p class="pillar-desc">{{ item.desc }}</p>
             </div>
-            <p class="pillar-desc">{{ item.desc }}</p>
           </li>
         </ul>
       </section>
@@ -662,6 +680,26 @@ section[id] {
   border-top: 1px solid var(--line-strong);
 }
 
+.pillar > .feature-icon {
+  margin-bottom: 14px;
+}
+
+.pillar-body {
+  min-width: 0;
+}
+
+.pillar--wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pillar--wide > .feature-icon {
+  margin-bottom: 0;
+}
+
 .pillar-title-line {
   display: flex;
   align-items: center;
@@ -863,7 +901,7 @@ section[id] {
     min-width: 0;
   }
 
-  .pillar-grid {
+  .pillar-grid--pains {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -937,6 +975,19 @@ section[id] {
     margin-top: 4px;
     padding-right: 12px;
     line-height: 18px;
+  }
+
+  .pillar-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pillar--wide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .pillar--wide > .feature-icon {
+    margin-bottom: 14px;
   }
 
   .deploy-main {

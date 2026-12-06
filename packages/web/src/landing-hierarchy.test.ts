@@ -28,4 +28,11 @@ describe("landing hierarchy", () => {
     expect(source).not.toContain("mode-index");
     expect(source).toContain("<ModeGrid");
   });
+
+  it("gives every pillar an icon and widens the coming-soon AI card", () => {
+    expect(source).toContain("const painIcons");
+    expect(source).toContain("const qcIcons");
+    expect(source).toContain("const aiIcons");
+    expect(source).toContain("'pillar--wide': item.comingSoon");
+  });
 });
