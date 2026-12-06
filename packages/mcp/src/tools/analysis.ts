@@ -82,8 +82,9 @@ const queryId = z.string().min(1).describe("Query id.");
 const lenientQueryValue = z.union([z.string(), z.number()]);
 
 /** Strict non-negative integer, matching the worker's `/^\d+$/` parsers.
- * Values are never coerced: "" and "1e1" are rejected instead of becoming
- * 0 and 10. Numbers are accepted for clients that send JSON numbers. */
+ * "" and "1e1" are rejected instead of becoming 0 and 10. Numbers are
+ * accepted for clients that send JSON numbers. The handler converts the
+ * value to the numeric `MetricsOptions.relevanceThreshold`. */
 const nonNegativeIntegerQuery = z.union([
   z.number().int().min(0),
   z.string().regex(/^\d+$/, "A non-negative integer."),
@@ -91,7 +92,9 @@ const nonNegativeIntegerQuery = z.union([
 
 /** `k` list matching the worker's `parseKs`: a number or a comma-separated
  * list of digit strings with optional whitespace, where every entry is a
- * positive integer (0 is rejected). Values are forwarded verbatim. */
+ * positive integer (0 is rejected). The handler splits it into the numeric
+ * `MetricsOptions.k` array; the api-client rejoins it as `k=...`, preserving
+ * the worker-equivalent query. */
 const kListQuery = z.union([
   z.number().int().min(1),
   z.string().superRefine((value, ctx) => {
@@ -109,7 +112,8 @@ const kListQuery = z.union([
 ]);
 
 /** Single `k` matching the worker's `parseSingleK`: one positive integer,
- * optionally surrounded by whitespace. Values are forwarded verbatim. */
+ * optionally surrounded by whitespace. The handler parses it into the numeric
+ * `k` passed to `rounds.compare`. */
 const singleKQuery = z.union([
   z.number().int().min(1),
   z

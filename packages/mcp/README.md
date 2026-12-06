@@ -30,7 +30,7 @@ npx -y @queryjudge/mcp
 | `QUERYJUDGE_BASE_URL` | yes | — | Instance root, e.g. `https://queryjudge.example.com`. Trailing slashes are trimmed. |
 | `QUERYJUDGE_API_TOKEN` | yes | — | API token (`qj_` + 64 hex). Sent as `Authorization: Bearer …`. |
 | `QUERYJUDGE_API_PREFIX` | no | `/v1` | API path prefix. Servers older than **2.5.0** serve only `/api`; set it to `/api` for those deployments. |
-| `QUERYJUDGE_TIMEOUT_MS` | no | `10000` | Per-request timeout in milliseconds; must be a positive integer. Raise it for large imports or CSV exports. |
+| `QUERYJUDGE_TIMEOUT_MS` | no | `10000` | Per-request timeout in milliseconds for ordinary API calls; must be a positive integer. CSV/label exports use the api-client's fixed 5-minute export timeout instead. |
 
 If a required variable is missing or invalid, the process exits non-zero and prints copy-paste examples for Claude Code, Cursor, and Codex to stderr. Tokens are never printed or logged.
 
@@ -192,7 +192,7 @@ The stdio connection stays alive, and later calls are unaffected.
 | `{ "task": null, "qualification": "required" }` | The rater has not passed the project's admission exam. | Call `start_exam`, answer with `next_exam_question` / `submit_exam_answer`, then retry `next_task`. |
 | `{ "task": null, "qualification": "suspended" }` | The circuit breaker suspended the rater after repeated golden-task errors. | Review the QC report; passing the exam again lifts the suspension. |
 | `400 invalid_params` (with `issues`) | Arguments do not match the tool's input schema. | Compare the call with the tool schema; `issues` points at the offending field. |
-| `error: timeout` | A request exceeded `QUERYJUDGE_TIMEOUT_MS`. | Raise the variable (imports and exports are the usual cause). |
+| `error: timeout` | An ordinary request exceeded `QUERYJUDGE_TIMEOUT_MS`. | Raise the variable (large imports are the usual cause). CSV/label exports use a fixed 5-minute timeout. |
 | `error: unexpected_html` | The server returned HTML instead of the API, usually because it predates 2.5.0 and does not serve `/v1`. | Set `QUERYJUDGE_API_PREFIX=/api` or upgrade the server. |
 | `error: network_error: …` | Wrong base URL, TLS failure, or the instance is unreachable. | Check `QUERYJUDGE_BASE_URL` and network access. |
 | `409 round_not_draft` / `round_not_done` / `round_collecting` | The operation is not valid for the round's current state. | Read the round status via `get_round` and adjust the workflow. |
