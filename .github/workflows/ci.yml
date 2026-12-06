@@ -113,6 +113,7 @@ jobs:
       - run: pnpm --filter @queryjudge/core check:boundary
       - run: pnpm --filter @queryjudge/core check:boundary:test
       - run: pnpm check:client-boundary
+      - run: pnpm check:client-boundary:test
       - run: pnpm --filter @queryjudge/core exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
       - run: pnpm --filter @queryjudge/server exec tsc --noEmit

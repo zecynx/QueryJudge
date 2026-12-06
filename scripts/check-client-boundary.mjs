@@ -70,11 +70,12 @@ function toPosixPath(file) {
   return relative(repoRoot, file).split(sep).join("/");
 }
 
-// Matches the specifier of static imports/exports, dynamic import() and
-// require() calls. It errs toward over-matching on purpose: a string in a
-// comment can only make the gate stricter, never looser.
+// Matches the specifier of static imports/exports (`... from "x"`), bare
+// side-effect imports (`import "x"`), dynamic import() and require() calls.
+// It errs toward over-matching on purpose: a string in a comment can only make
+// the gate stricter, never looser.
 const MODULE_SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
+  /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)["']([^"']+)["']/g;
 
 const violations = [];
 
