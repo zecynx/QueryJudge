@@ -19,6 +19,8 @@ export interface ClientOptions {
 export interface RequestOptions {
   query?: Record<string, QueryValue>;
   body?: unknown;
+  /** Overrides the client timeout for this call (ms). */
+  timeoutMs?: number;
 }
 
 /** The typed HTTP client returned by {@link createClient}. */

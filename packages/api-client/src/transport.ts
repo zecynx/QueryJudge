@@ -8,16 +8,17 @@ import type {
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_API_PREFIX = "/v1";
 const UNEXPECTED_HTML_MESSAGE =
-  "The server returned HTML; it may predate 2.5.0. Upgrade it or set QUERYJUDGE_API_PREFIX=/api.";
+  "服务端可能早于 2.5.0，升级或设置 QUERYJUDGE_API_PREFIX=/api。";
 
 /** An error returned by the QueryJudge REST API or its transport. */
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code: string,
+    message: string = code,
     public readonly issues?: unknown,
   ) {
-    super(code);
+    super(message);
     this.name = "ApiError";
   }
 }
@@ -80,7 +81,7 @@ export function createClient(options: ClientOptions): QueryJudgeClient {
     const init: RequestInit = {
       method,
       headers,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? timeoutMs),
     };
 
     if (opts?.body !== undefined) {
@@ -152,7 +153,18 @@ function redactToken(error: unknown, token: string): unknown {
   }
   if (error instanceof Error) {
     if (error.message.includes(token)) {
-      error.message = error.message.split(token).join("<redacted>");
+      const message = error.message.split(token).join("<redacted>");
+      try {
+        error.message = message;
+        return error;
+      } catch {
+        // Platform errors such as DOMException may expose a read-only message.
+        // Preserve their observable name and stack on a plain Error.
+        const redacted = new Error(message);
+        redacted.name = error.name;
+        redacted.stack = error.stack?.split(token).join("<redacted>");
+        return redacted;
+      }
     }
     return error;
   }
@@ -174,7 +186,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       typeof (body as { error: unknown }).error === "string"
     ) {
       const { error, issues } = body as { error: string; issues?: unknown };
-      return new ApiError(response.status, error, issues);
+      return new ApiError(response.status, error, error, issues);
     }
   } catch {
     // Non-JSON error bodies fall back to the HTTP status code below.

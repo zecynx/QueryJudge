@@ -100,7 +100,48 @@ describe("transport", () => {
     const error = await client.request("GET", "/rounds/r1/metrics").catch((err: unknown) => err);
 
     expect(error).toMatchObject({ status: 200, code: "unexpected_html" });
-    expect((error as ApiError).issues).toContain("QUERYJUDGE_API_PREFIX=/api");
+    expect((error as Error).message).toContain("服务端可能早于 2.5.0");
+    expect((error as Error).message).toContain("QUERYJUDGE_API_PREFIX=/api");
+  });
+
+  it("aborts requests that exceed the client timeout", async () => {
+    const fetchMock = vi.fn(
+      (_input: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    const client = createClient({
+      baseUrl: "https://qj.example",
+      token: "qj_0123456789abcdef",
+      timeoutMs: 5,
+      fetch: fetchMock,
+    });
+
+    const error = await client.request("GET", "/projects").catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("honors a per-request timeout override", async () => {
+    const fetchMock = vi.fn(
+      (_input: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    const client = createClient({
+      baseUrl: "https://qj.example",
+      token: "qj_0123456789abcdef",
+      timeoutMs: 10_000,
+      fetch: fetchMock,
+    });
+
+    const error = await client
+      .request("GET", "/projects/p1/archive.tar.gz", { timeoutMs: 5 })
+      .catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ name: "TimeoutError" });
   });
 
   it("redacts the token from transport errors", async () => {
@@ -113,6 +154,19 @@ describe("transport", () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("<redacted>");
     expect((error as Error).message).not.toContain(token);
+  });
+
+  it("redacts the token when a platform error has a read-only message", async () => {
+    const token = "qj_0123456789abcdef";
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new DOMException(`aborted ${token}`, "AbortError"));
+    const client = createClient({ baseUrl: "https://qj.example", token, fetch: fetchMock });
+
+    const error = await client.request("GET", "/projects").catch((err: unknown) => err);
+
+    expect(error).toMatchObject({ name: "AbortError" });
+    expect((error as Error).message).toBe("aborted <redacted>");
   });
 
   it("returns text and bytes without JSON parsing", async () => {
