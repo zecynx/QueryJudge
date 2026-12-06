@@ -1502,6 +1502,10 @@ export default {
       resultsDelta: "环比",
       resultsScrollHint: "左右滑动查看完整指标",
       resultsDrillNote: "每个数字都可下钻到判定明细与 AI 判定理由。",
+      qcGateFail: "未达标 · 不进入评测",
+      qcDrift: "准入 + 任务内混入",
+      qcDisagree: "分歧 · 转仲裁",
+      qcAuditBranch: "按比例抽检",
       qcTitle: "评测质量控制",
       qc: [
         {

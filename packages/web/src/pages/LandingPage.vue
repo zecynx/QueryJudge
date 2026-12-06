@@ -9,6 +9,7 @@ import FooterCta from "../components/landing/FooterCta.vue";
 import LandingIcon from "../components/landing/LandingIcon.vue";
 import ModeGrid from "../components/landing/ModeGrid.vue";
 import PainsTriptych from "../components/landing/PainsTriptych.vue";
+import QualityGates from "../components/landing/QualityGates.vue";
 import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
@@ -55,10 +56,9 @@ interface Pillar {
 
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
-const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
-const qcIcons = ["gate-check", "star-pulse", "blind-eye", "sample-grid"] as const;
+
 const aiIcons = ["cascade", "model-stack", "recycle", "api", "report"] as const;
 
 const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
@@ -233,15 +233,7 @@ async function enterAs(role: DemoRole): Promise<void> {
             <h2 class="section-title">{{ t("page.landing.qcTitle") }}</h2>
           </div>
         </header>
-        <ul class="pillar-grid">
-          <li v-for="(item, index) in qc" :key="item.title" class="pillar">
-            <span class="feature-icon"><LandingIcon :name="qcIcons[index]" /></span>
-            <div class="pillar-body">
-              <h3 class="pillar-title">{{ item.title }}</h3>
-              <p class="pillar-desc">{{ item.desc }}</p>
-            </div>
-          </li>
-        </ul>
+        <QualityGates />
       </section>
 
       <section id="ai" class="section">

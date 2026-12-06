@@ -37,4 +37,8 @@ describe("landing hierarchy", () => {
   it("renders the pains triptych", () => {
     expect(source).toContain("<PainsTriptych");
   });
+
+  it("renders the quality gate map", () => {
+    expect(source).toContain("<QualityGates");
+  });
 });
