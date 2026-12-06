@@ -23,4 +23,9 @@ describe("landing hierarchy", () => {
     expect(source).toContain("LandingIcon");
     expect(source).toContain("flowIcons");
   });
+
+  it("replaces the mode ladder with the 2x2 ModeGrid", () => {
+    expect(source).not.toContain("mode-index");
+    expect(source).toContain("<ModeGrid");
+  });
 });

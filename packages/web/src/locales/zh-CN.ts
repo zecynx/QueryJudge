@@ -1437,6 +1437,8 @@ export default {
       modesDefault: "默认",
       modesHumanLoad: "人力投入",
       modesFit: "适用",
+      modesAiShare: "AI",
+      modesHumanShare: "人工",
       modes: [
         {
           key: "cascade",

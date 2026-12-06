@@ -6,6 +6,7 @@ import { useRouter } from "vue-router";
 import HeroBoard from "../components/landing/HeroBoard.vue";
 import FooterCta from "../components/landing/FooterCta.vue";
 import LandingIcon from "../components/landing/LandingIcon.vue";
+import ModeGrid from "../components/landing/ModeGrid.vue";
 import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
@@ -48,13 +49,6 @@ interface FlowStep {
   title: string;
   desc: string;
 }
-interface ModeStep {
-  key: string;
-  name: string;
-  desc: string;
-  humanLoad: number;
-  fit: string;
-}
 interface Pillar {
   title: string;
   desc: string;
@@ -64,17 +58,12 @@ interface Pillar {
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
 const pains = computed(() => tm("page.landing.pains") as Pillar[]);
-const modes = computed(() => tm("page.landing.modes") as ModeStep[]);
 const flowSteps = computed(() => tm("page.landing.flow") as FlowStep[]);
 const flowIcons = ["plug", "layers", "gavel"] as const;
 const qc = computed(() => tm("page.landing.qc") as Pillar[]);
 const ai = computed(() => tm("page.landing.ai") as Pillar[]);
 
 const deployStack = ["SQLite", "PostgreSQL", "Cloudflare", "Node.js", "AGPL-3.0"];
-
-function pad(value: number): string {
-  return String(value).padStart(2, "0");
-}
 
 onMounted(async () => {
   const loggedIn = await auth.fetchMe();
@@ -229,40 +218,7 @@ async function enterAs(role: DemoRole): Promise<void> {
             <h3 class="subsection-title">{{ t("page.landing.modesTitle") }}</h3>
             <p class="section-note">{{ t("page.landing.modesNote") }}</p>
           </div>
-          <ol class="mode-ladder">
-            <li
-              v-for="(mode, index) in modes"
-              :key="mode.key"
-              class="mode-row"
-              :class="{ 'mode-row--default': index === 0 }"
-            >
-              <div class="mode-main">
-                <span class="mode-index" aria-hidden="true">{{ pad(index + 1) }}</span>
-                <div class="mode-copy">
-                  <div class="mode-name-line">
-                    <span class="mode-name">{{ mode.name }}</span>
-                    <span v-if="index === 0" class="mode-default">
-                      {{ t("page.landing.modesDefault") }}
-                    </span>
-                  </div>
-                  <p class="mode-desc">{{ mode.desc }}</p>
-                </div>
-              </div>
-              <div class="mode-load">
-                <div class="mode-load-head">
-                  <span>{{ t("page.landing.modesHumanLoad") }}</span>
-                  <span class="mode-load-value">{{ mode.humanLoad }}%</span>
-                </div>
-                <div class="mode-load-track" aria-hidden="true">
-                  <span class="mode-load-fill" :style="{ width: `${mode.humanLoad}%` }" />
-                </div>
-              </div>
-              <div class="mode-fit">
-                <span class="mode-fit-label">{{ t("page.landing.modesFit") }}</span>
-                <span>{{ mode.fit }}</span>
-              </div>
-            </li>
-          </ol>
+          <ModeGrid />
         </section>
       </section>
 
@@ -601,128 +557,6 @@ section[id] {
   line-height: 1.7;
 }
 
-.mode-ladder {
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--line);
-  list-style: none;
-}
-
-.mode-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(180px, 0.8fr) minmax(0, 0.9fr);
-  align-items: center;
-  gap: 32px;
-  padding: 24px 0 24px 16px;
-  border-bottom: 1px solid var(--line);
-  border-left: 2px solid transparent;
-}
-
-.mode-row--default {
-  border-left-color: var(--accent);
-  background: var(--surface);
-}
-
-.mode-main {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  min-width: 0;
-}
-
-.mode-index {
-  flex-shrink: 0;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.9;
-}
-
-.mode-copy {
-  min-width: 0;
-}
-
-.mode-name-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.mode-name {
-  color: var(--text);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.mode-default {
-  padding: 1px 6px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.mode-desc {
-  max-width: 38em;
-  margin: 6px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.mode-load {
-  min-width: 0;
-}
-
-.mode-load-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.mode-load-value {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.mode-load-track {
-  height: 6px;
-  border: 1px solid var(--line);
-  background: var(--surface-hover);
-}
-
-.mode-load-fill {
-  display: block;
-  height: 100%;
-  background: var(--line-strong);
-}
-
-.mode-row--default .mode-load-fill {
-  background: var(--accent);
-}
-
-.mode-fit {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.mode-fit-label {
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
 .modes-block {
   margin-top: 48px;
   padding-top: 40px;
@@ -999,12 +833,6 @@ section[id] {
 
   .hero-panel {
     max-width: 560px;
-  }
-
-  .mode-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-    padding: 22px 0 22px 14px;
   }
 
   .flow {
