@@ -122,6 +122,38 @@ jobs:
       - run: pnpm --filter @queryjudge/mcp build
       - run: pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 
+  pg:
+    needs: [preflight]
+    if: >-
+      always() && !cancelled() &&
+      (
+        !startsWith(github.ref, 'refs/tags/') ||
+        needs.preflight.outputs.mode == 'local'
+      )
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: queryjudge_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/queryjudge_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:pg
+      - run: pnpm --filter @queryjudge/server test:pg
+
   build-web:
     needs: [preflight]
     if: >-
@@ -167,6 +199,16 @@ jobs:
         )
       )
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: queryjudge_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     permissions:
       contents: read
       packages: write
@@ -184,6 +226,20 @@ jobs:
           curl -fsS http://localhost:3000/api/health
           curl -fsS http://localhost:3000/v1/health
           curl -fsS http://localhost:3000/ | grep -q '<div id="app"></div>'
+      - name: Run the image against postgres
+        run: |
+          # --network host reaches the job's postgres service on localhost:5432.
+          # Port 3001 avoids the SQLite container above (3000).
+          trap 'docker logs queryjudge-pg || true; docker rm -f queryjudge-pg || true' EXIT
+          docker run -d --name queryjudge-pg --network host \
+            -e PORT=3001 \
+            -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/queryjudge_test \
+            -e CREDENTIAL_KEY=$(openssl rand -hex 32) queryjudge:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:3001/api/health && break; sleep 1; done
+          # The loop masks a never-ready container; this final probe is fatal.
+          curl -fsS http://localhost:3001/api/health
+          curl -fsS http://localhost:3001/v1/health
+          curl -fsS http://localhost:3001/ | grep -q '<div id="app"></div>'
       - name: Push image (tag only)
         if: startsWith(github.ref, 'refs/tags/')
         env:
