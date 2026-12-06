@@ -1,17 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 64" role="img" aria-labelledby="qj-lockup-title">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 26.2" role="img" aria-labelledby="qj-lockup-title">
   <title id="qj-lockup-title">QueryJudge</title>
-  <!-- Horizontal lockup: icon (logo.svg geometry) + "QueryJudge" wordmark -->
+  <!-- Integrated wordmark: the magnifier-Q IS the letter Q of "QueryJudge" (Query = magnifier lens, Judge = check).
+       Geometry at font-size 28 units, measured against Inter SemiBold:
+       cap height 20.371, Q advance 21.643, Q tail descent ~1.76, y descender 5.824.
+       The icon Q ring outer diameter equals the cap height; the handle is the Q's tail. -->
 
-  <!-- Icon: Q ring / magnifier lens -->
-  <circle cx="26" cy="26" r="18" fill="none" stroke="#4F46E5" stroke-width="8"/>
-  <!-- Handle -->
-  <line x1="38.7" y1="38.7" x2="50" y2="50" stroke="#4F46E5" stroke-width="8" stroke-linecap="round"/>
-  <!-- Check mark -->
-  <polyline points="19,27 23.5,31.5 33,21" fill="none" stroke="#4ADE80" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Icon Q ring: outer diameter = cap height 20.371 (outer r 10.186), stroke 3.4 -->
+  <circle cx="10.186" cy="10.186" r="8.486" fill="none" stroke="#4F46E5" stroke-width="3.4"/>
 
-  <!-- Wordmark: textLength pins the width so layout is font-independent (fallback fonts vary) -->
-  <text x="76" y="40" font-family="Inter, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="600" fill="#3730A3" letter-spacing="0" textLength="176" lengthAdjust="spacingAndGlyphs">QueryJudge</text>
-  <!-- Embedded Inter SemiBold so the wordmark renders identically everywhere -->
+  <!-- Handle = Q tail: 45° down-right, round cap tip reaches ~1.3 below baseline like Q's tail -->
+  <line x1="16.19" y1="16.19" x2="20.5" y2="20.5" stroke="#4F46E5" stroke-width="3.4" stroke-linecap="round"/>
+
+  <!-- Check inside lens (Judge), scaled from icon geometry -->
+  <polyline points="6.95,10.65 9.03,12.73 13.42,7.87" fill="none" stroke="#4ADE80" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Wordmark remainder: starts at x=22 ~ Q advance (21.643), baseline y=20.371 -->
+  <text x="22" y="20.371" font-family="Inter, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="600" fill="#FAFAFA" textLength="145" lengthAdjust="spacing">ueryJudge</text>
+
   <!-- Inter font redistribution notice: the embedded woff2 below is shipped as a standalone asset,
        so the complete SIL OFL accompanies it here (fontsource inter v5.3.0, inter-latin-600-normal.woff2). -->
   <metadata><![CDATA[
@@ -109,7 +114,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
   ]]></metadata>
-
+  <!-- Embedded Inter SemiBold so the wordmark renders identically everywhere -->
   <style>
     @font-face {
       font-family: 'Inter';

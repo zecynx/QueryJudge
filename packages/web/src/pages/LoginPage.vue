@@ -81,11 +81,8 @@ async function onSubmit(): Promise<void> {
     <div class="login-shell">
       <aside class="login-brand">
         <div class="brand-lockup">
-          <img src="/logo.svg" width="44" height="44" alt="" aria-hidden="true" class="brand-mark-logo">
-          <div>
-            <div class="brand-wordmark">QueryJudge</div>
-            <div class="brand-caption">{{ t("page.login.brandCaption") }}</div>
-          </div>
+          <img src="/logo-lockup.svg" width="192" height="30" alt="QueryJudge" class="brand-mark-logo">
+          <div class="brand-caption">{{ t("page.login.brandCaption") }}</div>
         </div>
         <p class="brand-tagline">{{ t("page.login.tagline") }}</p>
         <div class="brand-scale" aria-hidden="true">
@@ -188,26 +185,17 @@ async function onSubmit(): Promise<void> {
 
 .brand-lockup {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
 .brand-mark-logo {
-  flex: none;
-  width: 44px;
-  height: 44px;
-}
-
-.brand-wordmark {
-  font-size: 32px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-  color: var(--text);
+  display: block;
 }
 
 .brand-caption {
-  margin-top: var(--space-1);
+  margin-top: 0;
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -305,7 +293,7 @@ async function onSubmit(): Promise<void> {
   }
 
   .brand-lockup {
-    justify-content: center;
+    align-items: center;
   }
 
   .brand-tagline {

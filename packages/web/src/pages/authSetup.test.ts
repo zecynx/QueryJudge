@@ -110,7 +110,9 @@ describe("Login page", () => {
     expect(el.querySelector(".app-form")).not.toBeNull();
     expect(el.querySelectorAll(".app-form .app-input")).toHaveLength(2);
     expect(findButton(el, i18n.global.t("page.login.submit"))).toBeDefined();
-    expect(el.textContent).toContain("QueryJudge");
+    const brandImg = el.querySelector<HTMLImageElement>('.brand-lockup img[alt="QueryJudge"]');
+    expect(brandImg).not.toBeNull();
+    expect(brandImg?.src).toContain("/logo-lockup.svg");
     expect(el.textContent).toContain(i18n.global.t("page.login.brandCaption"));
     expect(el.textContent).toContain(i18n.global.t("page.login.formHint"));
     expect(el.textContent).toContain(i18n.global.t("page.login.tagline"));
