@@ -8,6 +8,7 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "check:client-boundary": "node scripts/check-client-boundary.mjs",
     "e2e:mcp": "node scripts/e2e-mcp.mjs"
   }
 }
