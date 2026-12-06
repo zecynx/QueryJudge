@@ -82,7 +82,8 @@ const cards = computed(() =>
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 20px;
+  min-height: 230px;
+  padding: 24px;
   background: var(--surface);
 }
 
@@ -196,6 +197,7 @@ const cards = computed(() =>
   }
 
   .mode-card {
+    min-height: 0;
     padding: 16px;
   }
 }

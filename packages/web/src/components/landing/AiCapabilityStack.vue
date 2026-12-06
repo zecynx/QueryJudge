@@ -65,6 +65,15 @@ const icons: LandingIconName[] = ["cascade", "model-stack", "recycle", "api", "r
         </div>
       </article>
     </section>
+
+    <div class="ai-stack-foot">
+      <span class="ai-layer-label">{{ t("page.landing.aiCostLevers") }}</span>
+      <div class="ai-levers">
+        <span>{{ t("page.landing.aiLeverCalls") }}</span>
+        <span>{{ t("page.landing.aiLeverHuman") }}</span>
+        <span>{{ t("page.landing.aiLeverReuse") }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -81,8 +90,10 @@ const icons: LandingIconName[] = ["cascade", "model-stack", "recycle", "api", "r
 .ai-layer {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px;
+  gap: 16px;
+  box-sizing: border-box;
+  min-height: 140px;
+  padding: 24px;
   background: var(--surface);
 }
 
@@ -117,17 +128,17 @@ const icons: LandingIconName[] = ["cascade", "model-stack", "recycle", "api", "r
 .ai-module-title {
   margin: 0;
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.4;
 }
 
 .ai-module-desc {
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .ai-arrow {
@@ -169,6 +180,29 @@ const icons: LandingIconName[] = ["cascade", "model-stack", "recycle", "api", "r
   font-family: var(--font-mono);
   font-size: 9px;
   line-height: 1.5;
+}
+
+.ai-stack-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 18px 24px;
+  background: var(--surface);
+}
+
+.ai-levers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-levers span {
+  padding: 3px 7px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 
 @media (max-width: 640px) {

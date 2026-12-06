@@ -142,10 +142,10 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
 .console-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   box-sizing: border-box;
-  min-height: 280px;
-  padding: 16px;
+  min-height: 360px;
+  padding: 20px;
   border: 1px solid var(--line);
   background: var(--surface);
 }
@@ -171,11 +171,11 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px;
+  padding: 10px;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .console-status {
@@ -231,9 +231,9 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px;
+  padding: 10px;
   background: var(--bg);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .console-field span {
@@ -254,11 +254,11 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
 .console-start {
   display: block;
   margin-top: auto;
-  padding: 9px 12px;
+  padding: 12px;
   background: var(--accent);
   color: var(--bg);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   text-align: center;
 }
 
@@ -273,17 +273,17 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px;
+  padding: 10px;
   background: var(--bg);
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
 .console-title {
-  margin: 16px 0 0;
+  margin: 18px 0 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -291,7 +291,7 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
 .console-desc {
   margin: 6px 0 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
 }
 

@@ -13,12 +13,19 @@ interface Pain {
 const { t, tm } = useI18n();
 const pains = computed(() => tm("page.landing.pains") as Pain[]);
 const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"];
+const visualTitles = [
+  "painsVisualCompareTitle",
+  "painsVisualQueueTitle",
+  "painsVisualScriptsTitle",
+] as const;
 </script>
 
 <template>
   <div class="pains-triptych">
     <article v-for="(pain, index) in pains" :key="pain.title" class="pain-panel">
       <div class="pain-visual" aria-hidden="true">
+        <span class="pv-title">{{ t(`page.landing.${visualTitles[index]}`) }}</span>
+        <div class="pv-canvas">
         <template v-if="index === 0">
           <div class="pv-compare">
             <div class="pv-result pv-result--before">
@@ -65,6 +72,7 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
             <span class="pv-neq">≠</span>
           </div>
         </template>
+        </div>
       </div>
 
       <span class="pain-icon">
@@ -90,12 +98,27 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
 .pain-visual {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  gap: 18px;
   box-sizing: border-box;
-  height: 200px;
-  padding: 16px;
+  height: 300px;
+  padding: 20px;
   overflow: hidden;
   background: var(--bg);
+}
+
+.pv-title {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.pv-canvas {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
 }
 
 .pain-icon {
@@ -108,7 +131,7 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
 .pain-title {
   margin: 0;
   color: var(--text);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -116,7 +139,7 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
 .pain-desc {
   margin: 6px 0 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -129,27 +152,35 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
 
 .pv-result {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) 22px;
+  grid-template-columns: 56px minmax(0, 1fr) 24px;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
+  gap: 10px;
+  padding: 12px 10px;
   background: var(--surface);
 }
 
 .pv-result--before {
-  opacity: 0.55;
+  background: var(--surface);
+}
+
+.pv-result--before .pv-product {
+  color: var(--text-muted);
+}
+
+.pv-result--before .pv-grade {
+  color: var(--text-faint);
 }
 
 .pv-label {
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .pv-product {
   overflow: hidden;
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -158,12 +189,12 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--line-strong);
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .pv-delta {
@@ -180,15 +211,15 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
 .pv-queue {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .pv-queue-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 22px;
-  padding: 0 8px;
+  gap: 10px;
+  height: 30px;
+  padding: 0 10px;
   background: var(--surface);
 }
 
@@ -245,19 +276,19 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
   flex: 1;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
-  padding: 10px 6px;
+  padding: 20px 6px;
   background: var(--surface);
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
 .pv-script strong {
   color: var(--text);
-  font-size: 20px;
+  font-size: 28px;
   font-weight: 600;
   line-height: 1;
 }
@@ -275,7 +306,7 @@ const icons: LandingIconName[] = ["chart-question", "clock-coin", "split-check"]
   }
 
   .pain-visual {
-    height: 180px;
+    height: 240px;
   }
 }
 </style>

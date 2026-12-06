@@ -50,4 +50,13 @@ describe("landing hierarchy", () => {
   it("renders the deploy topology", () => {
     expect(source).toContain("<DeployTopology");
   });
+
+  it("leaves no old ladder or pillar layout behind", () => {
+    expect(source).not.toContain("pillar-grid");
+    expect(source).not.toContain("pillar--wide");
+    expect(source).not.toContain('class="flow-num"');
+    expect(source).not.toContain("mode-index");
+    expect(source).not.toContain("mode-ladder");
+    expect(source).not.toContain("modes-block");
+  });
 });

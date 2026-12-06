@@ -20,6 +20,7 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 <template>
   <div class="quality-gates">
     <div class="gate-map" aria-hidden="true">
+      <span class="gate-map-label">{{ t("page.landing.qcMapLabel") }}</span>
       <div class="gate-rail">
         <div v-for="(_, index) in qc" :key="index" class="gate-station">
           <div class="gate-node" :class="`gate-node--${stationKeys[index]}`">
@@ -76,8 +77,19 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 }
 
 .gate-map {
+  padding: 24px;
   overflow-x: auto;
-  padding: 8px 0;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.gate-map-label {
+  display: block;
+  margin-bottom: 16px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
 }
 
 .gate-rail {
@@ -97,7 +109,7 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 
 .gate-station:not(:last-child)::after {
   position: absolute;
-  top: 44px;
+  top: 95px;
   left: 50%;
   width: 100%;
   height: 1px;
@@ -111,10 +123,10 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
   width: 100%;
-  height: 88px;
+  height: 190px;
   background: var(--surface);
   color: var(--text-muted);
 }
@@ -122,21 +134,21 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 .gate-branch {
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   text-align: center;
 }
 
 .gate-post {
   width: 2px;
-  height: 42px;
+  height: 120px;
   background: var(--line-strong);
 }
 
 .gate-top {
   position: absolute;
-  top: 23px;
-  width: 46px;
+  top: 59px;
+  width: 76px;
   height: 2px;
   background: var(--line-strong);
 }
@@ -146,27 +158,27 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 24px;
+  width: 32px;
+  height: 44px;
   background: var(--surface-raised);
   color: var(--text-faint);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .gate-gold--one {
-  left: calc(50% - 36px);
+  left: calc(50% - 54px);
   transform: rotate(-8deg);
 }
 
 .gate-gold--two {
-  right: calc(50% - 36px);
+  right: calc(50% - 54px);
   transform: rotate(8deg);
 }
 
 .gate-pulse {
-  width: 88px;
-  height: 44px;
+  width: 150px;
+  height: 76px;
   color: var(--accent);
   stroke-width: 1.5;
 }
@@ -180,12 +192,12 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 30px;
+  width: 38px;
+  height: 50px;
   background: var(--surface-raised);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .gate-merge {
@@ -204,13 +216,13 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 
 .gate-dots {
   display: grid;
-  grid-template-columns: repeat(3, 10px);
-  gap: 4px;
+  grid-template-columns: repeat(3, 16px);
+  gap: 6px;
 }
 
 .gate-dots span {
-  width: 10px;
-  height: 10px;
+  width: 16px;
+  height: 16px;
   background: var(--surface-hover);
 }
 
@@ -240,7 +252,7 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 .gate-title {
   margin: 0;
   color: var(--text);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -249,7 +261,7 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
   margin: 6px 0 0;
   color: var(--text-muted);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
 @media (max-width: 960px) {
@@ -260,9 +272,20 @@ const stationKeys = ["calibration", "monitor", "blind", "audit"] as const;
 
 @media (max-width: 640px) {
   .gate-map {
-    margin: 0 -16px;
-    padding-right: 16px;
-    padding-left: 16px;
+    padding: 16px;
+  }
+
+  .gate-rail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    min-width: 0;
+  }
+
+  .gate-station:not(:last-child)::after {
+    top: calc(100% + 1px);
+    left: 50%;
+    width: 1px;
+    height: 24px;
   }
 
   .gate-notes {

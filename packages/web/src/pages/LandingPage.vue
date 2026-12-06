@@ -239,21 +239,37 @@ async function enterAs(role: DemoRole): Promise<void> {
       </section>
 
       <section id="deploy" class="section section--band">
-        <div class="split-layout">
+        <header class="section-head">
+          <span class="section-index" aria-hidden="true">07</span>
+          <div class="section-head-main">
+            <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
+          </div>
+        </header>
+
+        <div class="deploy-intro">
           <div class="deploy-copy">
-            <header class="section-head section-head--side">
-              <span class="section-index" aria-hidden="true">07</span>
-              <div class="section-head-main">
-                <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
-              </div>
-            </header>
             <p class="deploy-note">{{ t("page.landing.deployNote") }}</p>
             <a class="deploy-link" :href="GITHUB_URL" target="_blank" rel="noopener">
               GitHub <span aria-hidden="true">↗</span>
             </a>
           </div>
-          <DeployTopology />
+          <div class="deploy-terminal">
+            <span class="deploy-terminal-label">{{ t("page.landing.deployQuickStart") }}</span>
+            <pre class="deploy-command"><code>docker build -t queryjudge .
+docker run -d -p 3000:3000 \
+  -v queryjudge-data:/data \
+  -e CREDENTIAL_KEY=$(openssl rand -hex 32) \
+  queryjudge</code></pre>
+          </div>
         </div>
+
+        <DeployTopology />
+
+        <ul class="deploy-checklist">
+          <li>{{ t("page.landing.deployCheckData") }}</li>
+          <li>{{ t("page.landing.deployCheckMigrate") }}</li>
+          <li>{{ t("page.landing.deployCheckProxy") }}</li>
+        </ul>
       </section>
     </main>
 
@@ -475,8 +491,9 @@ main {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  box-sizing: border-box;
   min-height: 80vh;
-  padding: 96px 0;
+  padding: 64px 0;
 }
 
 .section--band {
@@ -574,6 +591,14 @@ section[id] {
   margin-bottom: 0;
 }
 
+.deploy-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.9fr);
+  align-items: start;
+  gap: 32px;
+  margin-bottom: 32px;
+}
+
 .deploy-copy {
   display: flex;
   flex-direction: column;
@@ -587,6 +612,59 @@ section[id] {
   color: var(--text-muted);
   font-size: 14px;
   line-height: 1.8;
+}
+
+.deploy-terminal {
+  min-width: 0;
+}
+
+.deploy-terminal-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.deploy-command {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 16px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.deploy-checklist {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 32px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deploy-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.deploy-checklist li::before {
+  width: 4px;
+  height: 4px;
+  flex-shrink: 0;
+  margin-top: 7px;
+  background: var(--accent);
+  content: "";
 }
 
 .deploy-link {
@@ -677,12 +755,22 @@ section[id] {
 
   .section {
     min-height: auto;
-    padding: 64px 0;
+    padding: 48px 0;
   }
 
   .split-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 32px;
+  }
+
+  .deploy-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .deploy-checklist {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
   }
 }
 
@@ -733,7 +821,7 @@ section[id] {
   }
 
   .section {
-    padding: 48px 0;
+    padding: 40px 0;
   }
 
   .section-head {
