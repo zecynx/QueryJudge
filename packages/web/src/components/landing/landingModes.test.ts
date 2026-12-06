@@ -29,6 +29,9 @@ describe("HAI mode matrix", () => {
     expect(el.querySelector(".mode-board-head")?.textContent).toContain("质量保障");
     expect(el.querySelector(".mode-board-head")?.textContent).toContain("产量");
     expect(el.querySelector(".mode-board-foot")?.textContent).toContain("分歧都进入人工盲仲裁");
+    expect(el.querySelector(".mode-board-foot")?.textContent).toContain(
+      "故障降级后的双人分歧进入仲裁",
+    );
 
     for (const row of rows) {
       expect(row.querySelector("svg")).not.toBeNull();
