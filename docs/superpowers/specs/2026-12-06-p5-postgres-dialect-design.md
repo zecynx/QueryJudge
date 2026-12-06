@@ -251,7 +251,7 @@ export function isUniqueViolation(err: unknown, target: UniqueTarget): boolean;
 
 1. 把 SQLite 迁移应用到临时文件库（better-sqlite3），读 `pragma table_info` / `index_list` / `foreign_key_list`。
 2. 把 PG 迁移应用到一个全新 schema（`CREATE SCHEMA drift_<uuid>` + `search_path`），读 `information_schema` / `pg_indexes`。
-3. 规范化后比较：表集合、列名、非空、**默认值**、主键、唯一索引（名称 + 列序 + 唯一性）、外键（本地列 → 引用表/列）。
+3. 规范化后比较：表集合、列名、非空、**默认值**、主键列序、唯一约束按列集合（显式命名索引保留名称，列级 `.unique()` 与主键只比列序）、外键按 (本地列, 引用表, 引用列) 集合。
 4. 类型映射按 §4.4 归一（`text` 忽略 collation、`real` ↔ `double precision`、timestamp ↔ `timestamptz`）；默认值把 `(unixepoch())` 与 `now()` 归一，应用层 `$defaultFn` 不参与比较。
 5. 排除 `sessions`（Node 适配器私有）与 drizzle 账本表。
 
