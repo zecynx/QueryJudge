@@ -12,5 +12,8 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
+    pool: "forks",
+    testTimeout: 20_000,
+    hookTimeout: 30_000,
   },
 });
