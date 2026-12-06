@@ -7,16 +7,17 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { dbNow } from "./time";
 
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 const updatedAt = () =>
   integer("updated_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 export const setupState = sqliteTable("setup_state", {
   id: text("id").primaryKey(),

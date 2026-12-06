@@ -9,13 +9,16 @@ export type DrizzleDb = BaseSQLiteDatabase<"sync" | "async", unknown, typeof sch
  *  statement runners, which the port intentionally does not expose. */
 export type QueryDb = Omit<DrizzleDb, "run" | "all">;
 
+/** One statement in a batched write; the PG overlay swaps the dialect here. */
+export type DatabaseBatch = BatchItem<"sqlite">;
+
 export interface UnitOfWorkResult {
   changes: number;
 }
 
 export interface DatabaseOperations {
   unitOfWork(
-    build: (tx: DrizzleDb) => readonly BatchItem<"sqlite">[],
+    build: (tx: DrizzleDb) => readonly DatabaseBatch[],
   ): Promise<UnitOfWorkResult[]>;
   runSql(query: SQLWrapper): Promise<{ changes: number }>;
   allSql<T = unknown>(query: SQLWrapper): Promise<T[]>;

@@ -1,7 +1,6 @@
 import { eq, inArray, or } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import { SEARCH_SOURCE_PRESETS } from "../connector/presets";
-import type { Database, DrizzleDb } from "../db/database";
+import type { Database, DatabaseBatch, DrizzleDb } from "../db/database";
 import {
   apiTokens,
   arbitrations,
@@ -53,7 +52,7 @@ import { DEMO_QUERIES } from "./fixtures";
 const BATCH_SIZE = 50;
 
 /** Builds one batch statement from the transaction handle it must run on. */
-export type StatementBuilder = (tx: DrizzleDb) => BatchItem<"sqlite">;
+export type StatementBuilder = (tx: DrizzleDb) => DatabaseBatch;
 
 export async function batchInChunks(
   db: Database,
