@@ -348,7 +348,7 @@ qj config path       # 配置文件路径（目录 0700、文件 0600）
 
 | 命令 | 作用 |
 | --- | --- |
-| `qj round create --project <id> --name <name> [--search-source <id>] [--query-set <id>] [--top-n <n>] [--judging <json>] [--start] [--wait]` | 建轮；`--start` 启动，`--wait` 等到 `done` |
+| `qj round create --project <id> --name <name> [--search-source <id>] [--query-set <id>] [--top-n <n>] [--judging <json>] [--start] [--wait] [--json]` | 建轮；`--start` 启动，`--wait` 等到 `done`；`--json` 输出 `{"round_id","status"}` |
 | `qj round start <round-id>` / `qj round wait <round-id>` | 分开启动与等待（CI 推荐显式两步） |
 | `qj export metrics <round-id> [--k 10] [--format json\|csv] [-o <file>]` | 导出指标（CSV 每 query 一行 + `OVERALL`） |
 | `qj export labels --project <id> [-o <file>]` | 导出 active 黄金标签 CSV（默认 `labels.csv`） |
@@ -375,7 +375,7 @@ qj compare "$ROUND" --baseline ci-baseline.json --max-drop 0.02
 **三步接入**
 
 1. **建 token**：登录后点右上角用户区的钥匙图标（直达 `/settings/tokens`）→「创建 token」→ 复制明文（`qj_…`，只显示一次）。建议为 Agent 建**专用角色账号**并发 token，不要用 tenant_admin 的 token 跑日常任务。
-2. **配置 Agent**：只需两个环境变量——`QUERYJUDGE_BASE_URL`（实例根地址）与 `QUERYJUDGE_API_TOKEN`（上一步的明文）；可选 `QUERYJUDGE_TIMEOUT_MS`（每请求超时毫秒数，默认 `10000`，大文件导入/导出时调大）。默认走正式接口 `/v1`；连接早于 2.5.0 的服务端时再加 `QUERYJUDGE_API_PREFIX=/api`。三种客户端示例见下。
+2. **配置 Agent**：只需两个环境变量——`QUERYJUDGE_BASE_URL`（实例根地址）与 `QUERYJUDGE_API_TOKEN`（上一步的明文）；可选 `QUERYJUDGE_TIMEOUT_MS`（普通 API 请求的超时毫秒数，默认 `10000`，大文件导入时可调大；CSV / 标签 / 项目导出使用固定的 5 分钟超时，不受此变量影响）。默认走正式接口 `/v1`；连接早于 2.5.0 的服务端时再加 `QUERYJUDGE_API_PREFIX=/api`。三种客户端示例见下。
 3. **对话驱动**：例如「列出我的项目」→「用 rater 身份参加准入考试并领一道题判分」→「拉第 3 轮的 NDCG@10 与分类明细」。工具描述写清了角色与前置条件，Agent 会自行按需调用考试、取题、提交与仲裁。
 
 **Claude Code**（CLI；也可在 `~/.claude.json` 的 `mcpServers` 下写等价的 `command` / `args` / `env`）：

@@ -852,7 +852,17 @@ try {
     [cli, "config", "set", "--base-url", baseUrl, "--token", adminToken, "--api-prefix", "/v1"],
     cliEnv,
   );
-  log("qj config set wrote an isolated config file");
+  const reportedConfigPath = runCli(
+    "qj config path",
+    [cli, "config", "path"],
+    cliEnv,
+  ).stdout.trim();
+  const expectedConfigPath = join(cliHome, ".config", "queryjudge", "config.json");
+  assert(
+    reportedConfigPath === expectedConfigPath,
+    `qj config path escaped the temp home: ${reportedConfigPath} (expected ${expectedConfigPath})`,
+  );
+  log(`qj config set wrote an isolated config file at ${reportedConfigPath}`);
 
   const metricsExport = runCli(
     "qj export metrics",

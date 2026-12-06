@@ -7,7 +7,8 @@ non-zero exit code on regression.
 
 - Node.js **>= 20**.
 - MIT licensed.
-- Zero runtime dependencies; all HTTP goes through `@queryjudge/api-client`.
+- No third-party runtime dependencies; all HTTP goes through the
+  zero-dependency `@queryjudge/api-client`.
 - Talks to the versioned `/v1` API by default. Servers older than **2.5.0**
   serve only `/api`; pass `--api-prefix /api` or set
   `QUERYJUDGE_API_PREFIX=/api` for those deployments.
