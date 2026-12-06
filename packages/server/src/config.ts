@@ -9,6 +9,10 @@ export interface ServerConfig {
   databasePoolSize: number;
   /** Directory holding the Postgres drizzle migrations. */
   pgMigrationsDir: string;
+  /** Schema holding the drizzle migration ledger. Undefined keeps Drizzle's
+   *  own "drizzle" default; schema-isolated deployments/tests set it so two
+   *  stores never share one ledger. */
+  pgMigrationsSchema?: string;
   staticDir: string;
   masterKey: string;
   credentialKey?: string;

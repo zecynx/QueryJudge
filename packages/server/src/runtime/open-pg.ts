@@ -30,7 +30,9 @@ export async function openPg(config: ServerConfig): Promise<OpenedDatabase> {
   });
 
   try {
-    await migratePgDatabase(pool, config.pgMigrationsDir);
+    await migratePgDatabase(pool, config.pgMigrationsDir, {
+      migrationsSchema: config.pgMigrationsSchema,
+    });
     await ensurePgSessionSchema(pool);
   } catch (err) {
     await pool.end().catch(() => undefined);
