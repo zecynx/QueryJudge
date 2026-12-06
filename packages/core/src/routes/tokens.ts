@@ -60,7 +60,7 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
     name,
     tokenHash,
     prefix,
-    createdAtSeconds: Math.floor(createdAt.getTime() / 1000),
+    createdAt,
   });
   if (inserted === 0) {
     return c.json({ error: "token_limit_reached" }, 409);

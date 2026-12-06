@@ -1,9 +1,10 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Database } from "../db/database";
+import { buildInsertReuseJudgment } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   evalRounds,
   goldLabels,
-  judgments,
   pairs,
   productSnapshots,
 } from "../db/schema";
@@ -131,17 +132,15 @@ export async function detectReuse(
       chunk.flatMap((r) => [
         // Both statements run in one D1 batch. The conditional INSERT and the
         // guarded UPDATE observe the same pre-transition state, so only the
-        // detection that wins status='pending' writes a reused judgment.
-        // NOTE: drizzle emits the target column list in SCHEMA-definition
-        // order (…, reason, confidence, judge_id, llm_config_id, created_at),
-        // so the SELECT's third NULL fills the M9 confidence — NULL for
-        // reused votes — and the second NULL fills the M7 llm_config_id.
-        tx.insert(judgments).select(sql`
-          SELECT ${crypto.randomUUID()}, id, NULL, 'reused', ${r.grade},
-            ${`复用自第 ${r.version} 版标签`}, NULL, NULL, NULL, unixepoch()
-          FROM "pairs"
-          WHERE id = ${r.pairId} AND status = 'pending' AND skip_reuse_detection = 0
-        `),
+        // detection that wins status='pending' writes a reused judgment. The
+        // SELECT body lives in the dialect module.
+        buildInsertReuseJudgment(tx, {
+          id: crypto.randomUUID(),
+          pairId: r.pairId,
+          grade: r.grade,
+          reason: `复用自第 ${r.version} 版标签`,
+          at: dbNow(),
+        }),
         tx
           .update(pairs)
           .set({ status: "finalized", reuseFlag: 1 })

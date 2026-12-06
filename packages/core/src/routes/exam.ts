@@ -2,6 +2,7 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Database } from "../db/database";
 import { claimAssignmentSubmission } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   assignments,
   goldenResults,
@@ -159,7 +160,7 @@ app.post("/projects/:id/exam/start", async (c) => {
     .select()
     .from(goldenTasks)
     .where(and(eq(goldenTasks.projectId, projectId), eq(goldenTasks.active, 1)))
-    .orderBy(sql`RANDOM()`)
+    .orderBy(sql`random()`)
     .limit(total);
 
   // assigned_at must increase strictly across batches so the newest
@@ -346,7 +347,7 @@ app.post("/exam/:assignmentId/submit", async (c) => {
   // Atomic claim: the UPDATE only takes effect while the row is still
   // 'assigned' for this user, so a duplicate (or racing) submission changes
   // 0 rows and never reaches the golden_results INSERT.
-  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId, dbNow()))) {
     const current = await db
       .select({ status: assignments.status })
       .from(assignments)

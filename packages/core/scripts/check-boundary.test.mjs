@@ -44,12 +44,10 @@ after(() => {
 });
 
 describe("check-boundary.mjs", () => {
-  it("passes a clean fixture, including the unixepoch exemptions", () => {
+  it("passes a clean fixture, including the dialect unixepoch exemption", () => {
     const root = fixture({
       "src/routes/foo.ts": "export const ok = true;\n",
       "src/db/dialect.ts": "const stamp = sql`unixepoch()`;\n",
-      "src/judging/reuse.ts": "const stamp = sql`unixepoch()`;\n",
-      "src/routes/invalidations.ts": "const stamp = sql`unixepoch()`;\n",
     });
 
     const result = run(root);
@@ -109,16 +107,26 @@ describe("check-boundary.mjs", () => {
     assert.match(result.stderr, /src\/routes\/foo\.ts:1: unixepoch\(\)/);
   });
 
-  it("keeps the deferred unixepoch() sites passing", () => {
+  it("rejects unixepoch() outside the dialect boundary", () => {
     const root = fixture({
       "src/judging/reuse.ts": "const stamp = sql`unixepoch()`;\n",
       "src/routes/invalidations.ts": "const stamp = sql`unixepoch()`;\n",
-      "src/db/dialect.ts": "const stamp = sql`unixepoch()`;\n",
     });
 
     const result = run(root);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /boundary check passed/);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /src\/judging\/reuse\.ts:1: unixepoch\(\)/);
+    assert.match(result.stderr, /src\/routes\/invalidations\.ts:1: unixepoch\(\)/);
+  });
+
+  it("rejects a new unixepoch() in src/routes/x.ts", () => {
+    const root = fixture({
+      "src/routes/x.ts": "const stamp = sql`unixepoch()`;\n",
+    });
+
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /src\/routes\/x\.ts:1: unixepoch\(\)/);
   });
 
   it("rejects drizzle-orm/d1 imports", () => {

@@ -6,9 +6,8 @@
 //   - `db.batch(` is forbidden: atomic multi-statement writes go through the
 //     Database port's `unitOfWork`.
 //   - `.run(sql` is forbidden: raw SQL goes through `runSql`/`allSql`.
-//   - `unixepoch()` is only allowed in the SQLite dialect boundary and the two
-//     known pre-existing embedded-SQL sites; new uses belong to a dialect
-//     helper.
+//   - `unixepoch()` is only allowed at the SQLite dialect boundary
+//     (`src/db/dialect.ts`); callers pass explicit timestamps instead.
 //   - `drizzle-orm/d1` is forbidden: core must not depend on the D1 driver.
 // Violations print as `file:line: rule` and fail the check. An optional first
 // argument overrides the package root (used by check-boundary.test.mjs).
@@ -22,13 +21,9 @@ const coreRoot = process.argv[2]
   : join(dirname(fileURLToPath(import.meta.url)), "..");
 const srcRoot = join(coreRoot, "src");
 
-// `unixepoch()` is deferred to the future Postgres dialect project; only these
-// modules may use it today.
-const UNIXEPOCH_EXEMPT = new Set([
-  "src/db/dialect.ts",
-  "src/judging/reuse.ts",
-  "src/routes/invalidations.ts",
-]);
+// After P5, dialect SQL (including `unixepoch()`) may only live at the
+// dialect boundary; the Postgres overlay replaces that one module.
+const UNIXEPOCH_EXEMPT = new Set(["src/db/dialect.ts"]);
 
 /** Recursively collects every .ts file under src/. */
 function collectFiles(dir) {

@@ -2,7 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { auditLog } from "../audit/log";
 import type { Database } from "../db/database";
-import { claimAssignmentSubmission } from "../db/dialect";
+import { claimAssignmentSubmission, isUniqueViolation } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   arbitrations,
   assignments,
@@ -49,24 +50,6 @@ async function loadAssignmentContext(db: Db, assignmentId: string, tenantId: str
     .where(and(eq(assignments.id, assignmentId), eq(projects.tenantId, tenantId)))
     .limit(1);
   return rows[0] ?? null;
-}
-
-/** True when `err` is the D1 unique-constraint rejection from the resample
- *  judgment partial unique index — i.e. a concurrent retry of the same
- *  crashed resample claim already committed its judgment. Drizzle wraps D1
- *  errors, so walk the cause chain. */
-function isResampleJudgmentConflict(err: unknown): boolean {
-  const messages: string[] = [];
-  let current: unknown = err;
-  while (current instanceof Error) {
-    messages.push(current.message);
-    current = current.cause;
-  }
-  const text = messages.join("\n");
-  return (
-    text.includes("UNIQUE constraint failed") &&
-    text.includes("judgments.assignment_id")
-  );
 }
 
 /**
@@ -141,7 +124,7 @@ async function submitGolden(
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId, dbNow()))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second result.
     const [current] = await db
@@ -318,7 +301,7 @@ async function submitResample(
 
   if (
     ctx.assignment.status === "assigned" &&
-    !(await claimAssignmentSubmission(db, assignmentId, userId))
+    !(await claimAssignmentSubmission(db, assignmentId, userId, dbNow()))
   ) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
@@ -386,7 +369,7 @@ async function submitResample(
       ];
     });
   } catch (error) {
-    if (isResampleJudgmentConflict(error)) {
+    if (isUniqueViolation(error, "judgments.assignment")) {
       return c.json({ error: "already_submitted" }, 409);
     }
     throw error;
@@ -479,7 +462,7 @@ app.post("/tasks/:assignmentId/submit", async (c) => {
     return c.json({ error: "reason_required" }, 400);
   }
 
-  if (!(await claimAssignmentSubmission(db, assignmentId, userId))) {
+  if (!(await claimAssignmentSubmission(db, assignmentId, userId, dbNow()))) {
     // The row changed between our read and the write: re-read to answer
     // with the precise status without creating a second judgment.
     const [current] = await db

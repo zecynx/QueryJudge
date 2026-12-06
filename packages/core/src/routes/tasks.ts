@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { zValidator } from "../validation";
 import type { Database } from "../db/database";
-import { claimAssignmentSlot } from "../db/dialect";
+import { claimAssignmentSlot, isUniqueViolation } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   assignments,
   evalRounds,
@@ -35,23 +36,6 @@ type Db = Database;
 const MAX_CLAIM_ATTEMPTS = 5;
 
 const PAIR_STATUSES = ["pending", "rating"] as const;
-
-function isPairUserUniqueConflict(err: unknown): boolean {
-  // drizzle wraps D1 errors as "Failed query: ..." with the real message in
-  // the cause chain, so walk it instead of reading only the outer message.
-  const messages: string[] = [];
-  let current: unknown = err;
-  while (current instanceof Error) {
-    messages.push(current.message);
-    current = current.cause;
-  }
-  const text = messages.join("\n");
-  return (
-    text.includes("UNIQUE constraint failed") &&
-    text.includes("assignments.pair_id") &&
-    text.includes("assignments.user_id")
-  );
-}
 
 interface Candidate {
   pairId: string;
@@ -338,6 +322,7 @@ async function claimTask(
         assignmentId,
         candidate.pairId,
         userId,
+        dbNow(),
       );
       if (inserted === 0) {
         // A racing writer filled the pair after our selection: try the next
@@ -346,7 +331,7 @@ async function claimTask(
       }
       return { task: serializeTask(details, assignmentId, levels) };
     } catch (err) {
-      if (!isPairUserUniqueConflict(err)) {
+      if (!isUniqueViolation(err, "assignments.pair_user")) {
         throw err;
       }
       // Same-user conflict: the racing claim already exists — return it.

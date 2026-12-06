@@ -1,12 +1,13 @@
 import { zValidator } from "../validation";
-import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
 import type { Database } from "../db/database";
+import { buildInsertInvalidatedJudgment } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   evalRounds,
-  judgments,
   pairs,
   productSnapshots,
   projects,
@@ -304,16 +305,13 @@ app.post(
             // The INSERT runs first and only while the pair is still queued;
             // the guarded UPDATE then claims the transition. Both are in one
             // D1 batch, so a losing request writes neither judgment nor state.
-            // NOTE: drizzle emits the target column list in SCHEMA-definition
-            // order (…, reason, confidence, judge_id, llm_config_id, created_at),
-            // so the SELECT's third NULL fills the M9 confidence — NULL for
-            // exempt votes — and the second NULL fills the M7 llm_config_id.
-            tx.insert(judgments).select(sql`
-              SELECT ${crypto.randomUUID()}, id, NULL, 'reused', prev_grade,
-                ${judgmentReason}, NULL, NULL, NULL, unixepoch()
-              FROM "pairs"
-              WHERE id = ${p.id} AND status = 'invalidated' AND prev_grade IS NOT NULL
-            `),
+            // The SELECT body lives in the dialect module.
+            buildInsertInvalidatedJudgment(tx, {
+              id: crypto.randomUUID(),
+              pairId: p.id,
+              reason: judgmentReason,
+              at: dbNow(),
+            }),
             tx
               .update(pairs)
               .set({ status: "finalized", reuseFlag: 1 })
