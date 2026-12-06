@@ -95,6 +95,20 @@ describe("http app", () => {
     expect(await res.text()).not.toContain('<div id="app"></div>');
   });
 
+  it("keeps authenticated unknown /v1 routes at core's 404 instead of the SPA shell", async () => {
+    const res = await app.request("/v1/does-not-exist", {
+      headers: { cookie: SESSION_COOKIE },
+    });
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain('<div id="app">');
+  });
+
+  it("serves /v1 health alongside /api", async () => {
+    const res = await app.request("/v1/health");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
   it("serves index.html at the site root", async () => {
     const res = await app.request("/");
     expect(res.status).toBe(200);
