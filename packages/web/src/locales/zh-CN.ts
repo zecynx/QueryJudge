@@ -1391,7 +1391,7 @@ export default {
       heroDemoError: "演示登录失败，请稍后重试",
       heroBoard: {
         head: "示例运行 · 第 2 轮",
-        query: "52 寸白色风扇",
+        query: "无线降噪耳机",
         aiLabel: "AI 判定",
         reviewLabel: "人工复核",
         reviewNote: "低置信样本转人工",

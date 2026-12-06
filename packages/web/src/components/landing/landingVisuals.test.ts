@@ -22,7 +22,10 @@ describe("landing concept visuals", () => {
   it("hero board walks one query through AI grading and human review", () => {
     const el = mount(HeroBoard as Component);
 
-    expect(el.textContent).toContain("52 寸白色风扇");
+    expect(el.textContent).toContain("无线降噪耳机");
+    expect(el.textContent).toContain("头戴式无线降噪耳机");
+    expect(el.textContent).toContain("入耳式无线降噪耳机");
+    expect(el.textContent).toContain("耳机替换耳罩");
     const grades = [...el.querySelectorAll<HTMLElement>(".hb-grade")].map((badge) =>
       badge.textContent?.trim(),
     );
@@ -40,7 +43,7 @@ describe("landing concept visuals", () => {
     expect(el.textContent).toContain("MRR");
     expect(el.textContent).toContain("第 1 轮");
     expect(el.textContent).toContain("第 2 轮");
-    for (const query of ["无线降噪耳机", "52 寸白色风扇", "儿童保温杯"]) {
+    for (const query of ["无线降噪耳机", "入耳式降噪耳机", "适合小耳道的无线耳机"]) {
       expect(el.textContent).toContain(query);
     }
     expect(el.textContent).toContain("+7.5%");

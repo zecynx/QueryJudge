@@ -5,10 +5,10 @@ const { t } = useI18n();
 
 /** Illustrative round-2 sample; the badge below marks it as sample data. */
 const results = [
-  { rank: "01", product: "艾美特 52 寸变频落地扇", grade: 3, review: false },
-  { rank: "02", product: "美的 52 寸遥控白色风扇", grade: 2, review: true },
-  { rank: "03", product: "格力 52 寸五叶落地扇", grade: 1, review: false },
-  { rank: "04", product: "桌面 USB 小风扇", grade: 0, review: false },
+  { rank: "01", product: "头戴式无线降噪耳机 · 黑色", grade: 3, review: false },
+  { rank: "02", product: "入耳式无线降噪耳机 · 白色", grade: 2, review: true },
+  { rank: "03", product: "有线降噪耳机 · 3.5mm", grade: 1, review: false },
+  { rank: "04", product: "耳机替换耳罩 · 通用", grade: 0, review: false },
 ] as const;
 
 const metrics = [
@@ -29,9 +29,9 @@ const metrics = [
     <div class="hb-query">
       <span class="hb-query-text">{{ t("page.landing.heroBoard.query") }}</span>
       <span class="hb-attrs" aria-hidden="true">
-        <span>52 寸</span>
-        <span>白色</span>
-        <span>带遥控</span>
+        <span>无线</span>
+        <span>降噪</span>
+        <span>蓝牙</span>
       </span>
     </div>
 

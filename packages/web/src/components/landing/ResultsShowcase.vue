@@ -26,7 +26,7 @@ const rows = [
     trend: "up",
   },
   {
-    query: "52 寸白色风扇",
+    query: "入耳式降噪耳机",
     ndcg: "0.66",
     precision: "0.80",
     mrr: "0.71",
@@ -34,7 +34,7 @@ const rows = [
     trend: "up",
   },
   {
-    query: "儿童保温杯",
+    query: "适合小耳道的无线耳机",
     ndcg: "0.58",
     precision: "0.72",
     mrr: "0.64",
