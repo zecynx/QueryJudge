@@ -717,6 +717,13 @@ section[id] {
   color: var(--line-strong);
 }
 
+@media (max-width: 1024px) {
+  .section {
+    min-height: auto;
+    padding: 72px 0;
+  }
+}
+
 @media (max-width: 960px) {
   .nav-inner {
     grid-template-columns: minmax(0, 1fr) auto;

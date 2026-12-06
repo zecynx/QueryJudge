@@ -59,4 +59,11 @@ describe("landing hierarchy", () => {
     expect(source).not.toContain("mode-ladder");
     expect(source).not.toContain("modes-block");
   });
+
+  it("only forces 80vh on wide desktops", () => {
+    expect(source).toMatch(/\.section\s*\{[^}]*min-height:\s*80vh/s);
+    expect(source).toMatch(
+      /@media \(max-width: 1024px\)[\s\S]*?\.section\s*\{[^}]*min-height:\s*auto[^}]*padding:\s*72px 0/s,
+    );
+  });
 });

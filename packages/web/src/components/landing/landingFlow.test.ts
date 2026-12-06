@@ -40,5 +40,10 @@ describe("flow console", () => {
     expect(el.textContent).toContain("抽检");
     expect(el.textContent).toContain("示例界面");
     expect(el.querySelector(".console-panel button")).toBeNull();
+
+    const chips = [...el.querySelectorAll<HTMLElement>(".console-chips span")].map((chip) =>
+      chip.textContent?.trim(),
+    );
+    expect(chips).toEqual(["无线降噪耳机", "入耳式降噪耳机", "适合小耳道的无线耳机"]);
   });
 });
