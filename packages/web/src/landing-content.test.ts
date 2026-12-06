@@ -104,6 +104,7 @@ describe("landing content (repositioning)", () => {
     expect(landing.caseLabel).toBe("示例案例");
     expect(landing.caseTitle).toContain("耳机类目排序改版");
     expect(landing.caseNote).toContain("同一组查询");
+    expect(landing.caseQuerySetName).toBe("耳机类目 · 核心查询集");
   });
 
   it("demo reset wording is consistent across banner and footer", () => {

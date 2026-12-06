@@ -48,6 +48,7 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
 
             <div class="console-queries">
               <span class="console-label">{{ t("page.landing.flowConsoleQuerySet") }}</span>
+              <span class="console-set-name">{{ t("page.landing.caseQuerySetName") }}</span>
               <div class="console-chips">
                 <span>{{ t("page.landing.caseQueryHead") }}</span>
                 <span>{{ t("page.landing.caseQueryAttribute") }}</span>
@@ -60,7 +61,7 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
             <div class="console-form">
               <div class="console-field">
                 <span>{{ t("page.landing.flowConsoleQuerySet") }}</span>
-                <strong>{{ t("page.landing.caseQueryHead") }}</strong>
+                <strong>{{ t("page.landing.caseQuerySetName") }}</strong>
               </div>
               <div class="console-field">
                 <span>HAI</span>
@@ -204,6 +205,13 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 0.04em;
+}
+
+.console-set-name {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 .console-chips {

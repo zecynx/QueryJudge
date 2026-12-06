@@ -45,5 +45,9 @@ describe("flow console", () => {
       chip.textContent?.trim(),
     );
     expect(chips).toEqual(["无线降噪耳机", "入耳式降噪耳机", "适合小耳道的无线耳机"]);
+
+    expect(el.textContent).toContain("耳机类目 · 核心查询集");
+    const setField = el.querySelector<HTMLElement>(".console-field");
+    expect(setField?.querySelector("strong")?.textContent).toBe("耳机类目 · 核心查询集");
   });
 });

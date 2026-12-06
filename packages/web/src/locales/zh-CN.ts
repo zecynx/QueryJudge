@@ -1444,6 +1444,7 @@ export default {
           desc: "运行台只列需要人判断的样本，指标与报告自动生成。",
         },
       ],
+      caseQuerySetName: "耳机类目 · 核心查询集",
       caseQueryHead: "无线降噪耳机",
       caseQueryAttribute: "入耳式降噪耳机",
       caseQueryLongTail: "适合小耳道的无线耳机",
