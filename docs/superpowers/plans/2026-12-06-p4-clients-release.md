@@ -437,9 +437,10 @@ git commit -m "feat(api-client): add rounds, performance, and export resources"
 // client.querySets: list(projectId), get(projectId, setId), create(projectId, body),
 //                   preview(projectId, body), update(projectId, setId, body), delete(projectId, setId)
 // client.goldenTasks: list(projectId), create(projectId, body), update(projectId, taskId, body)
-// client.searchSources: list(projectId), test(projectId, body), templates(query?)
-// client.llmConfigs: list(projectId), test(projectId, body)
+// client.searchSources: list(projectId), test(projectId, sourceId, body), templates(query?)
+// client.llmConfigs: list(projectId), test(projectId, configId, body)
 ```
+- R13：`searchSources.test` / `llmConfigs.test` 的路径参数以真实 MCP 路由为准（`.../search-sources/:sourceId/test`、`.../llm-configs/:configId/test`），本 brief 下方示例中省略 id 的写法是错的。
 - `body`/`query` 一律 `unknown` 或具体 `Record<string, unknown>`，原样 JSON 透传；响应为 `unknown`（MCP 工具只透传 JSON，不消费字段）。
 
 - [ ] **Step 1: 写失败测试**
