@@ -1,10 +1,21 @@
+import {
+  createAuditResource,
+  createJudgmentsResource,
+  createQcResource,
+} from "./resources/analysis.js";
 import { createExportsResource } from "./resources/exports.js";
 import { createGoldenTasksResource } from "./resources/golden-tasks.js";
 import { createLlmConfigsResource } from "./resources/llm-configs.js";
+import {
+  createArbitrationResource,
+  createExamResource,
+  createTasksResource,
+} from "./resources/participation.js";
 import { createPerformanceResource } from "./resources/performance.js";
 import { createProjectsResource } from "./resources/projects.js";
 import { createQueriesResource } from "./resources/queries.js";
 import { createQuerySetsResource } from "./resources/query-sets.js";
+import { createLlmCalibrationsResource } from "./resources/round-ops.js";
 import { createRoundsResource } from "./resources/rounds.js";
 import { createSearchSourcesResource } from "./resources/search-sources.js";
 import type {
@@ -157,6 +168,13 @@ export function createClient(options: ClientOptions): QueryJudgeClient {
     requestText,
     requestBytes,
     rounds: createRoundsResource(request),
+    llmCalibrations: createLlmCalibrationsResource(request),
+    judgments: createJudgmentsResource(request),
+    qc: createQcResource(request),
+    audit: createAuditResource(request),
+    exam: createExamResource(request),
+    tasks: createTasksResource(request),
+    arbitration: createArbitrationResource(request),
     performance: createPerformanceResource(request),
     exports: createExportsResource(requestBytes),
     projects: createProjectsResource(request),

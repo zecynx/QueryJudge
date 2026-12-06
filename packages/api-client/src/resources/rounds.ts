@@ -6,6 +6,7 @@ import type {
   RoundProgress,
   RoundsResource,
 } from "../types.js";
+import { createRoundOpsResource } from "./round-ops.js";
 
 /** Transport shape the resource modules receive from {@link createClient}. */
 export type RequestFn = <T = unknown>(
@@ -70,5 +71,7 @@ export function createRoundsResource(request: RequestFn): RoundsResource {
         { query: { k: opts?.k } },
       );
     },
+
+    ...createRoundOpsResource(request),
   };
 }

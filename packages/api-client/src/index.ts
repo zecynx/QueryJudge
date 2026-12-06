@@ -1,14 +1,20 @@
 export { ApiError, createClient } from "./transport.js";
 export type {
+  ArbitrationResource,
+  AuditResource,
   ClientOptions,
   CreateRoundBody,
+  ExamResource,
   ExportsResource,
   GoldenTasksResource,
+  JudgmentsResource,
+  LlmCalibrationsResource,
   LlmConfigsResource,
   MetricsOptions,
   PerformanceResource,
   PerQueryMetric,
   ProjectsResource,
+  QcResource,
   QueriesResource,
   QueryJudgeClient,
   QuerySetsResource,
@@ -20,4 +26,5 @@ export type {
   RoundsResource,
   RoundStatus,
   SearchSourcesResource,
+  TasksResource,
 } from "./types.js";

@@ -100,7 +100,7 @@ export interface MetricsOptions {
   perQuery?: boolean;
 }
 
-/** Round and metrics endpoints used by the CLI. */
+/** Round and metrics endpoints used by the CLI and MCP. */
 export interface RoundsResource {
   list(projectId: string, query?: { page?: number; page_size?: number }): Promise<unknown>;
   get(roundId: string): Promise<Round>;
@@ -109,6 +109,57 @@ export interface RoundsResource {
   progress(roundId: string): Promise<RoundProgress>;
   metrics(roundId: string, opts?: MetricsOptions): Promise<RoundMetrics>;
   compare(a: string, b: string, opts?: { k?: number }): Promise<unknown>;
+  importResults(roundId: string, body: Record<string, unknown>): Promise<unknown>;
+  retryFetch(roundId: string): Promise<unknown>;
+  retryAnnotate(roundId: string): Promise<unknown>;
+  fallbackToHuman(roundId: string): Promise<unknown>;
+  invalidations(roundId: string): Promise<unknown>;
+  resolveInvalidations(roundId: string, body: Record<string, unknown>): Promise<unknown>;
+  resample(roundId: string): Promise<unknown>;
+}
+
+/** LLM calibration run endpoints. */
+export interface LlmCalibrationsResource {
+  run(projectId: string, configId: string): Promise<unknown>;
+  list(projectId: string): Promise<unknown>;
+  get(projectId: string, runId: string): Promise<unknown>;
+  retry(projectId: string, runId: string): Promise<unknown>;
+}
+
+/** Project judgment drill-down endpoints. */
+export interface JudgmentsResource {
+  list(projectId: string, query?: Record<string, QueryValue>): Promise<unknown>;
+  byRoundQuery(roundId: string, queryId: string): Promise<unknown>;
+}
+
+/** Round quality-control report endpoint. */
+export interface QcResource {
+  get(roundId: string): Promise<unknown>;
+}
+
+/** Project audit-trail endpoint. */
+export interface AuditResource {
+  list(projectId: string, query?: Record<string, QueryValue>): Promise<unknown>;
+}
+
+/** Rater qualification-exam endpoints. */
+export interface ExamResource {
+  start(projectId: string): Promise<unknown>;
+  next(projectId: string): Promise<unknown>;
+  submit(assignmentId: string, body: Record<string, unknown>): Promise<unknown>;
+}
+
+/** Rater task endpoints. */
+export interface TasksResource {
+  next(projectId: string): Promise<unknown>;
+  submit(assignmentId: string, body: Record<string, unknown>): Promise<unknown>;
+  myAssignments(projectId: string, query?: Record<string, QueryValue>): Promise<unknown>;
+}
+
+/** Arbitrator endpoints. */
+export interface ArbitrationResource {
+  next(projectId: string): Promise<unknown>;
+  submit(pairId: string, body: Record<string, unknown>): Promise<unknown>;
 }
 
 /** Performance report endpoint used by the CLI. */
@@ -213,6 +264,20 @@ export interface QueryJudgeClient {
   requestBytes(method: string, path: string, opts?: RequestOptions): Promise<Uint8Array>;
   /** Evaluation round and metrics endpoints. */
   rounds: RoundsResource;
+  /** LLM calibration run endpoints. */
+  llmCalibrations: LlmCalibrationsResource;
+  /** Project judgment drill-down endpoints. */
+  judgments: JudgmentsResource;
+  /** Round quality-control report endpoint. */
+  qc: QcResource;
+  /** Project audit-trail endpoint. */
+  audit: AuditResource;
+  /** Rater qualification-exam endpoints. */
+  exam: ExamResource;
+  /** Rater task endpoints. */
+  tasks: TasksResource;
+  /** Arbitrator endpoints. */
+  arbitration: ArbitrationResource;
   /** Real-time performance report endpoint. */
   performance: PerformanceResource;
   /** Streamed binary exports (CSV, project archive). */
