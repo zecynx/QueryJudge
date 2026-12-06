@@ -101,7 +101,7 @@ P4 要交付的是：**一个版本化的 REST 产品面，一套共享的类型
 
 ### 4.4 CLI 技术形态
 
-- TypeScript + `node:util` `parseArgs`，零运行时依赖（与 api-client 一致，发布体积小、审计面小）。
+- TypeScript + `node:util` `parseArgs`，除 `@queryjudge/api-client` 外无运行时依赖（发布体积小、审计面小）。
 - 单一 bin：`qj`（`queryjudge` 作为 npm 包名，不再注册第二个 bin，避免命名冲突）。
 - 输出：人类可读为默认；`--json` 输出稳定结构供 CI 解析；导出命令可写文件或 stdout。
 - 不做交互式提示、不做 TUI；所有输入来自参数/环境变量/配置文件。
@@ -269,6 +269,7 @@ await client.rounds.metrics(roundId, { k: [10], perQuery: true });
 - token 脱敏：任何错误信息里出现 token 都用 `<redacted>` 替换（沿用现有实现）。
 - 二进制/文本：`requestBytes` / `requestText` 用于 `labels.csv`、`performance.csv`、项目 tar.gz。
 - 每个资源方法内部拼相对路径（不含前缀），前缀由传输层统一加，保证 `apiPrefix` 可切换。
+- 请求级 `timeoutMs` 可覆盖客户端默认值；导出（labels/performance CSV、project tar.gz）默认用 5 分钟，避免默认 10 秒在流式大响应中途 abort。
 - `rounds.metrics` 的返回类型把 `per_query` 标为可选；需要它的调用方（CLI 基线）自己检查缺失并报错，传输层不伪造。
 
 **覆盖范围**：MCP 现有工具用到的端点 + CLI 所需端点，按资源分组：projects、queries、query-sets、search-sources、golden-tasks、llm-configs、llm-calibrations、rounds、metrics/compare、qc、invalidations、resample、tasks、judgments、exam、arbitration、audit、performance、export。不覆盖 auth/tokens/demo（本期 CLI/MCP 不用；token 由 Web 签发）。
@@ -379,7 +380,7 @@ await client.rounds.metrics(roundId, { k: [10], perQuery: true });
 - **D5**：`max_drop` 是“可容忍的最大降幅”：`delta >= -max_drop` 通过；单 query 门禁同规则。
 - **D6**：api-client 覆盖 CLI+MCP 实际端点，保留受控 `request` 逃生口。
 - **D7**：api-client 与 MCP 默认 `/v1`；`QUERYJUDGE_API_PREFIX=/api` 兼容旧服务端。
-- **D8**：CLI 零运行时依赖，bin 只有 `qj`。
+- **D8**：CLI 除 `@queryjudge/api-client` 外无运行时依赖，bin 只有 `qj`。
 - **D9**：MCP 工具面不变，只换传输层与许可；版本 `0.2.0`。
 - **D10**：包版本独立于仓库 tag；发布幂等，已存在版本跳过。
 - **D11**：发布凭据缺失时跳过并提示，不让 tag 失败（沿用 secrets 模式）。

@@ -7,6 +7,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": "http://localhost:8787",
+      "/v1": "http://localhost:8787",
     },
   },
   test: {

@@ -4,6 +4,26 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.5.0] - 2026-12-06
+
+### 版本化 API 与客户端
+
+- 新增正式版本化 API 前缀 `/v1`；`/api` 保留为冻结别名，两者由同一套路由双挂载，路径、响应形状、状态码、认证与 401/404 语义一致。Node 的 SPA 兜底同时排除 `/api` 与 `/v1`，Web 全部改走 `/v1`
+- 新增 `GET /rounds/:id/metrics?per_query=1` 可选字段：返回每个 query 的 NDCG；不带参数时响应与 2.4.0 完全一致
+- 新增 MIT 包 `@queryjudge/api-client@0.1.0`：零运行时依赖的类型化 HTTP 客户端，覆盖 CLI / MCP 使用的端点，统一 `apiPrefix`、超时、错误映射与 token 脱敏
+- 新增 MIT 包 `@queryjudge/cli@0.1.0`（bin `qj`）：`config set/show/path`、`round create/start/wait`、`export metrics/labels/performance/project`、`baseline save`、`compare`；回归退出 1，用法/配置错误退出 2，API/超时错误退出 3
+- `@queryjudge/mcp@0.2.0` 迁移到 `@queryjudge/api-client`，工具名、参数与输出保持不变；默认走 `/v1`，旧服务端可设 `QUERYJUDGE_API_PREFIX=/api`；许可证由 AGPL-3.0 改为 MIT
+
+### 发布流
+
+- 推送 `v*` tag 触发三个 npm 包发布（`pnpm publish` 改写 `workspace:*`，已发布版本自动跳过，幂等）与 GHCR 镜像推送（`<version>` / `<major.minor>` / `latest`）；未配置 `NPM_TOKEN` 时 npm job 明确跳过而不失败，GHCR 使用仓库内置的 `GITHUB_TOKEN`
+- 新增客户端边界门禁 `pnpm check:client-boundary`：禁止 api-client / cli / mcp 的源码或依赖引用 `@queryjudge/core|server|worker|web` 与 `@cloudflare/*`，含负向 fixture 测试；CI 在 test job 执行
+- CI 增加 Docker 容器的 `/v1/health` 探针；`scripts/e2e-mcp.mjs` 追加 CLI 回归 smoke（config → export metrics → baseline save → compare 通过 → 篡改快照后退出 1）
+
+### 文档
+
+- README 新增 API 版本、CLI、npm/GHCR 发布章节与 CI 回归示例；补齐 `packages/api-client`、`packages/cli` 的安装/配置/错误与退出码说明；CONTRIBUTING 增加三个客户端包的测试、构建与发布约定
+
 ## [2.4.0] - 2026-12-06
 
 ### Landing Page 重定位

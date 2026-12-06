@@ -215,7 +215,7 @@ describe("performance page", () => {
 
     await vi.waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/projects/p1/performance.csv?round_id=r1",
+        "/v1/projects/p1/performance.csv?round_id=r1",
         { credentials: "same-origin" },
       ),
     );

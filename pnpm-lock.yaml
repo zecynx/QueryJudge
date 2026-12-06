@@ -8,6 +8,34 @@ importers:
 
   .: {}
 
+  packages/api-client:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.7
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@22.20.7)(happy-dom@20.14.6)(vite@7.3.8(@types/node@22.20.7)(tsx@4.23.15))
+
+  packages/cli:
+    dependencies:
+      '@queryjudge/api-client':
+        specifier: workspace:*
+        version: link:../api-client
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.7
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@22.20.7)(happy-dom@20.14.6)(vite@7.3.8(@types/node@22.20.7)(tsx@4.23.15))
+
   packages/core:
     dependencies:
       '@hono/zod-validator':
@@ -50,6 +78,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
+      '@queryjudge/api-client':
+        specifier: workspace:*
+        version: link:../api-client
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -3564,7 +3595,7 @@ snapshots:
 
   '@types/better-sqlite3@9.6.0':
     dependencies:
-      '@types/node': 22.20.7
+      '@types/node': 26.6.10
 
   '@types/chai@5.2.3':
     dependencies:

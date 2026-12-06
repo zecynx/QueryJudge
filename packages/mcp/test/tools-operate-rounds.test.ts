@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { ApiClient } from "../src/client.js";
 import { operateRoundsTools } from "../src/tools/operate-rounds.js";
 import type { ToolDef } from "../src/tools/types.js";
+import { fakeClient, totalCalls, type ResourceCase } from "./fake-client.js";
 
 function findTool(name: string): ToolDef {
   const tool = operateRoundsTools.find((candidate) => candidate.name === name);
@@ -12,52 +12,50 @@ function findTool(name: string): ToolDef {
   return tool;
 }
 
-function mockClient(): {
-  client: ApiClient;
-  request: ReturnType<typeof vi.fn>;
-} {
-  const request = vi.fn().mockResolvedValue({ ok: true });
-  return { client: { request } as unknown as ApiClient, request };
-}
+const shape = {
+  rounds: [
+    "list",
+    "get",
+    "create",
+    "start",
+    "progress",
+    "importResults",
+    "retryFetch",
+    "retryAnnotate",
+    "fallbackToHuman",
+    "invalidations",
+    "resolveInvalidations",
+    "resample",
+  ],
+  llmCalibrations: ["run", "list", "get", "retry"],
+} as const;
 
 // Special characters must reach the worker untouched: the ApiClient alone
 // JSON.stringify's the body, and import-results content is raw file text.
 const specialContent =
   'query,product_id,title,rank\n"red \\"shoes\\" 👍 中文","p1","Title, with comma",1\n';
 
-interface RequestCase {
-  name: string;
-  args: Record<string, unknown>;
-  method: string;
-  path: string;
-  query: Record<string, string | number | boolean> | undefined;
-  body: unknown;
-}
-
-const requestCases: RequestCase[] = [
+const requestCases: ResourceCase[] = [
   {
     name: "list_rounds",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/rounds",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "get_round",
     args: { round_id: "r1" },
-    method: "GET",
-    path: "/api/rounds/r1",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "get",
+    params: ["r1"],
   },
   {
     name: "create_round",
     args: { project_id: "p1", name: "Round 1" },
-    method: "POST",
-    path: "/api/projects/p1/rounds",
-    query: undefined,
-    body: { name: "Round 1" },
+    resource: "rounds",
+    method: "create",
+    params: ["p1", { name: "Round 1" }],
   },
   {
     name: "create_round",
@@ -69,16 +67,18 @@ const requestCases: RequestCase[] = [
       top_n: 10,
       judging: { mode: "human_llm", llm_config_ids: ["c1"] },
     },
-    method: "POST",
-    path: "/api/projects/p1/rounds",
-    query: undefined,
-    body: {
-      name: "Search round",
-      search_source_id: "src1",
-      query_set_id: "set1",
-      top_n: 10,
-      judging: { mode: "human_llm", llm_config_ids: ["c1"] },
-    },
+    resource: "rounds",
+    method: "create",
+    params: [
+      "p1",
+      {
+        name: "Search round",
+        search_source_id: "src1",
+        query_set_id: "set1",
+        top_n: 10,
+        judging: { mode: "human_llm", llm_config_ids: ["c1"] },
+      },
+    ],
   },
   {
     name: "create_round",
@@ -87,85 +87,78 @@ const requestCases: RequestCase[] = [
       name: "Panel round",
       judging: { mode: "llm_panel", llm_config_ids: ["c1", "c2"] },
     },
-    method: "POST",
-    path: "/api/projects/p1/rounds",
-    query: undefined,
-    body: {
-      name: "Panel round",
-      judging: { mode: "llm_panel", llm_config_ids: ["c1", "c2"] },
-    },
+    resource: "rounds",
+    method: "create",
+    params: [
+      "p1",
+      {
+        name: "Panel round",
+        judging: { mode: "llm_panel", llm_config_ids: ["c1", "c2"] },
+      },
+    ],
   },
   {
     name: "start_round",
     args: { round_id: "r1" },
-    method: "POST",
-    path: "/api/rounds/r1/start",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "start",
+    params: ["r1"],
   },
   {
     name: "get_round_progress",
     args: { round_id: "r1" },
-    method: "GET",
-    path: "/api/rounds/r1/progress",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "progress",
+    params: ["r1"],
   },
   {
     name: "import_results",
     args: { round_id: "r1", format: "csv", content: specialContent },
-    method: "POST",
-    path: "/api/rounds/r1/import-results",
-    query: undefined,
-    body: { format: "csv", content: specialContent },
+    resource: "rounds",
+    method: "importResults",
+    params: ["r1", { format: "csv", content: specialContent }],
   },
   {
     name: "import_results",
     args: { round_id: "r1", format: "jsonl", content: "" },
-    method: "POST",
-    path: "/api/rounds/r1/import-results",
-    query: undefined,
-    body: { format: "jsonl", content: "" },
+    resource: "rounds",
+    method: "importResults",
+    params: ["r1", { format: "jsonl", content: "" }],
   },
   {
     name: "retry_round_fetch",
     args: { round_id: "r1" },
-    method: "POST",
-    path: "/api/rounds/r1/fetch/retry",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "retryFetch",
+    params: ["r1"],
   },
   {
     name: "retry_llm_annotate",
     args: { round_id: "r1" },
-    method: "POST",
-    path: "/api/rounds/r1/annotate/retry",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "retryAnnotate",
+    params: ["r1"],
   },
   {
     name: "fallback_llm_to_human",
     args: { round_id: "r1" },
-    method: "POST",
-    path: "/api/rounds/r1/annotate/fallback",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "fallbackToHuman",
+    params: ["r1"],
   },
   {
     name: "list_invalidations",
     args: { round_id: "r1" },
-    method: "GET",
-    path: "/api/rounds/r1/invalidations",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "invalidations",
+    params: ["r1"],
   },
   {
     name: "resolve_invalidations",
     args: { round_id: "r1", pair_ids: ["pair1", "pair2"], action: "rejudge" },
-    method: "POST",
-    path: "/api/rounds/r1/invalidations/resolve",
-    query: undefined,
-    body: { pair_ids: ["pair1", "pair2"], action: "rejudge" },
+    resource: "rounds",
+    method: "resolveInvalidations",
+    params: ["r1", { pair_ids: ["pair1", "pair2"], action: "rejudge" }],
   },
   {
     name: "resolve_invalidations",
@@ -175,72 +168,71 @@ const requestCases: RequestCase[] = [
       action: "reuse",
       reason: "same product, unchanged",
     },
-    method: "POST",
-    path: "/api/rounds/r1/invalidations/resolve",
-    query: undefined,
-    body: {
-      pair_ids: ["pair1"],
-      action: "reuse",
-      reason: "same product, unchanged",
-    },
+    resource: "rounds",
+    method: "resolveInvalidations",
+    params: [
+      "r1",
+      {
+        pair_ids: ["pair1"],
+        action: "reuse",
+        reason: "same product, unchanged",
+      },
+    ],
   },
   {
     name: "start_resample",
     args: { round_id: "r1" },
-    method: "POST",
-    path: "/api/rounds/r1/resample",
-    query: undefined,
-    body: undefined,
+    resource: "rounds",
+    method: "resample",
+    params: ["r1"],
   },
   {
     name: "run_llm_calibration",
     args: { project_id: "p1", config_id: "c1" },
-    method: "POST",
-    path: "/api/projects/p1/llm-configs/c1/calibrations",
-    query: undefined,
-    body: undefined,
+    resource: "llmCalibrations",
+    method: "run",
+    params: ["p1", "c1"],
   },
   {
     name: "list_llm_calibrations",
     args: { project_id: "p1" },
-    method: "GET",
-    path: "/api/projects/p1/llm-calibrations",
-    query: undefined,
-    body: undefined,
+    resource: "llmCalibrations",
+    method: "list",
+    params: ["p1"],
   },
   {
     name: "get_llm_calibration",
     args: { project_id: "p1", run_id: "run1" },
-    method: "GET",
-    path: "/api/projects/p1/llm-calibrations/run1",
-    query: undefined,
-    body: undefined,
+    resource: "llmCalibrations",
+    method: "get",
+    params: ["p1", "run1"],
   },
   {
     name: "retry_llm_calibration",
     args: { project_id: "p1", run_id: "run1" },
-    method: "POST",
-    path: "/api/projects/p1/llm-calibrations/run1/retry",
-    query: undefined,
-    body: undefined,
+    resource: "llmCalibrations",
+    method: "retry",
+    params: ["p1", "run1"],
   },
 ];
 
-describe("operateRoundsTools request construction", () => {
+describe("operateRoundsTools resource calls", () => {
   it.each(requestCases)(
-    "$name calls $method $path",
-    async ({ name, args, method, path, query, body }) => {
-      const { client, request } = mockClient();
+    "$name calls $resource.$method",
+    async ({ name, args, resource, method, params }) => {
+      const { client, mocks } = fakeClient(shape);
 
       const result = await findTool(name).handler(client, args);
 
-      expect(request).toHaveBeenCalledWith(method, path, { query, body });
+      expect(mocks[resource]![method]).toHaveBeenCalledTimes(1);
+      expect(mocks[resource]![method]).toHaveBeenCalledWith(...params);
+      expect(totalCalls(mocks)).toBe(1);
       expect(result).toEqual({ ok: true });
     },
   );
 
   it("import_results passes special-character content through unchanged", async () => {
-    const { client, request } = mockClient();
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("import_results").handler(client, {
       round_id: "r1",
@@ -248,7 +240,7 @@ describe("operateRoundsTools request construction", () => {
       content: specialContent,
     });
 
-    const body = request.mock.calls[0][2].body as {
+    const body = mocks.rounds!.importResults!.mock.calls[0]![1] as {
       format: string;
       content: string;
     };
@@ -258,19 +250,16 @@ describe("operateRoundsTools request construction", () => {
     expect(body.content).toContain("Title, with comma");
   });
 
-  it("encodes path ids before joining them", async () => {
-    const { client, request } = mockClient();
+  it("forwards path ids raw; the api-client resource encodes them", async () => {
+    const { client, mocks } = fakeClient(shape);
 
     await findTool("get_llm_calibration").handler(client, {
       project_id: "p/1?#",
       run_id: "run/2",
     });
 
-    expect(request).toHaveBeenCalledWith(
-      "GET",
-      "/api/projects/p%2F1%3F%23/llm-calibrations/run%2F2",
-      { query: undefined, body: undefined },
-    );
+    expect(mocks.llmCalibrations!.get).toHaveBeenCalledWith("p/1?#", "run/2");
+    expect(totalCalls(mocks)).toBe(1);
   });
 
   it("exports exactly the sixteen rounds/llm operate tools in table order", () => {

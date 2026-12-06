@@ -4,9 +4,9 @@ import type { ToolDef } from "./types.js";
 
 type QueryValue = string | number | boolean | undefined;
 
-/** Path parameters arrive snake_cased and untrusted; encode before joining. */
-function pathId(args: Record<string, unknown>, key: string): string {
-  return encodeURIComponent(String(args[key]));
+/** Path parameters arrive snake_cased; the api-client resource encodes them. */
+function argId(args: Record<string, unknown>, key: string): string {
+  return String(args[key]);
 }
 
 /** Copies only the supplied query fields, so the worker still applies its
@@ -57,10 +57,7 @@ export const participateTools: ToolDef[] = [
       "Start or resume the rater qualification exam for a project. Any authenticated user may sit the exam; no rater role is required beforehand. Idempotent: when you already have an unanswered exam batch, the existing batch is returned instead of drawing a new one. Returns { exam: { total } }; a project without active golden tasks fails with golden_pool_empty.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/projects/${pathId(args, "project_id")}/exam/start`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.exam.start(argId(args, "project_id")),
   },
   {
     name: "next_exam_question",
@@ -68,10 +65,7 @@ export const participateTools: ToolDef[] = [
       "Fetch the next unanswered question of your current qualification-exam batch in a project. Returns { question: { assignment_id, query, product } }, or { question: null, result: { score, passed, total, correct } } once the last answer has been scored; with no exam it returns { question: null, result: null }. Per-question correctness is never revealed — read the scored result here after answering.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/projects/${pathId(args, "project_id")}/exam/next`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.exam.next(argId(args, "project_id")),
   },
   {
     name: "submit_exam_answer",
@@ -83,10 +77,10 @@ export const participateTools: ToolDef[] = [
       reason: z.string().optional().describe("Optional exam-answer reason."),
     },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/exam/${pathId(args, "assignment_id")}/submit`, {
-        query: undefined,
-        body: pickBody(args, ["grade", "reason"]),
-      }),
+      client.exam.submit(
+        argId(args, "assignment_id"),
+        pickBody(args, ["grade", "reason"]),
+      ),
   },
   {
     name: "next_task",
@@ -94,10 +88,7 @@ export const participateTools: ToolDef[] = [
       "Claim the next evaluation task in a project. Requires a rater role and a passed admission exam. Returns { task: {...} }, or { task: null, qualification: \"required\" | \"suspended\" }: when qualification is \"required\", call start_exam to take the admission exam; when it is \"suspended\", the circuit breaker has blocked you and you cannot continue rating. { task: null } without a qualification means no task is currently available.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request("GET", `/api/projects/${pathId(args, "project_id")}/tasks/next`, {
-        query: undefined,
-        body: undefined,
-      }),
+      client.tasks.next(argId(args, "project_id")),
   },
   {
     name: "submit_task",
@@ -112,10 +103,10 @@ export const participateTools: ToolDef[] = [
         .describe("Required when grade < 2; optional otherwise."),
     },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/tasks/${pathId(args, "assignment_id")}/submit`, {
-        query: undefined,
-        body: pickBody(args, ["grade", "reason"]),
-      }),
+      client.tasks.submit(
+        argId(args, "assignment_id"),
+        pickBody(args, ["grade", "reason"]),
+      ),
   },
   {
     name: "my_assignments",
@@ -128,13 +119,9 @@ export const participateTools: ToolDef[] = [
       status: z.enum(["assigned", "submitted", "expired"]).optional(),
     },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/my/assignments`,
-        {
-          query: pickQuery(args, ["limit", "offset", "status"]),
-          body: undefined,
-        },
+      client.tasks.myAssignments(
+        argId(args, "project_id"),
+        pickQuery(args, ["limit", "offset", "status"]),
       ),
   },
   {
@@ -143,11 +130,7 @@ export const participateTools: ToolDef[] = [
       "Fetch the next blind arbitration case in a project. Requires an arbitrator, tenant_admin, or project_manager role, and you must not be a participant in the case. Returns { case: { pair_id, query, product, judgments: [{ label, grade, reason }], grading } } or { case: null } when no eligible case exists.",
     schema: { project_id: projectId },
     handler: (client: ApiClient, args) =>
-      client.request(
-        "GET",
-        `/api/projects/${pathId(args, "project_id")}/arbitration/next`,
-        { query: undefined, body: undefined },
-      ),
+      client.arbitration.next(argId(args, "project_id")),
   },
   {
     name: "submit_arbitration",
@@ -159,9 +142,9 @@ export const participateTools: ToolDef[] = [
       reason: z.string().min(1).describe("Always required for an arbitration ruling."),
     },
     handler: (client: ApiClient, args) =>
-      client.request("POST", `/api/arbitration/${pathId(args, "pair_id")}/submit`, {
-        query: undefined,
-        body: pickBody(args, ["grade", "reason"]),
-      }),
+      client.arbitration.submit(
+        argId(args, "pair_id"),
+        pickBody(args, ["grade", "reason"]),
+      ),
   },
 ];

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ApiClient } from "./client.js";
+import { createClient } from "./client.js";
 import { loadConfig, type McpConfig } from "./config.js";
 import { buildServer } from "./server.js";
 
@@ -15,5 +15,12 @@ function readConfig(): McpConfig {
 }
 
 const config = readConfig();
-const server = buildServer(new ApiClient(config));
+const server = buildServer(
+  createClient({
+    baseUrl: config.baseUrl,
+    token: config.token,
+    timeoutMs: config.timeoutMs,
+    apiPrefix: config.apiPrefix,
+  }),
+);
 await server.connect(new StdioServerTransport());

@@ -2,9 +2,13 @@ export interface McpConfig {
   baseUrl: string;
   token: string;
   timeoutMs: number;
+  /** Path prefix mounted by the worker (`/v1` by default, `/api` pre-2.5.0). */
+  apiPrefix: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+/** The worker serves the versioned API under /v1; /api is the frozen alias. */
+const DEFAULT_API_PREFIX = "/v1";
 
 /** Matches the worker's generated tokens: `qj_` + 32 bytes as lowercase hex. */
 const TOKEN_PATTERN = /^qj_[0-9a-f]{64}$/;
@@ -44,6 +48,7 @@ function configurationHelp(problems: string[]): string {
     ...problems.map((problem) => `- ${problem}`),
     "",
     "Set both QUERYJUDGE_BASE_URL and QUERYJUDGE_API_TOKEN in the MCP client environment.",
+    "Optional: set QUERYJUDGE_API_PREFIX to /api for servers older than 2.5.0 (default /v1).",
     "",
     "Claude Code (~/.claude.json):",
     example,
@@ -66,6 +71,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): McpConfig {
   const baseUrl = rawBaseUrl?.replace(/\/+$/, "");
   const token = env.QUERYJUDGE_API_TOKEN?.trim();
   const rawTimeout = env.QUERYJUDGE_TIMEOUT_MS;
+  const rawPrefix = env.QUERYJUDGE_API_PREFIX?.trim();
+  const apiPrefix =
+    rawPrefix === undefined || rawPrefix === "" ? DEFAULT_API_PREFIX : rawPrefix;
 
   const problems: string[] = [];
   if (!baseUrl) {
@@ -101,5 +109,5 @@ export function loadConfig(env: NodeJS.ProcessEnv): McpConfig {
     throw new Error(configurationHelp(problems));
   }
 
-  return { baseUrl: baseUrl!, token: token!, timeoutMs };
+  return { baseUrl: baseUrl!, token: token!, timeoutMs, apiPrefix };
 }

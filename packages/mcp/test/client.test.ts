@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiClient, ApiError } from "../src/client.js";
+import { createClient } from "@queryjudge/api-client";
+import { ApiError } from "../src/client.js";
 import { loadConfig } from "../src/config.js";
 import { toErrorResult } from "../src/result.js";
 
@@ -27,8 +28,8 @@ describe("ApiClient", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const client = new ApiClient({ ...baseConfig, baseUrl: "https://queryjudge.example.com///" });
-    const result = await client.request("GET", "/v1/projects", {
+    const client = createClient({ ...baseConfig, baseUrl: "https://queryjudge.example.com///" });
+    const result = await client.request("GET", "/projects", {
       query: {
         page: 2,
         active: true,
@@ -51,12 +52,12 @@ describe("ApiClient", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ imported: 1 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const client = new ApiClient(baseConfig);
+    const client = createClient(baseConfig);
     const body = {
       name: 'quote " backslash \\ newline \n emoji 😀',
       nested: { text: "中文" },
     };
-    await client.request("POST", "/v1/queries/import", { body });
+    await client.request("POST", "/queries/import", { body });
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.body).toBe(JSON.stringify(body));
@@ -67,22 +68,22 @@ describe("ApiClient", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const client = new ApiClient(baseConfig);
-    await client.request("GET", "/v1/projects");
+    const client = createClient(baseConfig);
+    await client.request("GET", "/projects");
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${baseConfig.token}`);
   });
 
   it("maps non-2xx responses to ApiError from the JSON error envelope or status fallback", async () => {
-    const client = new ApiClient(baseConfig);
+    const client = createClient(baseConfig);
 
     const issues = [{ path: ["name"], message: "Required" }];
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(jsonResponse({ error: "forbidden", issues }, 403)),
     );
-    const forbidden = await client.request("GET", "/v1/projects").catch((err: unknown) => err);
+    const forbidden = await client.request("GET", "/projects").catch((err: unknown) => err);
     expect(forbidden).toBeInstanceOf(ApiError);
     expect(forbidden).toMatchObject({ status: 403, code: "forbidden", issues });
 
@@ -90,7 +91,7 @@ describe("ApiClient", () => {
       "fetch",
       vi.fn().mockResolvedValue(new Response("upstream exploded", { status: 500 })),
     );
-    const fallback = await client.request("GET", "/v1/projects").catch((err: unknown) => err);
+    const fallback = await client.request("GET", "/projects").catch((err: unknown) => err);
     expect(fallback).toBeInstanceOf(ApiError);
     expect(fallback).toMatchObject({ status: 500, code: "http_500" });
   });
@@ -105,8 +106,8 @@ describe("ApiClient", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const client = new ApiClient(baseConfig);
-    const text = await client.requestText("GET", "/v1/exams/exam_1/labels.csv", {
+    const client = createClient(baseConfig);
+    const text = await client.requestText("GET", "/exams/exam_1/labels.csv", {
       query: { include: "all" },
     });
 
@@ -133,6 +134,7 @@ describe("loadConfig", () => {
       baseUrl: "https://queryjudge.example.com",
       token: validToken,
       timeoutMs: 10_000,
+      apiPrefix: "/v1",
     });
 
     for (const timeout of ["0", "-5", "1.5", "abc", ""]) {
@@ -151,7 +153,27 @@ describe("loadConfig", () => {
       baseUrl: "https://queryjudge.example.com",
       token: validToken,
       timeoutMs: 2500,
+      apiPrefix: "/v1",
     });
+
+    expect(
+      loadConfig({
+        ...valid,
+        QUERYJUDGE_API_PREFIX: "/api",
+      }),
+    ).toEqual({
+      baseUrl: "https://queryjudge.example.com",
+      token: validToken,
+      timeoutMs: 10_000,
+      apiPrefix: "/api",
+    });
+
+    expect(
+      loadConfig({
+        ...valid,
+        QUERYJUDGE_API_PREFIX: "",
+      }).apiPrefix,
+    ).toBe("/v1");
 
     try {
       loadConfig({});
@@ -162,6 +184,7 @@ describe("loadConfig", () => {
       expect(message).toContain("Cursor");
       expect(message).toContain("Codex");
       expect(message).toContain("<your-token>");
+      expect(message).toContain("QUERYJUDGE_API_PREFIX");
     }
   });
 
@@ -209,9 +232,9 @@ describe("transport error redaction", () => {
     );
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(failure));
 
-    const client = new ApiClient({ ...baseConfig, token });
+    const client = createClient({ ...baseConfig, token });
     const error = await client
-      .request("GET", "/v1/projects")
+      .request("GET", "/projects")
       .catch((err: unknown) => err);
     const result = toErrorResult(error);
 

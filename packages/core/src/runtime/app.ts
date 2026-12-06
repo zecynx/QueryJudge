@@ -59,10 +59,58 @@ function sanitizeError(err: unknown): unknown {
   };
 }
 
+/** Registers the API surface at prefix-relative paths. Shared by both mounts:
+ * `/v1` is the formal REST surface and `/api` a frozen compatibility alias,
+ * so the two prefixes always expose exactly the same routes. */
+function createApiApp(): Hono<AppEnv> {
+  const api = new Hono<AppEnv>();
+
+  api.get("/health", (c) => c.json({ ok: true }));
+
+  // Public: tells the frontend whether first-user setup is still open.
+  api.get("/setup/status", async (c) => {
+    const rows = await dbFor(c)
+      .select({ id: setupState.id })
+      .from(setupState)
+      .limit(1);
+    return c.json({ needsSetup: rows.length === 0 });
+  });
+
+  api.route("/auth", authRoutes);
+  api.route("/tokens", tokensRoutes);
+  // Public demo endpoints (status is world-readable; reset carries its own
+  // bearer-token guard). Inert unless DEMO_MODE=true.
+  api.route("/demo", demoRoutes);
+  api.route("/", membersRoutes);
+  api.route("/projects", projectsRoutes);
+  api.route("/projects/:id/queries", queriesRoutes);
+  api.route("/projects/:id/query-sets", querySetsRoutes);
+  api.route("/projects/:id/golden-tasks", goldenRoutes);
+  api.route("/search-source-templates", searchSourceTemplatesRoutes);
+  api.route("/projects/:id/search-sources", searchSourcesRoutes);
+  api.route("/projects/:id/llm-configs", llmConfigsRoutes);
+  api.route("/projects/:id/llm-calibrations", llmCalibrationsRoutes);
+  api.route("/", roundsRoutes);
+  api.route("/", qcRoutes);
+  api.route("/", routingReportRoutes);
+  api.route("/", metricsRoutes);
+  api.route("/", performanceRoutes);
+  api.route("/", resampleRoutes);
+  api.route("/", invalidationsRoutes);
+  api.route("/", tasksRoutes);
+  api.route("/", judgmentsRoutes);
+  api.route("/", examRoutes);
+  api.route("/", arbitrationRoutes);
+  api.route("/", auditRoutes);
+  api.route("/", exportRoutes);
+
+  return api;
+}
+
 /** Assembles the Hono app around an injected services builder. The platform
  * entry (src/index.ts) supplies the Cloudflare implementation; tests can
- * inject fakes. Route modules are mounted once here, preserving paths and
- * order. */
+ * inject fakes. The API app is mounted once here, preserving paths and order,
+ * and reused for both versioned prefixes. */
 export function createApp(
   buildServices: (
     bindings: Record<string, unknown>,
@@ -77,44 +125,9 @@ export function createApp(
     return c.json({ error: "internal_server_error" }, 500);
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
-
-  // Public: tells the frontend whether first-user setup is still open.
-  app.get("/api/setup/status", async (c) => {
-    const rows = await dbFor(c)
-      .select({ id: setupState.id })
-      .from(setupState)
-      .limit(1);
-    return c.json({ needsSetup: rows.length === 0 });
-  });
-
-  app.route("/api/auth", authRoutes);
-  app.route("/api/tokens", tokensRoutes);
-  // Public demo endpoints (status is world-readable; reset carries its own
-  // bearer-token guard). Inert unless DEMO_MODE=true.
-  app.route("/api/demo", demoRoutes);
-  app.route("/api", membersRoutes);
-  app.route("/api/projects", projectsRoutes);
-  app.route("/api/projects/:id/queries", queriesRoutes);
-  app.route("/api/projects/:id/query-sets", querySetsRoutes);
-  app.route("/api/projects/:id/golden-tasks", goldenRoutes);
-  app.route("/api/search-source-templates", searchSourceTemplatesRoutes);
-  app.route("/api/projects/:id/search-sources", searchSourcesRoutes);
-  app.route("/api/projects/:id/llm-configs", llmConfigsRoutes);
-  app.route("/api/projects/:id/llm-calibrations", llmCalibrationsRoutes);
-  app.route("/api", roundsRoutes);
-  app.route("/api", qcRoutes);
-  app.route("/api", routingReportRoutes);
-  app.route("/api", metricsRoutes);
-  app.route("/api", performanceRoutes);
-  app.route("/api", resampleRoutes);
-  app.route("/api", invalidationsRoutes);
-  app.route("/api", tasksRoutes);
-  app.route("/api", judgmentsRoutes);
-  app.route("/api", examRoutes);
-  app.route("/api", arbitrationRoutes);
-  app.route("/api", auditRoutes);
-  app.route("/api", exportRoutes);
+  const api = createApiApp();
+  app.route("/v1", api);
+  app.route("/api", api);
 
   return app;
 }

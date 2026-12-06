@@ -112,9 +112,14 @@ jobs:
       - run: pnpm -r --workspace-concurrency=1 test
       - run: pnpm --filter @queryjudge/core check:boundary
       - run: pnpm --filter @queryjudge/core check:boundary:test
+      - run: pnpm check:client-boundary
+      - run: pnpm check:client-boundary:test
       - run: pnpm --filter @queryjudge/core exec tsc --noEmit
       - run: pnpm --filter worker exec tsc --noEmit
       - run: pnpm --filter @queryjudge/server exec tsc --noEmit
+      - run: pnpm --filter @queryjudge/api-client build
+      - run: pnpm --filter @queryjudge/cli build
+      - run: pnpm --filter @queryjudge/mcp build
       - run: pnpm --filter worker exec wrangler d1 migrations list queryjudge --local
 
   build-web:
@@ -145,7 +150,26 @@ jobs:
           if-no-files-found: error
 
   docker:
+    needs: [preflight, test]
+    if: >-
+      always() && !cancelled() &&
+      (
+        !startsWith(github.ref, 'refs/tags/') ||
+        (
+          needs.preflight.result == 'success' &&
+          (
+            needs.preflight.outputs.mode == 'reuse' ||
+            (
+              needs.preflight.outputs.mode == 'local' &&
+              needs.test.result == 'success'
+            )
+          )
+        )
+      )
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -158,12 +182,70 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://localhost:3000/api/health && break; sleep 1; done
           # The loop masks a never-ready container; this final probe is fatal.
           curl -fsS http://localhost:3000/api/health
+          curl -fsS http://localhost:3000/v1/health
           curl -fsS http://localhost:3000/ | grep -q '<div id="app"></div>'
+      - name: Push image (tag only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          MINOR="${VERSION%.*}"
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in "$VERSION" "$MINOR" latest; do
+            docker tag queryjudge:ci "ghcr.io/${{ github.repository_owner }}/queryjudge:$tag"
+            docker push "ghcr.io/${{ github.repository_owner }}/queryjudge:$tag"
+          done
       - name: Show logs and clean up
         if: always()
         run: |
           docker logs queryjudge-ci || true
           docker rm -f queryjudge-ci || true
+
+  publish-npm:
+    if: >-
+      always() && !cancelled() &&
+      startsWith(github.ref, 'refs/tags/') &&
+      needs.preflight.result == 'success' &&
+      (
+        needs.preflight.outputs.mode == 'reuse' ||
+        (
+          needs.preflight.outputs.mode == 'local' &&
+          needs.test.result == 'success'
+        )
+      )
+    needs: [preflight, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @queryjudge/api-client build && pnpm --filter @queryjudge/cli build && pnpm --filter @queryjudge/mcp build
+      - name: Publish changed versions
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN is not configured; skipping npm publish."
+            exit 0
+          fi
+          publish_if_new() {
+            name="$1"
+            version=$(node -p "require('./$2/package.json').version")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "skip $name@$version (already published)"
+            else
+              pnpm --filter "$name" publish --access public --no-git-checks
+            fi
+          }
+          publish_if_new @queryjudge/api-client packages/api-client
+          publish_if_new @queryjudge/cli packages/cli
+          publish_if_new @queryjudge/mcp packages/mcp
 
   deploy:
     needs: [preflight, test, build-web]

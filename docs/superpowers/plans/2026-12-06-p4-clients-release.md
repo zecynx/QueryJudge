@@ -29,7 +29,7 @@
 ## Review Focus
 
 1. **旧服务端（2.3.0）**：`/v1` 未知路径可能返回 200 HTML，metrics 会忽略 `per_query`；客户端必须显式失败并提示，绝不静默比较空数据。→ 测试在 Task 3、10。
-2. **阈值边界**：`delta` 恰好等于 `-max_drop` 必须通过；浮点误差不能翻转 CI 结果。→ Task 10。
+2. **阈值边界**：回归判定为 `delta <= -max_drop - 1e-9`；`delta` 恰好等于 `-max_drop` 通过，`delta = -max_drop - 1e-9` 失败；浮点误差不能翻转 CI 结果。→ Task 10。
 3. **不可比数据**：未 `done`、跨项目、自比较必须拒绝，而不是产出无意义门禁。→ Task 10。
 4. **`/v1` 的 SPA 泄漏**：Node 已认证未知 `/v1` 路径不得返回 `index.html`。→ Task 1。
 5. **token 卫生**：配置文件 0600、`config show` 脱敏、错误信息不回显 token。→ Task 7。
@@ -373,6 +373,7 @@ performanceCsv(projectId: string, query?: { from?: string; to?: string; round_id
 projectArchive(projectId: string): Promise<Uint8Array>;
 ```
 - `createClient` 返回对象增加 `rounds`、`performance`、`exports`。
+- 三个 export 方法传 `timeoutMs: 300_000`（R12）：导出是流式大响应，10s 默认会中途 abort；其余方法用客户端默认超时。
 
 - [ ] **Step 1: 写失败测试（URL 与字节透传）**
 
@@ -404,7 +405,7 @@ Expected: `client.rounds`/`exports` 不存在。
 
 - [ ] **Step 3: 实现资源**
 
-每个方法只拼相对路径并转调 `request`/`requestBytes`；`metrics` 的 query 映射 `perQuery ? 1 : undefined`、`relevance_threshold`；`compare` 的 `k` 默认不传（服务端默认 10）；`labelsCsv` 用 `requestBytes("GET", `/projects/${encodeURIComponent(id)}/labels.csv`)`。
+每个方法只拼相对路径并转调 `request`/`requestBytes`；`metrics` 的 query 映射 `perQuery ? 1 : undefined`、`relevance_threshold`；`compare` 的 `k` 默认不传（服务端默认 10）；`labelsCsv` 用 `requestBytes("GET", `/projects/${encodeURIComponent(id)}/labels.csv`, { timeoutMs: 300_000 })`。三个 export 方法都传 `timeoutMs: 300_000`（R12）。
 
 - [ ] **Step 4: 确认 GREEN + 构建**
 
@@ -436,9 +437,10 @@ git commit -m "feat(api-client): add rounds, performance, and export resources"
 // client.querySets: list(projectId), get(projectId, setId), create(projectId, body),
 //                   preview(projectId, body), update(projectId, setId, body), delete(projectId, setId)
 // client.goldenTasks: list(projectId), create(projectId, body), update(projectId, taskId, body)
-// client.searchSources: list(projectId), test(projectId, body), templates(query?)
-// client.llmConfigs: list(projectId), test(projectId, body)
+// client.searchSources: list(projectId), test(projectId, sourceId, body), templates(query?)
+// client.llmConfigs: list(projectId), test(projectId, configId, body)
 ```
+- R13：`searchSources.test` / `llmConfigs.test` 的路径参数以真实 MCP 路由为准（`.../search-sources/:sourceId/test`、`.../llm-configs/:configId/test`），本 brief 下方示例中省略 id 的写法是错的。
 - `body`/`query` 一律 `unknown` 或具体 `Record<string, unknown>`，原样 JSON 透传；响应为 `unknown`（MCP 工具只透传 JSON，不消费字段）。
 
 - [ ] **Step 1: 写失败测试**
@@ -790,11 +792,11 @@ Run: `pnpm --filter @queryjudge/cli test -- export`
 
 - [ ] **Step 3: 实现**
 
-- `export metrics`：`--k` 只接受单个正整数（默认 10），请求 `k: [k]`、`perQuery: true`；JSON 原样；CSV 用 `csvCell` 等价实现（逗号/引号/换行加引号、公式前缀 `'`）；数值 `toFixed(3)`；末行 `OVERALL,,<overall>`。
+- `export metrics`：`--k` 只接受单个正整数（默认 10），请求 `k: [k]`、`perQuery: true`；JSON 原样；CSV 用 `csvCell` 等价实现（逗号/引号/换行加引号、公式前缀 `'`）；数值 `toFixed(3)`；末行 `OVERALL,,<overall>`。CSV 缺少 `per_query` 或请求的 k 时退出 3（R17）；JSON 不强制。
 - `export performance`：`--format csv` 用 `exports.performanceCsv` 字节透传；`json` 用 `performance.get`。
-- `export labels`：字节透传。
-- `export project`：字节透传，默认文件名 `export.tar.gz`。
-- `-o` 缺省：文本写 stdout；二进制（labels/project）必须给 `-o` 或 `-`，否则 `UsageError`。
+- `export labels`：字节透传；未给 `-o` 时写 `labels.csv`（R16）。
+- `export project`：字节透传；未给 `-o` 时写 `export.tar.gz`（R16）。
+- `-o` 缺省：文本写 stdout；二进制写默认文件名；`-o -` 写 stdout。文件写入用同目录临时文件 + rename，失败退出 2。
 
 - [ ] **Step 4: 确认 GREEN + 构建**
 
@@ -893,9 +895,9 @@ Expected: 命令未实现。
 
 - [ ] **Step 3: 实现**
 
-- `compareMetricSets`：delta 用 `current - baseline`；回归判定 `delta < -maxDrop - EPS`；单 query 判定 `delta < -maxQueryDrop - EPS`；缺失侧为 null 且不计入 regression；`shared_queries` 只数两侧都有值的 query。
+- `compareMetricSets`：delta 用 `current - baseline`；回归判定 `delta <= -maxDrop - EPS`；单 query 判定 `delta <= -maxQueryDrop - EPS`（恰好 `-maxDrop` / `-maxQueryDrop` 通过，再低一个 `EPS` 即失败）；缺失侧为 null 且不计入 regression；`shared_queries` 只数两侧都有值的 query。
 - `baseline save`：`rounds.get` → 必须 `done`；`rounds.metrics(id, { k, gain, weight, relevanceThreshold, perQuery: true })`；缺 `per_query` → `RuntimeError`；用响应实际值写快照（原子写，非 0600 不要求但默认 0644）；`-o -` 输出 JSON。
-- `compare`：`--baseline-round` 时读两轮 `get`（done、同项目、非自比较）再取两份 metrics；`--baseline file` 时校验 `format`、`project_id` 与当前轮一致、显式设置冲突；`--overall-only` 时请求不带 `perQuery` 且跳过单 query 门禁（与 `--max-query-drop` 同时出现 → `UsageError`）。
+- `compare`：`--baseline-round` 时读两轮 `get`（done、同项目、非自比较）再取两份 metrics；`--baseline file` 时校验 `format`、`project_id` 与当前轮一致、`round_id` 不同于当前轮、显式设置冲突；`--overall-only` 时请求不带 `perQuery` 且跳过单 query 门禁（与 `--max-query-drop` 同时出现 → `UsageError`）。
 - 输出 `--json` 为 `Comparison`；人类可读打印 `baseline → current`、delta、回归列表；退出 `pass ? 0 : 1`。
 
 - [ ] **Step 4: 确认 GREEN + 构建**
@@ -971,6 +973,7 @@ git commit -m "feat(mcp): migrate to api-client and relicense as MIT"
 **Files:**
 - Modify: `packages/web/src/api/client.ts`
 - Modify: `packages/web/src/pages/PerformancePage.vue:135`
+- Modify: `packages/web/vite.config.ts`
 - Test: `packages/web/src/api/client.test.ts` (create if absent)
 
 **Interfaces:**
@@ -1000,7 +1003,7 @@ const versioned =
   path === "/api" ? "/v1" : path.startsWith("/api/") ? `/v1/${path.slice("/api/".length)}` : path;
 ```
 
-`PerformancePage.vue` 的直接 `fetch` 改为 `/v1/projects/.../performance.csv`。
+`PerformancePage.vue` 的直接 `fetch` 改为 `/v1/projects/.../performance.csv`。`vite.config.ts` 的 `server.proxy` 同时转发 `/api` 与 `/v1`（同一个 `http://localhost:8787`），否则 `pnpm dev` 下 `/v1/*` 会落到 Vite 的 SPA。
 
 - [ ] **Step 4: 确认 GREEN**
 
