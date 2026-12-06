@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="qj-logo-title">
+  <title id="qj-logo-title">QueryJudge logo</title>
+  <!-- Concept: letter Q = magnifier lens (Query), tail = handle at 45°, check inside lens = judgment (Judge) -->
+
+  <!-- Q ring / magnifier lens: center (26,26), r=18, stroke 8 -->
+  <circle cx="26" cy="26" r="18" fill="none" stroke="#4F46E5" stroke-width="8"/>
+
+  <!-- Handle: 45° down-right from ring centerline edge (26+18/√2) to (50,50), round caps merge with ring -->
+  <line x1="38.7" y1="38.7" x2="50" y2="50" stroke="#4F46E5" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Check mark inside lens: emerald accent, secondary hierarchy -->
+  <polyline points="19,27 23.5,31.5 33,21" fill="none" stroke="#4ADE80" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
