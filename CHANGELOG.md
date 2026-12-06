@@ -4,6 +4,18 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.4.0] - 2026-12-06
+
+### Landing Page 重定位
+
+- 主标语改为“AI 驱动的搜索相关性评估”，以 Human-AI（HAI）协同评测机制为核心叙事
+- 重做首屏“协同判定台”概念视觉；新增搜索评测痛点、评测结果与多轮对比板块
+- 结果板块展示 NDCG@10 / Precision@10 / MRR、关键词级环比与轮次对比，示例数据明确标注
+- 质量控制与 AI 支持独立成板块；AI 分析报告以 `Coming soon` 标注
+- Landing 文案去除“定稿 / 升级 / 兜底”等内部术语；部署板块改为 SQLite / PostgreSQL / Cloudflare / Node 多环境表述
+- 页脚 CTA 按 Demo / 登录 / 初始化 / 控制台状态显示对应文案，页脚登录失败就地提示
+- 修复 grade-0 与辅助文字对比度；Lighthouse Accessibility / Best Practices / SEO 均为 100
+
 ## [2.3.0] - 2026-12-05
 
 - 新增 `packages/server`：Node 22 + `@hono/node-server` + better-sqlite3，进程内自带 API、队列执行器、调度器与静态资源服务
