@@ -28,6 +28,9 @@
 | LLM 评分员 | OpenAI 兼容 / Workers AI 多模型，human_llm / llm_panel 判定模式，按模型黄金题校准 |
 | 绩效·审计·导出 | 标注员/仲裁员/LLM 三视角绩效报表 + CSV，全动作审计日志，项目全量导出 |
 | 开放 API token | Bearer 认证继承用户角色，CI/脚本/MCP 的认证底座 |
+| 版本化 API | `/v1` 为正式接口；`/api` 保留为 2.4 及更早客户端的冻结别名，行为完全一致 |
+| 共享客户端 | `@queryjudge/api-client` 统一 CLI / MCP 的传输层与类型，零运行时依赖 |
+| 命令行客户端 | `@queryjudge/cli`（`qj`）：建轮/等待/导出/基线对比，回归时以非零退出码阻断 CI |
 
 ## 快速开始（Docker）
 
@@ -40,7 +43,7 @@ docker run -d --name queryjudge -p 3000:3000 \
   ghcr.io/<owner>/queryjudge:latest
 ```
 
-> **镜像尚未发布到 GHCR（P4 计划）**，现在请从源码本地构建：
+> 镜像随 `v*` tag 发布到 GHCR（见[发布（npm 包与镜像）](#发布npm-包与镜像)）；如果当前 commit 还没打过 tag，也可以从源码本地构建：
 >
 > ```bash
 > docker build -t queryjudge .
@@ -174,7 +177,62 @@ git tag v1.0.0 && git push origin v1.0.0
 
 Workers AI 走 wrangler.toml 的 `[ai]` 绑定，**生产部署即可用**；本地 `wrangler dev` 默认把 AI 绑定指向 remote（非交互环境需 `CLOUDFLARE_API_TOKEN`），`wrangler dev --local` 下 `env.AI` 不可用——`workers_ai` 配置的本地验证因此受限，`openai_compatible` 不受影响。
 
+## 发布（npm 包与镜像）
+
+本次发版 tag 为 `v2.5.0`；三个客户端包独立演进：
+
+| 包 | 版本 | 许可 | 说明 |
+| --- | --- | --- | --- |
+| `@queryjudge/api-client` | `0.1.0` | MIT | 零运行时依赖的类型化 HTTP 客户端（Node >= 20） |
+| `@queryjudge/cli` | `0.1.0` | MIT | 命令行 `qj`（Node >= 20） |
+| `@queryjudge/mcp` | `0.2.0` | MIT | stdio MCP server（Node >= 20） |
+
+推送 `v*` tag 会同时触发两组发布，均不需要额外手工顺序：
+
+- **npm**：按 api-client → cli → mcp 顺序构建并发布。已存在的版本打印 `skip … (already published)` 后继续，因此重跑同一个 tag 是幂等的；未配置 `NPM_TOKEN` 时整个 job 打印跳过说明，不让 tag 失败。
+- **GHCR**：构建并推送 `ghcr.io/<owner>/queryjudge:<version>`、`<major.minor>` 与 `latest`；非 tag 的 push / PR 只构建镜像并跑 `/v1/health` 与首页探针，不推送。
+- **Cloudflare 演示实例**：同一 tag 还会 `wrangler deploy --env demo`，只更新官方 Demo（详见上节 CI/CD）。
+
+发布使用 **`pnpm publish`**（不是 `npm publish`）：pnpm 会把 mcp 依赖的 `workspace:*` 改写成实际版本，`npm publish` 会原样发出无法安装的 `workspace:*`。本地可用 `pnpm --filter @queryjudge/cli publish --dry-run --access public --no-git-checks` 预检包内容。
+
+```bash
+# 本地构建与预检（可选）
+pnpm --filter @queryjudge/api-client build
+pnpm --filter @queryjudge/cli build
+pnpm --filter @queryjudge/mcp build
+pnpm check:client-boundary
+
+# 发版：打 tag 并推送（会触发 npm / GHCR / Demo 部署）
+git tag v2.5.0 && git push origin v2.5.0
+```
+
+> `NPM_TOKEN` 需要 npm 账号的 publish 权限；GHCR 使用仓库内置的 `GITHUB_TOKEN`（需 `packages: write`）。未配置 `NPM_TOKEN` 时 npm job 会打印跳过说明，测试、deploy 预检与非 tag 镜像构建不受影响。
+
 ## 接入指南
+
+### API 版本（`/v1` 与 `/api` 别名）
+
+从 2.5.0 起，应用的 REST 接口同时挂在两个前缀上：
+
+- `/v1`：**正式接口**。新代码、CLI、MCP 与 Web 都默认使用它；后续不兼容变更会通过新版本前缀提供。
+- `/api`：**冻结别名**。路径、响应形状、状态码、认证与错误语义与 `/v1` 完全一致，供 2.4 及更早的客户端继续使用；本版本不改变其任何可观察行为。
+
+两者由同一套 Hono 路由双挂载，不存在第二套实现。`/api/health` 与 `/v1/health` 都返回 `{"ok":true}`；匿名访问未知路径同样是 401，已认证的未知路径同样是 404，都不会落到 SPA。Node 自部署的 SPA 兜底同时排除这两个前缀。
+
+已发布的旧客户端（如 `@queryjudge/mcp@0.1.x`）继续走 `/api`，无需升级。反过来，**新客户端连接早于 2.5.0 的服务端**时需要显式回退：
+
+```bash
+# CLI：写到配置文件，或每次用 --api-prefix /api
+qj config set --base-url https://old.example.com --token "$QUERYJUDGE_API_TOKEN" --api-prefix /api
+
+# MCP：在客户端环境变量中设置
+QUERYJUDGE_API_PREFIX=/api npx -y @queryjudge/mcp
+
+# api-client：构造时传入
+createClient({ baseUrl, token, apiPrefix: "/api" });
+```
+
+服务端早于 2.5.0 且未回退时，Node 的 SPA 兜底可能对 `/v1/...` 返回 `index.html`；客户端会识别 2xx HTML 并报 `unexpected_html`，提示升级或设置 `QUERYJUDGE_API_PREFIX=/api`。
 
 ### 文件导入
 
@@ -268,14 +326,56 @@ curl -H "Authorization: Bearer <your-token>" https://<实例>/api/projects
 
 要让 Claude Code / Cursor / Codex 等 Agent 直接操作测评，见下节[开放 MCP](#开放-mcp)——同一套 Bearer token 即其认证底座。
 
+### CLI（`qj`）
+
+`@queryjudge/cli` 把“建轮 → 等待 → 导出 → 与基线对比”做成可进 CI 的确定性命令。安装（Node >= 20）后命令名为 `qj`：
+
+```bash
+npm install -g @queryjudge/cli
+# 或免安装运行：
+npx -y -p @queryjudge/cli qj --help
+```
+
+先建一个 API token（见上节），写入配置（优先级：命令行 > 环境变量 > 配置文件）：
+
+```bash
+qj config set --base-url https://queryjudge.example.com --token "$QUERYJUDGE_API_TOKEN"
+qj config show       # token 只显示末 4 位
+qj config path       # 配置文件路径（目录 0700、文件 0600）
+```
+
+配置也可完全走环境变量：`QUERYJUDGE_BASE_URL`、`QUERYJUDGE_API_TOKEN`、`QUERYJUDGE_API_PREFIX`（默认 `/v1`）、`QUERYJUDGE_TIMEOUT_MS`。命令一览：
+
+| 命令 | 作用 |
+| --- | --- |
+| `qj round create --project <id> --name <name> [--search-source <id>] [--query-set <id>] [--top-n <n>] [--judging <json>] [--start] [--wait]` | 建轮；`--start` 启动，`--wait` 等到 `done` |
+| `qj round start <round-id>` / `qj round wait <round-id>` | 分开启动与等待（CI 推荐显式两步） |
+| `qj export metrics <round-id> [--k 10] [--format json\|csv] [-o <file>]` | 导出指标（CSV 每 query 一行 + `OVERALL`） |
+| `qj export labels --project <id> [-o <file>]` | 导出 active 黄金标签 CSV（默认 `labels.csv`） |
+| `qj export performance --project <id> [--format json\|csv] [-o <file>]` | 导出绩效报表 |
+| `qj export project <project-id> [-o <file>]` | 导出项目 tar.gz（默认 `export.tar.gz`） |
+| `qj baseline save <round-id> -o <file>` | 把已 `done` 轮次的指标固化为 `queryjudge.baseline/v1` 快照 |
+| `qj compare <round-id> (--baseline-round <id> \| --baseline <file>) [--max-drop 0.02] [--max-query-drop <x>] [--overall-only] [--json]` | 与另一轮或快照比较；回归时退出 1 |
+
+CI 回归示例（基线快照可提交到仓库或作为上一个成功流水线的产物）：
+
+```bash
+ROUND=$(qj round create --project "$PROJECT" --name "ci-$GITHUB_SHA" \
+  --search-source "$SOURCE" --query-set "$SET" --start --wait --json \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).round_id')
+qj compare "$ROUND" --baseline ci-baseline.json --max-drop 0.02
+```
+
+退出码：`0` 通过；`1` 回归（仅 `compare`）；`2` 用法、配置、快照格式或前置条件错误（如轮次未 `done`、跨项目比较）；`3` API/网络/超时等运行时错误。完整命令说明与快照格式见 [packages/cli/README.md](packages/cli/README.md)。
+
 ### 开放 MCP
 
-`packages/mcp` 提供一个 stdio MCP server（npm 包 `@queryjudge/mcp`），把既有 REST API 包装成 **3 组 51 个工具**，供 Agent 直接操作测评、参与测评与分析数据。它不另写业务逻辑，也不绕过权限：请求统一带 API token，Worker 的角色检查、项目隔离、准入考试、黄金题混入与熔断逐条照常生效。
+`packages/mcp` 提供一个 stdio MCP server（npm 包 `@queryjudge/mcp`，**MIT 许可**，基于 `@queryjudge/api-client`），把既有 REST API 包装成 **3 组 51 个工具**，供 Agent 直接操作测评、参与测评与分析数据。它不另写业务逻辑，也不绕过权限：请求统一带 API token，Worker 的角色检查、项目隔离、准入考试、黄金题混入与熔断逐条照常生效。
 
 **三步接入**
 
 1. **建 token**：登录后点右上角用户区的钥匙图标（直达 `/settings/tokens`）→「创建 token」→ 复制明文（`qj_…`，只显示一次）。建议为 Agent 建**专用角色账号**并发 token，不要用 tenant_admin 的 token 跑日常任务。
-2. **配置 Agent**：只需两个环境变量——`QUERYJUDGE_BASE_URL`（实例根地址）与 `QUERYJUDGE_API_TOKEN`（上一步的明文）；可选 `QUERYJUDGE_TIMEOUT_MS`（每请求超时毫秒数，默认 `10000`，大文件导入/导出时调大）。三种客户端示例见下。
+2. **配置 Agent**：只需两个环境变量——`QUERYJUDGE_BASE_URL`（实例根地址）与 `QUERYJUDGE_API_TOKEN`（上一步的明文）；可选 `QUERYJUDGE_TIMEOUT_MS`（每请求超时毫秒数，默认 `10000`，大文件导入/导出时调大）。默认走正式接口 `/v1`；连接早于 2.5.0 的服务端时再加 `QUERYJUDGE_API_PREFIX=/api`。三种客户端示例见下。
 3. **对话驱动**：例如「列出我的项目」→「用 rater 身份参加准入考试并领一道题判分」→「拉第 3 轮的 NDCG@10 与分类明细」。工具描述写清了角色与前置条件，Agent 会自行按需调用考试、取题、提交与仲裁。
 
 **Claude Code**（CLI；也可在 `~/.claude.json` 的 `mcpServers` 下写等价的 `command` / `args` / `env`）：
@@ -448,21 +548,23 @@ LLM 评分员：把"每对必双人"升级为可配置的判定模式——LLM �
 
 ## 架构总览
 
-Monorepo 分层：`packages/core`（领域模型 + Hono 路由 + schema/迁移，平台无关）、`packages/worker`（Cloudflare 适配器与入口）、`packages/server`（Node 22 + SQLite 自部署运行时）、`packages/web`（Vue 3 SPA，构建产物由两个 runtime 静态托管）、`packages/mcp`（stdio MCP server）。同一套 core 领域逻辑、HTTP 路由与迁移可在 Cloudflare 与 Node 两种 runtime 上运行。
+Monorepo 分层：`packages/core`（领域模型 + Hono 路由 + schema/迁移，平台无关）、`packages/worker`（Cloudflare 适配器与入口）、`packages/server`（Node 22 + SQLite 自部署运行时）、`packages/web`（Vue 3 SPA，构建产物由两个 runtime 静态托管）、`packages/api-client`（CLI/MCP 共用的类型化 HTTP 客户端）、`packages/cli`（CI 命令行 `qj`）、`packages/mcp`（stdio MCP server）。同一套 core 领域逻辑、HTTP 路由与迁移可在 Cloudflare 与 Node 两种 runtime 上运行；客户端只依赖 REST `/v1`（`/api` 为冻结别名），不 import core/server/worker。
 
 ```
-packages/core    领域模型 + Hono API + Drizzle schema/迁移（不依赖 Cloudflare）
-packages/worker  Cloudflare 适配器：入口、D1 客户端、KV/Queues/AI 绑定
-packages/server  Node 22 运行时：better-sqlite3、进程内队列/调度器、静态托管
-packages/web     Vue 3 SPA，构建产物由 Cloudflare Worker 或 Node server 静态托管
-packages/mcp     包装 REST API 的 stdio MCP server
+packages/core        领域模型 + Hono API + Drizzle schema/迁移（不依赖 Cloudflare）
+packages/worker      Cloudflare 适配器：入口、D1 客户端、KV/Queues/AI 绑定
+packages/server      Node 22 运行时：better-sqlite3、进程内队列/调度器、静态托管
+packages/web         Vue 3 SPA，构建产物由 Cloudflare Worker 或 Node server 静态托管
+packages/api-client  MIT：零依赖类型化 HTTP 客户端（CLI/MCP 共用）
+packages/cli         MIT：命令行 qj（建轮/等待/导出/基线对比）
+packages/mcp         MIT：包装 REST API 的 stdio MCP server
 ```
 
 ```
 ┌────────────────────────── Cloudflare ──────────────────────────┐
 │                                                                │
 │  Workers (Hono，packages/core 领域/HTTP + worker 适配)         │
-│  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
+│  ├── /v1/*         正式 API（/api 为冻结别名）                 │
 │  └── ASSETS        托管 packages/web/dist（Vue 3 SPA）          │
 │       │                                                        │
 │  D1 (SQLite)  ←── Drizzle ORM，迁移在 packages/core/drizzle    │
@@ -477,7 +579,7 @@ packages/mcp     包装 REST API 的 stdio MCP server
 ┌──────────────────── Node 自部署（packages/server）────────────────────┐
 │                                                                │
 │  @hono/node-server（与 Worker 共用 packages/core 的 Hono 应用） │
-│  ├── /api/*        认证 / 项目 / 成员 / setup-status / health  │
+│  ├── /v1/*         正式 API（/api 为冻结别名）                 │
 │  └── STATIC_DIR    托管 packages/web/dist（Vue 3 SPA）          │
 │       │                                                        │
 │  SQLite (better-sqlite3 + WAL)                                  │
@@ -489,7 +591,7 @@ packages/mcp     包装 REST API 的 stdio MCP server
 └────────────────────────────────────────────────────────────────┘
 
 packages/web（Vue 3 + Vite + Element Plus + vue-i18n）
-  构建产物 → packages/web/dist → 由 Worker 或 Node server 静态托管，/api 走同源
+  构建产物 → packages/web/dist → 由 Worker 或 Node server 静态托管，/v1 走同源（/api 为别名）
 ```
 
 - 全栈同源部署：前端 `vite build` 产物由 Cloudflare Worker 的 `[assets]` 或 Node server 的 `STATIC_DIR` 托管，无独立静态站点；core 代码经 `@queryjudge/core` workspace 依赖打包进对应 runtime。
@@ -532,6 +634,11 @@ pnpm --filter @queryjudge/core check:boundary:test  # 边界门禁 fixture 测�
 pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
 pnpm --filter worker exec tsc --noEmit              # worker 类型检查
 pnpm --filter @queryjudge/server exec tsc --noEmit  # server 类型检查
+pnpm --filter @queryjudge/api-client build          # 客户端包：api-client
+pnpm --filter @queryjudge/cli build                 # 客户端包：qj（bin）
+pnpm --filter @queryjudge/mcp build                 # 客户端包：MCP server
+pnpm check:client-boundary                          # 客户端不得依赖 core/server/worker/web 或 @cloudflare/*
+pnpm e2e:mcp                                        # 真实 worker + MCP + CLI 全链路 smoke（先构建 web）
 pnpm --filter web build                             # 前端构建到 packages/web/dist
 pnpm --filter @queryjudge/server build              # Node 运行时构建到 packages/server/dist/server.mjs
 pnpm --filter @queryjudge/server dev                # Node 运行时开发模式（tsx watch）
@@ -550,7 +657,9 @@ packages/core      领域模型 + Hono API + Drizzle schema/迁移 + 普通 Node
 packages/worker    Cloudflare 适配器（入口/D1 客户端/绑定）、wrangler.toml、miniflare 小套件
 packages/server    Node 22 运行时（better-sqlite3/进程内队列/静态托管）+ esbuild 打包
 packages/web       Vue 3 SPA，构建产物输出到 packages/web/dist
-packages/mcp       stdio MCP server，包装 REST API
+packages/api-client MIT 类型化 HTTP 客户端，CLI/MCP 共用
+packages/cli       MIT 命令行 qj（CI 回归）
+packages/mcp       MIT stdio MCP server，包装 REST API
 docs/              设计文档与各里程碑实施计划
 Dockerfile         多阶段构建：前端 + server 打包 → 精简运行时镜像
 .github/workflows/ CI（test + build-web + docker + tag 触发的 deploy）

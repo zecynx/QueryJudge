@@ -4,7 +4,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) stdio server for [Qu
 
 It exposes the QueryJudge REST API as **51 tools in three groups**, so an agent can operate evaluations (projects, query sets, rounds, search sources, LLM judges), take part in evaluation work (rater exams, tasks, blind arbitration), and analyze results (metrics, comparisons, QC, performance, audit logs).
 
-- Node.js **>= 20**.
+- Node.js **>= 20**. MIT licensed.
 - Pure HTTP client built on `@queryjudge/api-client`: no database access, no business logic re-implemented, no data persisted. The token is read from the environment at startup.
 - One tool per API endpoint. Role checks, tenant isolation, admission exams, golden-task mixing, and circuit breakers all remain enforced by the Worker; this package only forwards the 401/403 and other error codes.
 - Tool results larger than 256 KB are truncated at a UTF-8 boundary and marked `truncated: true`.
@@ -212,7 +212,7 @@ The stdio connection stays alive, and later calls are unaffected.
 ```bash
 pnpm --filter @queryjudge/mcp build
 pnpm --filter @queryjudge/mcp test
-node scripts/e2e-mcp.mjs   # end-to-end smoke: real worker dev + stdio client (from repo root)
+node scripts/e2e-mcp.mjs   # end-to-end smoke: real worker dev + stdio client + CLI baseline gate (from repo root)
 ```
 
 ## License

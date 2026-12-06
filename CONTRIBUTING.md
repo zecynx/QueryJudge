@@ -14,7 +14,9 @@
 - `packages/worker`：Cloudflare 适配器与入口（D1/KV/Queues/AI）
 - `packages/server`：Node 22 + better-sqlite3 + 进程内队列/调度器的自部署运行时
 - `packages/web`：Vue 3 SPA，构建产物由两个 runtime 静态托管
-- `packages/mcp`：包装 REST API 的 stdio MCP server
+- `packages/api-client`：MIT，零运行时依赖的类型化 HTTP 客户端（CLI/MCP 共用）
+- `packages/cli`：MIT，命令行 `qj`（建轮/等待/导出/基线对比）
+- `packages/mcp`：MIT，包装 REST API 的 stdio MCP server
 
 Cloudflare 本地开发：
 
@@ -51,13 +53,25 @@ pnpm --filter @queryjudge/server dev    # http://localhost:3000
   pnpm --filter @queryjudge/core exec tsc --noEmit    # core 类型检查
   pnpm --filter worker exec tsc --noEmit              # worker 类型检查
   pnpm --filter @queryjudge/server exec tsc --noEmit  # server 类型检查
+  pnpm --filter @queryjudge/api-client build          # 客户端包构建
+  pnpm --filter @queryjudge/cli build                 # CLI 构建（bin 加可执行位）
+  pnpm --filter @queryjudge/mcp build                 # MCP 构建
+  pnpm check:client-boundary                          # 客户端边界门禁
+  pnpm check:client-boundary:test                     # 边界门禁 fixture 测试
   pnpm --filter worker exec wrangler d1 migrations list queryjudge --local  # 本地迁移清单校验
   pnpm --filter web build                             # 前端构建
   pnpm --filter @queryjudge/server build              # Node 运行时构建
   ```
 
+  改动客户端包时，`pnpm -r test` 已包含 api-client / cli / mcp 的单元测试（cli/mcp 的 test 脚本会先构建 api-client）。跨真实 worker 的 MCP + CLI 全链路 smoke 单独运行（需要先构建 `packages/web/dist`，不纳入 `pnpm -r test`）：
+
+  ```bash
+  pnpm --filter web build
+  pnpm e2e:mcp
+  ```
+
 - 本项目按 TDD 开发：新功能/修复先写失败测试，再实现到通过。领域/路由测试在 `packages/core` 以普通 Node vitest 运行，直接应用 `packages/core/drizzle/` 的真实迁移，测试数据经 fixture 隔离；`packages/worker` 只保留入口与 Cloudflare 适配器的 miniflare 小套件；`packages/server` 覆盖 SQLite/队列/调度器/HTTP 静态托管与 bootstrap 测试。
-- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，单独执行 `pnpm --filter web build`，并用 `docker` job 构建镜像、启动容器验证 `/api/health` 与首页；`v*` tag 用于发版、自动更新本仓库的 Cloudflare 演示实例（`wrangler deploy --env demo`），它优先复用该 commit 在 `main` 上成功 CI run 的 `web-dist` 产物，找不到时（tag 打在未推 `main` 的提交上）自动在 tag 上补跑同一套检查，因此直接推 tag 即可发版。
+- CI（`.github/workflows/ci.yml`）对每个 push / PR 运行上述测试、边界门禁、类型检查与本地迁移清单校验，单独执行 `pnpm --filter web build`，并用 `docker` job 构建镜像、启动容器验证 `/api/health`、`/v1/health` 与首页；`v*` tag 用于发版：自动更新本仓库的 Cloudflare 演示实例（`wrangler deploy --env demo`）、发布三个 npm 包并推送 GHCR 镜像。部署优先复用该 commit 在 `main` 上成功 CI run 的 `web-dist` 产物，找不到时（tag 打在未推 `main` 的提交上）自动在 tag 上补跑同一套检查，因此直接推 tag 即可发版。
 
 Docker 镜像：
 
@@ -112,6 +126,25 @@ curl -fsS http://localhost:3100/ | grep -q '<div id="app">'
 pnpm --filter @queryjudge/core check:boundary
 pnpm --filter @queryjudge/core check:boundary:test
 ```
+
+## 客户端包与发布
+
+`packages/api-client`、`packages/cli`、`packages/mcp` 是独立发布的 MIT 包，只能通过 REST `/v1`（`/api` 为冻结别名）访问服务端：
+
+- 不得 import `@queryjudge/core`、`@queryjudge/server`、`@queryjudge/worker`、`@queryjudge/web` 或 `@cloudflare/*`，也不得把它们写进依赖。`pnpm check:client-boundary` 扫描源码与 `package.json`，`pnpm check:client-boundary:test` 覆盖负向 fixture；改动客户端后必须跑。
+- api-client 保持零运行时依赖，只用全局 `fetch` / `AbortSignal.timeout`；三个包的 `engines.node` 都是 `>=20`，仓库与 CI 仍用 Node 22。
+- 包版本独立于仓库 tag：当前为 api-client `0.1.0`、cli `0.1.0`、mcp `0.2.0`。发布已存在的版本会被跳过，不会覆盖。
+
+发布由推送 `v*` tag 触发（CI 的 `publish-npm` job + GHCR 推送）。本地预检用 `--dry-run`：
+
+```bash
+pnpm --filter @queryjudge/api-client build
+pnpm --filter @queryjudge/cli build
+pnpm --filter @queryjudge/mcp build
+pnpm --filter @queryjudge/mcp publish --dry-run --access public --no-git-checks
+```
+
+**必须用 `pnpm publish`，不要用 `npm publish`**：pnpm 会把 mcp 依赖里的 `workspace:*` 改写成实际发布版本；`npm publish` 会原样发出 `workspace:*`，安装方无法解析。发布顺序为 api-client → cli → mcp；重跑同一个 tag 是幂等的，`NPM_TOKEN` 未配置时 job 打印跳过说明而不是失败。GHCR 镜像由同一 tag 推送（`<version>`、`<major.minor>`、`latest`）。
 
 ## 提交规范
 

@@ -15,7 +15,10 @@
  *      my_assignments;
  *   5. analysis chain (admin token): list_projects → list_rounds →
  *      get_round_metrics (asserts the `overall` block);
- *   6. always kill the worker/MCP children.
+ *   6. finish the round (a second qualified judge), then CLI smoke:
+ *      config set → export metrics → baseline save → compare (pass) →
+ *      tamper the snapshot upward → compare (expect exit 1);
+ *   7. always kill the worker/MCP children and remove temp config dirs.
  *
  * SDK resolution: `@modelcontextprotocol/sdk` is a dependency of packages/mcp,
  * so this script resolves its client via createRequire() anchored at
@@ -26,7 +29,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -117,6 +120,27 @@ function runSync(label, command, args) {
   if (result.status !== 0) {
     throw new Error(
       `${label} failed (exit ${result.status ?? "signal"}):\n` +
+        `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim(),
+    );
+  }
+  return result;
+}
+
+/**
+ * Runs the built `qj` bin with an isolated HOME/XDG config and without any
+ * inherited QUERYJUDGE_* variables, so the config file is the only source.
+ * Asserts the expected exit code (0 by default; 1 for a CI regression).
+ */
+function runCli(label, args, env, expectedStatus = 0) {
+  const result = spawnSync(process.execPath, args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.status !== expectedStatus) {
+    throw new Error(
+      `${label} exited ${result.status ?? "signal"} (expected ${expectedStatus}):\n` +
         `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim(),
     );
   }
@@ -335,6 +359,17 @@ const PRODUCTS = QUERIES.flatMap((query, qi) => [
   },
 ]);
 
+/**
+ * Deterministic grade for a pair task. Rank 1 gets 2 and rank 2 gets 3, so a
+ * replay of the same recall list is not in ideal order and NDCG@10 is strictly
+ * below 1 — the CLI tampered-snapshot check needs a round with headroom to
+ * regress. Golden tasks use a placeholder rank of 1; their grade is irrelevant
+ * to pairs and both grades avoid the low-grade reason requirement.
+ */
+function gradeForTask(task) {
+  return task?.pair?.rank === 2 ? 3 : 2;
+}
+
 function toCsv(rows) {
   const escape = (cell) => {
     const value = String(cell);
@@ -367,12 +402,13 @@ const RESULTS_CSV = toCsv([
 let worker = null;
 let workerPort = null;
 let baseUrl = null;
+let cliHome = null;
 const mcpConnections = [];
 let success = false;
 
 try {
   // Step 1 — local D1 migrations + real wrangler dev.
-  step("step 1/6: local D1 migrations + wrangler dev");
+  step("step 1/7: local D1 migrations + wrangler dev");
   runSync("wrangler d1 migrations apply", "pnpm", [
     "--filter",
     "worker",
@@ -445,7 +481,7 @@ try {
   log("worker healthy (GET /api/health → 200)");
 
   // Step 2 — REST fixtures.
-  step("step 2/6: REST fixtures");
+  step("step 2/7: REST fixtures");
   const admin = new Rest(baseUrl);
   const runId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const adminEmail = `e2e-admin-${runId}@e2e.local`;
@@ -568,7 +604,7 @@ try {
   log(`admin token created: ${adminTokenResponse.prefix}…`);
 
   // Step 3 — build MCP and connect two stdio clients.
-  step("step 3/6: build api-client + MCP, connect stdio clients");
+  step("step 3/7: build api-client + MCP, connect stdio clients");
   runSync("pnpm --filter @queryjudge/api-client build", "pnpm", [
     "--filter",
     "@queryjudge/api-client",
@@ -588,7 +624,7 @@ try {
   log("both stdio MCP clients connected");
 
   // Step 4 — participation chain (rater token).
-  step("step 4/6: participation chain");
+  step("step 4/7: participation chain");
   const examStart = await callTool(raterMcp.client, "start_exam", {
     project_id: project.id,
   });
@@ -644,11 +680,14 @@ try {
   const taskAssignmentId = nextTask.task.assignment_id;
   log(`next_task → assignment=${taskAssignmentId}`);
 
+  const firstTaskGrade = gradeForTask(nextTask.task);
   const submittedTask = await callTool(raterMcp.client, "submit_task", {
     assignment_id: taskAssignmentId,
-    grade: 3,
+    grade: firstTaskGrade,
   });
-  log(`submit_task → ${submittedTask?.result ?? JSON.stringify(submittedTask)}`);
+  log(
+    `submit_task → ${submittedTask?.result ?? JSON.stringify(submittedTask)} (grade=${firstTaskGrade})`,
+  );
 
   const myAssignments = await callTool(raterMcp.client, "my_assignments", {
     project_id: project.id,
@@ -667,7 +706,7 @@ try {
   );
 
   // Step 5 — analysis chain (admin token).
-  step("step 5/6: analysis chain");
+  step("step 5/7: analysis chain");
   const projects = await callTool(adminMcp.client, "list_projects");
   assert(
     Array.isArray(projects?.projects) &&
@@ -700,9 +739,192 @@ try {
   );
   log(`graded_pairs=${metrics.graded_pairs} total_pairs=${metrics.total_pairs}`);
 
-  // Step 6 happens in the finally block.
+  // Step 6 — finish the round for baseline/compare, then CLI smoke.
+  step("step 6/7: finish round + CLI baseline smoke");
+
+  // baseline save/compare require status=done. The rater already holds one
+  // vote; have the admin pass the same exam and fill the remaining pair slots,
+  // submitting a deterministic grade per (query, rank).
+  async function drainTasks(client, label) {
+    let submitted = 0;
+    for (let i = 0; i < 40; i++) {
+      const next = await callTool(client, "next_task", { project_id: project.id });
+      if (!next?.task) {
+        if (next?.qualification) {
+          log(`${label} stopped: qualification=${next.qualification}`);
+        }
+        break;
+      }
+      const grade = gradeForTask(next.task);
+      await callTool(client, "submit_task", {
+        assignment_id: next.task.assignment_id,
+        grade,
+      });
+      submitted += 1;
+      log(
+        `${label} judged "${next.task.query?.text}" rank=${next.task.pair?.rank} grade=${grade}`,
+      );
+    }
+    return submitted;
+  }
+
+  const raterSubmitted = await drainTasks(raterMcp.client, "rater");
+  log(`rater finished ${raterSubmitted} more task(s)`);
+
+  const adminExamStart = await callTool(adminMcp.client, "start_exam", {
+    project_id: project.id,
+  });
+  const adminExamTotal = adminExamStart?.exam?.total;
+  assert(
+    adminExamTotal === QUERIES.length,
+    `expected admin exam size ${QUERIES.length}, got ${JSON.stringify(adminExamStart)}`,
+  );
+
+  let adminExamResult = null;
+  for (let i = 0; i < adminExamTotal + 3; i++) {
+    const next = await callTool(adminMcp.client, "next_exam_question", {
+      project_id: project.id,
+    });
+    if (next.question === null) {
+      adminExamResult = next.result;
+      break;
+    }
+    const queryText = next.question?.query?.text;
+    const grade = gradesByQuery.get(queryText);
+    assert(
+      grade !== undefined,
+      `no known golden grade for admin exam question: ${JSON.stringify(next.question)}`,
+    );
+    await callTool(adminMcp.client, "submit_exam_answer", {
+      assignment_id: next.question.assignment_id,
+      grade,
+    });
+  }
+  assert(
+    adminExamResult?.passed === true,
+    `expected admin exam to pass, got ${JSON.stringify(adminExamResult)}`,
+  );
+  log(`admin exam passed: ${adminExamResult.correct}/${adminExamResult.total}`);
+
+  const adminSubmitted = await drainTasks(adminMcp.client, "admin");
+  log(`admin finished ${adminSubmitted} task(s)`);
+
+  let finishedRound = null;
+  const finishDeadline = Date.now() + 20_000;
+  while (Date.now() < finishDeadline) {
+    finishedRound = await admin.request("GET", `/api/rounds/${roundId}`);
+    if (finishedRound?.status === "done") break;
+    await sleep(250);
+  }
+  assert(
+    finishedRound?.status === "done",
+    `round ${roundId} did not reach done after completions (status ${finishedRound?.status})`,
+  );
+  log(`round ${roundId} is done`);
+
+  // CLI smoke: config -> export metrics -> baseline save -> compare (pass) ->
+  // tampered compare (fail).
+  runSync("pnpm --filter @queryjudge/cli build", "pnpm", [
+    "--filter",
+    "@queryjudge/cli",
+    "build",
+  ]);
+  log("CLI built");
+
+  cliHome = mkdtempSync(join(tmpdir(), "qj-cli-home-"));
+  const cliEnv = childEnv({
+    CI: "1",
+    HOME: cliHome,
+    XDG_CONFIG_HOME: join(cliHome, ".config"),
+  });
+  // The developer shell may export QUERYJUDGE_*; the smoke test must prove the
+  // config file works on its own.
+  for (const key of Object.keys(cliEnv)) {
+    if (key.startsWith("QUERYJUDGE_")) delete cliEnv[key];
+  }
+
+  const cli = join(ROOT, "packages", "cli", "dist", "index.js");
+  const baselineFile = join(cliHome, "baseline.json");
+  const tamperedFile = join(cliHome, "baseline-tampered.json");
+
+  runCli(
+    "qj config set",
+    [cli, "config", "set", "--base-url", baseUrl, "--token", adminToken, "--api-prefix", "/v1"],
+    cliEnv,
+  );
+  log("qj config set wrote an isolated config file");
+
+  const metricsExport = runCli(
+    "qj export metrics",
+    [cli, "export", "metrics", roundId, "--json"],
+    cliEnv,
+  );
+  const cliMetrics = JSON.parse(metricsExport.stdout);
+  assert(
+    cliMetrics.round_id === roundId,
+    `qj export metrics round_id mismatch: ${cliMetrics.round_id}`,
+  );
+  assert(
+    typeof cliMetrics.overall?.ndcg?.["10"] === "number",
+    `qj export metrics has no overall NDCG@10: ${metricsExport.stdout.slice(0, 500)}`,
+  );
+  log(`qj export metrics → overall NDCG@10 ${cliMetrics.overall.ndcg["10"]}`);
+
+  runCli(
+    "qj baseline save",
+    [cli, "baseline", "save", roundId, "-o", baselineFile],
+    cliEnv,
+  );
+  const baseline = JSON.parse(readFileSync(baselineFile, "utf8"));
+  assert(
+    baseline.format === "queryjudge.baseline/v1",
+    `baseline format mismatch: ${baseline.format}`,
+  );
+  assert(baseline.round_id === roundId, `baseline round_id mismatch: ${baseline.round_id}`);
+  assert(
+    baseline.round_status === "done",
+    `baseline round_status mismatch: ${baseline.round_status}`,
+  );
+  assert(
+    typeof baseline.overall_ndcg_at_k === "number" &&
+      baseline.overall_ndcg_at_k < 1,
+    `expected a baseline below 1.0 to leave regression headroom, got ${baseline.overall_ndcg_at_k}`,
+  );
+  log(
+    `qj baseline save → ${baseline.per_query.length} query row(s), overall ${baseline.overall_ndcg_at_k}`,
+  );
+
+  const passResult = runCli(
+    "qj compare (pass)",
+    [cli, "compare", roundId, "--baseline", baselineFile],
+    cliEnv,
+  );
+  assert(
+    passResult.stdout.includes("conclusion: pass"),
+    `qj compare against the untampered baseline did not pass:\n${passResult.stdout}`,
+  );
+  log("qj compare → pass (exit 0)");
+
+  // Raise the snapshot's overall NDCG to 1.0: the current round now looks like
+  // a >max-drop regression and compare must exit 1.
+  writeFileSync(
+    tamperedFile,
+    `${JSON.stringify({ ...baseline, overall_ndcg_at_k: 1 }, null, 2)}\n`,
+  );
+  const failResult = runCli(
+    "qj compare (tampered)",
+    [cli, "compare", roundId, "--baseline", tamperedFile],
+    cliEnv,
+    1,
+  );
+  assert(
+    failResult.stdout.includes("conclusion: fail"),
+    `qj compare against the tampered baseline did not fail:\n${failResult.stdout}`,
+  );
+  log("qj compare → fail (exit 1) on the tampered snapshot");
+
   success = true;
-  log("PASS — participation and analysis chains verified end-to-end");
+  log("PASS — participation, analysis, and CLI baseline chains verified end-to-end");
 } catch (error) {
   console.error(`\n[e2e:mcp] FAILED at ${currentStep}`);
   console.error(
@@ -718,7 +940,7 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  step("step 6/6: cleanup");
+  step("step 7/7: cleanup");
   for (const connection of mcpConnections) {
     try {
       await connection.client.close();
@@ -733,6 +955,12 @@ try {
   }
   await killTree(worker);
   log("worker and MCP children terminated");
+
+  // Always remove the CLI config dir: it contains the admin token.
+  if (cliHome !== null) {
+    rmSync(cliHome, { recursive: true, force: true });
+    log(`removed isolated CLI home ${cliHome}`);
+  }
 
   if (success) {
     rmSync(PERSIST_DIR, { recursive: true, force: true });
