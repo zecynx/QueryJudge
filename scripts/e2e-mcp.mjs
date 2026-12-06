@@ -845,6 +845,7 @@ try {
 
   const cli = join(ROOT, "packages", "cli", "dist", "index.js");
   const baselineFile = join(cliHome, "baseline.json");
+  const externalBaselineFile = join(cliHome, "baseline-external.json");
   const tamperedFile = join(cliHome, "baseline-tampered.json");
 
   runCli(
@@ -904,9 +905,18 @@ try {
     `qj baseline save → ${baseline.per_query.length} query row(s), overall ${baseline.overall_ndcg_at_k}`,
   );
 
+  // A round cannot be compared with a snapshot of itself. Simulate a baseline
+  // captured elsewhere by copying the snapshot under a distinct round id; the
+  // metrics stay identical, so the comparison must pass.
+  const externalBaseline = { ...baseline, round_id: "e2e-external-baseline" };
+  writeFileSync(
+    externalBaselineFile,
+    `${JSON.stringify(externalBaseline, null, 2)}\n`,
+  );
+
   const passResult = runCli(
     "qj compare (pass)",
-    [cli, "compare", roundId, "--baseline", baselineFile],
+    [cli, "compare", roundId, "--baseline", externalBaselineFile],
     cliEnv,
   );
   assert(
@@ -919,7 +929,7 @@ try {
   // a >max-drop regression and compare must exit 1.
   writeFileSync(
     tamperedFile,
-    `${JSON.stringify({ ...baseline, overall_ndcg_at_k: 1 }, null, 2)}\n`,
+    `${JSON.stringify({ ...externalBaseline, overall_ndcg_at_k: 1 }, null, 2)}\n`,
   );
   const failResult = runCli(
     "qj compare (tampered)",

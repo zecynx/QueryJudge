@@ -173,6 +173,11 @@ async function compareWithFile(
       `快照项目 ${snapshot.project_id} 与当前轮 ${currentId} 的项目不一致。`,
     );
   }
+  if (snapshot.round_id === currentId) {
+    throw new UsageError(
+      `快照来自当前轮 ${currentId} 自身，不能与自身比较；请使用其他轮次保存的基线快照。`,
+    );
+  }
 
   const settings = resolveSnapshotSettings(snapshot, options.flags);
   const requestOptions = buildMetricsOptions(

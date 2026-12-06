@@ -29,7 +29,7 @@
 ## Review Focus
 
 1. **旧服务端（2.3.0）**：`/v1` 未知路径可能返回 200 HTML，metrics 会忽略 `per_query`；客户端必须显式失败并提示，绝不静默比较空数据。→ 测试在 Task 3、10。
-2. **阈值边界**：`delta` 恰好等于 `-max_drop` 必须通过；浮点误差不能翻转 CI 结果。→ Task 10。
+2. **阈值边界**：回归判定为 `delta <= -max_drop - 1e-9`；`delta` 恰好等于 `-max_drop` 通过，`delta = -max_drop - 1e-9` 失败；浮点误差不能翻转 CI 结果。→ Task 10。
 3. **不可比数据**：未 `done`、跨项目、自比较必须拒绝，而不是产出无意义门禁。→ Task 10。
 4. **`/v1` 的 SPA 泄漏**：Node 已认证未知 `/v1` 路径不得返回 `index.html`。→ Task 1。
 5. **token 卫生**：配置文件 0600、`config show` 脱敏、错误信息不回显 token。→ Task 7。
@@ -895,9 +895,9 @@ Expected: 命令未实现。
 
 - [ ] **Step 3: 实现**
 
-- `compareMetricSets`：delta 用 `current - baseline`；回归判定 `delta < -maxDrop - EPS`；单 query 判定 `delta < -maxQueryDrop - EPS`；缺失侧为 null 且不计入 regression；`shared_queries` 只数两侧都有值的 query。
+- `compareMetricSets`：delta 用 `current - baseline`；回归判定 `delta <= -maxDrop - EPS`；单 query 判定 `delta <= -maxQueryDrop - EPS`（恰好 `-maxDrop` / `-maxQueryDrop` 通过，再低一个 `EPS` 即失败）；缺失侧为 null 且不计入 regression；`shared_queries` 只数两侧都有值的 query。
 - `baseline save`：`rounds.get` → 必须 `done`；`rounds.metrics(id, { k, gain, weight, relevanceThreshold, perQuery: true })`；缺 `per_query` → `RuntimeError`；用响应实际值写快照（原子写，非 0600 不要求但默认 0644）；`-o -` 输出 JSON。
-- `compare`：`--baseline-round` 时读两轮 `get`（done、同项目、非自比较）再取两份 metrics；`--baseline file` 时校验 `format`、`project_id` 与当前轮一致、显式设置冲突；`--overall-only` 时请求不带 `perQuery` 且跳过单 query 门禁（与 `--max-query-drop` 同时出现 → `UsageError`）。
+- `compare`：`--baseline-round` 时读两轮 `get`（done、同项目、非自比较）再取两份 metrics；`--baseline file` 时校验 `format`、`project_id` 与当前轮一致、`round_id` 不同于当前轮、显式设置冲突；`--overall-only` 时请求不带 `perQuery` 且跳过单 query 门禁（与 `--max-query-drop` 同时出现 → `UsageError`）。
 - 输出 `--json` 为 `Comparison`；人类可读打印 `baseline → current`、delta、回归列表；退出 `pass ? 0 : 1`。
 
 - [ ] **Step 4: 确认 GREEN + 构建**

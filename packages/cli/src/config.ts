@@ -91,8 +91,12 @@ function pick(
   file: string | undefined,
 ): string | undefined {
   for (const value of [flag, env, file]) {
-    if (value !== undefined) {
-      return value.trim();
+    if (value === undefined) {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (trimmed !== "") {
+      return trimmed;
     }
   }
   return undefined;
@@ -153,7 +157,7 @@ export function resolveConfig(input: {
       input.flags.apiPrefix,
       input.env.QUERYJUDGE_API_PREFIX,
       file.apiPrefix,
-    ) || DEFAULT_API_PREFIX;
+    ) ?? DEFAULT_API_PREFIX;
 
   // `--timeout` is the whole-command budget. Per-request timeouts come only
   // from QUERYJUDGE_TIMEOUT_MS or the default.
@@ -197,21 +201,24 @@ export function writeConfig(
 
   const directory = dirname(configPath);
   const directoryExisted = existsSync(directory);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  if (!directoryExisted) {
-    // mkdir mode is filtered by the umask; enforce the intended 0700.
-    chmodSync(directory, 0o700);
-  }
-
   const temporary = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (!directoryExisted) {
+      // mkdir mode is filtered by the umask; enforce the intended 0700.
+      chmodSync(directory, 0o700);
+    }
     writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, {
       mode: 0o600,
     });
     chmodSync(temporary, 0o600);
     renameSync(temporary, configPath);
   } catch (error) {
-    rmSync(temporary, { force: true });
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Cleanup is best-effort; the write failure is the real error.
+    }
     throw new ConfigError(`无法写入配置文件: ${configPath}`, { cause: error });
   }
 }

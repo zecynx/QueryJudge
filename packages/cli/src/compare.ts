@@ -97,10 +97,10 @@ export interface CompareMetadata {
 /**
  * Compares two metric sets.
  *
- * A drop is only a regression when it is strictly larger than the threshold;
- * the exact boundary passes. The epsilon makes floating-point arithmetic at
- * the boundary deterministic. A query present on only one side is treated as
- * missing, not as a regression.
+ * A drop is only a regression when it reaches `-threshold - EPSILON`; the
+ * exact threshold and any delta within the epsilon tolerance pass. The epsilon
+ * makes floating-point arithmetic at the boundary deterministic. A query
+ * present on only one side is treated as missing, not as a regression.
  */
 export function compareMetricSets(
   baseline: MetricSet,
@@ -125,7 +125,7 @@ export function compareMetricSets(
       continue;
     }
     const delta = curr.ndcgAtK - base.ndcgAtK;
-    if (delta < -thresholds.maxQueryDrop - EPSILON) {
+    if (delta <= -thresholds.maxQueryDrop - EPSILON) {
       regressions.push({
         query_id: queryId,
         query_text: base.queryText,
@@ -137,7 +137,7 @@ export function compareMetricSets(
   }
 
   const overallPass =
-    overallDelta !== null && !(overallDelta < -thresholds.maxDrop - EPSILON);
+    overallDelta !== null && !(overallDelta <= -thresholds.maxDrop - EPSILON);
 
   return {
     format: COMPARISON_FORMAT,

@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +13,7 @@ import {
   resolveConfig,
   writeConfig,
 } from "../src/config";
-import { UsageError } from "../src/errors";
+import { ConfigError, UsageError } from "../src/errors";
 
 describe("resolveConfig", () => {
   it("prefers flags over env over file", () => {
@@ -39,6 +45,28 @@ describe("resolveConfig", () => {
     expect(cfg.apiPrefix).toBe("/api");
     expect(cfg.requestTimeoutMs).toBe(10_000);
     expect(cfg.configPath).toBe(path);
+  });
+
+  it("ignores empty env values and falls back to the file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "qj-cli-"));
+    const path = join(dir, "config.json");
+    writeConfig(path, {
+      baseUrl: "https://file",
+      token: "qj_file",
+      apiPrefix: "/api",
+    });
+    const cfg = resolveConfig({
+      flags: {},
+      env: {
+        QUERYJUDGE_BASE_URL: "",
+        QUERYJUDGE_API_TOKEN: "   ",
+        QUERYJUDGE_API_PREFIX: "",
+      },
+      configPath: path,
+    });
+    expect(cfg.baseUrl).toBe("https://file");
+    expect(cfg.token).toBe("qj_file");
+    expect(cfg.apiPrefix).toBe("/api");
   });
 
   it("parses QUERYJUDGE_TIMEOUT_MS as milliseconds", () => {
@@ -93,6 +121,21 @@ describe("writeConfig", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).baseUrl).toBe("https://two");
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "wraps an uncreatable ancestor directory in ConfigError",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "qj-cli-"));
+      const ancestor = join(dir, "not-a-directory");
+      writeFileSync(ancestor, "x");
+      const path = join(ancestor, "nested", "config.json");
+
+      expect(() =>
+        writeConfig(path, { baseUrl: "https://qj", token: "qj_x" }),
+      ).toThrow(ConfigError);
+      expect(existsSync(path)).toBe(false);
+    },
+  );
 });
 
 describe("resolveConfig errors", () => {

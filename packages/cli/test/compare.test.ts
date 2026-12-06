@@ -43,6 +43,22 @@ function set(
 }
 
 describe("compareMetricSets", () => {
+  it("passes exactly at the tolerated overall drop and fails at -max_drop - EPSILON", () => {
+    const exact = compareMetricSets(set(0.25), set(0), {
+      maxDrop: 0.25,
+      maxQueryDrop: null,
+    });
+    expect(exact.overall_delta).toBe(-0.25);
+    expect(exact.pass).toBe(true);
+
+    const past = compareMetricSets(set(0.25), set(-1e-9), {
+      maxDrop: 0.25,
+      maxQueryDrop: null,
+    });
+    expect(past.overall_delta).toBe(-0.25 - 1e-9);
+    expect(past.pass).toBe(false);
+  });
+
   it("passes exactly at the tolerated overall drop", () => {
     const r = compareMetricSets(set(0.8), set(0.78), {
       maxDrop: 0.02,
@@ -70,6 +86,25 @@ describe("compareMetricSets", () => {
     });
     expect(r.regressions.map((x) => x.query_id)).toEqual(["q1"]);
     expect(r.shared_queries).toBe(1);
+  });
+
+  it("passes exactly at the per-query tolerated drop and fails at -max - EPSILON", () => {
+    const exact = compareMetricSets(
+      set(0.5, { q1: 0.25 }),
+      set(0.5, { q1: 0 }),
+      { maxDrop: 0.02, maxQueryDrop: 0.25 },
+    );
+    expect(exact.regressions).toEqual([]);
+    expect(exact.pass).toBe(true);
+
+    const past = compareMetricSets(
+      set(0.5, { q1: 0.25 }),
+      set(0.5, { q1: -1e-9 }),
+      { maxDrop: 0.02, maxQueryDrop: 0.25 },
+    );
+    expect(past.regressions.map((x) => x.query_id)).toEqual(["q1"]);
+    expect(past.regressions[0].delta).toBe(-0.25 - 1e-9);
+    expect(past.pass).toBe(false);
   });
 
   it("passes exactly at the per-query tolerated drop and fails just past it", () => {
@@ -466,6 +501,20 @@ describe("compare from a snapshot file", () => {
 
     expect(code).toBe(EXIT_USAGE);
     expect(h.err.join("")).toContain("快照格式");
+  });
+
+  it("refuses a snapshot captured from the current round", async () => {
+    const h = harness(
+      fakeClient({ get: async () => round("r1", "done", "p1") }),
+    );
+    const path = h.writeSnapshot({ round_id: "r1" });
+
+    const code = await h.run(["compare", "r1", "--baseline", path]);
+
+    expect(code).toBe(EXIT_USAGE);
+    const error = h.err.join("");
+    expect(error).toContain("r1");
+    expect(error).toContain("自身");
   });
 
   it("rejects a snapshot from another project", async () => {
