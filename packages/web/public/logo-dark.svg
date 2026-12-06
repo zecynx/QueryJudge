@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="qj-logo-dark-title">
+  <title id="qj-logo-dark-title">QueryJudge logo (dark background)</title>
+  <!-- Dark-background variant: same geometry as logo.svg on a #111113 rounded tile -->
+
+  <rect x="0" y="0" width="64" height="64" rx="12" fill="#111113"/>
+
+  <!-- Q ring / magnifier lens -->
+  <circle cx="26" cy="26" r="18" fill="none" stroke="#4F46E5" stroke-width="8"/>
+
+  <!-- Handle: 45° down-right, round caps merge with ring -->
+  <line x1="38.7" y1="38.7" x2="50" y2="50" stroke="#4F46E5" stroke-width="8" stroke-linecap="round"/>
+
+  <!-- Check mark inside lens -->
+  <polyline points="19,27 23.5,31.5 33,21" fill="none" stroke="#4ADE80" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
