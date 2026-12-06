@@ -81,7 +81,7 @@ async function onSubmit(): Promise<void> {
     <div class="login-shell">
       <aside class="login-brand">
         <div class="brand-lockup">
-          <span class="brand-mark" aria-hidden="true">QJ</span>
+          <img src="/logo.svg" width="44" height="44" alt="" aria-hidden="true" class="brand-mark-logo">
           <div>
             <div class="brand-wordmark">QueryJudge</div>
             <div class="brand-caption">{{ t("page.login.brandCaption") }}</div>
@@ -192,19 +192,10 @@ async function onSubmit(): Promise<void> {
   gap: var(--space-3);
 }
 
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.brand-mark-logo {
+  flex: none;
   width: 44px;
   height: 44px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 .brand-wordmark {
