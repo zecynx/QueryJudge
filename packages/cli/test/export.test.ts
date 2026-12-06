@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -9,6 +16,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import {
   EXIT_OK,
+  EXIT_RUNTIME,
   EXIT_USAGE,
   main,
   type CliDeps,
@@ -63,13 +71,15 @@ function fakeClient(overrides: FakeClient): QueryJudgeClient {
   } as unknown as QueryJudgeClient;
 }
 
-function harness(client: QueryJudgeClient) {
+function harness(client: QueryJudgeClient, options: { cwd?: string } = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const bytes: Uint8Array[] = [];
+  const cwd = options.cwd ?? mkdtempSync(join(tmpdir(), "qj-export-"));
   const deps: Partial<CliDeps> = {
     env: {},
     home: mkdtempSync(join(tmpdir(), "qj-export-")),
+    cwd,
     stdout: (text) => out.push(text),
     stdoutBytes: (chunk) => bytes.push(chunk),
     stderr: (text) => err.push(text),
@@ -80,6 +90,7 @@ function harness(client: QueryJudgeClient) {
     out,
     err,
     bytes,
+    cwd,
   };
 }
 
@@ -99,13 +110,36 @@ describe("export labels", () => {
     expect(new Uint8Array(readFileSync(out))).toEqual(bytes);
   });
 
-  it("requires an output target because the payload is binary", async () => {
-    const h = harness(fakeClient({}));
+  it("writes labels.csv in the working directory by default", async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x61, 0x2c, 0x62, 0x0a]);
+    const h = harness(fakeClient({ labelsCsv: async () => bytes }));
 
     const code = await h.run(["export", "labels", "--project", "p1"]);
 
-    expect(code).toBe(EXIT_USAGE);
-    expect(h.err.join("")).toContain("-o");
+    expect(code).toBe(EXIT_OK);
+    expect(new Uint8Array(readFileSync(join(h.cwd, "labels.csv")))).toEqual(
+      bytes,
+    );
+  });
+
+  it("resolves a relative -o path against cwd", async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x61]);
+    const h = harness(fakeClient({ labelsCsv: async () => bytes }));
+    mkdirSync(join(h.cwd, "nested"));
+
+    const code = await h.run([
+      "export",
+      "labels",
+      "--project",
+      "p1",
+      "-o",
+      "nested/labels.csv",
+    ]);
+
+    expect(code).toBe(EXIT_OK);
+    expect(
+      new Uint8Array(readFileSync(join(h.cwd, "nested", "labels.csv"))),
+    ).toEqual(bytes);
   });
 
   it("streams labels bytes to stdout with -o -", async () => {
@@ -235,7 +269,63 @@ describe("export metrics", () => {
     expect(JSON.parse(h.out.join(""))).toEqual(metrics);
   });
 
-  it("writes metrics to a file and reports write failures with exit 2", async () => {
+  it("passes JSON through without requiring per_query", async () => {
+    const metrics = metricsFixture();
+    delete metrics.per_query;
+    const h = harness(fakeClient({ metrics: async () => metrics }));
+
+    const code = await h.run(["export", "metrics", "r1"]);
+
+    expect(code).toBe(EXIT_OK);
+    expect(JSON.parse(h.out.join(""))).toEqual(metrics);
+  });
+
+  it("fails csv export when the server omitted per_query", async () => {
+    const metrics = metricsFixture();
+    delete metrics.per_query;
+    const h = harness(fakeClient({ metrics: async () => metrics }));
+
+    const code = await h.run(["export", "metrics", "r1", "--format", "csv"]);
+
+    expect(code).toBe(EXIT_RUNTIME);
+    const error = h.err.join("");
+    expect(error).toContain("per_query");
+    expect(error).toContain("2.5.0");
+    expect(error).toContain("QUERYJUDGE_API_PREFIX=/api");
+    expect(h.out.join("")).toBe("");
+  });
+
+  it("fails csv export naming a per-query row without the requested k", async () => {
+    const h = harness(
+      fakeClient({
+        metrics: async () =>
+          metricsFixture({
+            overall: { ndcg: { "5": 0.8 }, precision: {}, mrr: {} },
+            per_query: [
+              { query_id: "q1", query_text: "red shoes", ndcg: { "10": 0.9 } },
+            ],
+          }),
+      }),
+    );
+
+    const code = await h.run([
+      "export",
+      "metrics",
+      "r1",
+      "--k",
+      "5",
+      "--format",
+      "csv",
+    ]);
+
+    expect(code).toBe(EXIT_RUNTIME);
+    const error = h.err.join("");
+    expect(error).toContain("k=5");
+    expect(error).toContain("2.5.0");
+    expect(h.out.join("")).toBe("");
+  });
+
+  it("writes metrics to a file atomically and reports write failures with exit 2", async () => {
     const out = tempFile("metrics.json");
     const ok = harness(
       fakeClient({ metrics: async () => metricsFixture() }),
@@ -245,17 +335,49 @@ describe("export metrics", () => {
     ).toBe(EXIT_OK);
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(metricsFixture());
 
+    const missing = join(
+      tmpdir(),
+      `qj-missing-${Date.now()}`,
+      "metrics.json",
+    );
     const bad = harness(
       fakeClient({ metrics: async () => metricsFixture() }),
     );
-    const code = await bad.run([
-      "export",
-      "metrics",
-      "r1",
-      "-o",
-      join(tmpdir(), "qj-missing-dir", "metrics.json"),
-    ]);
+    const code = await bad.run(["export", "metrics", "r1", "-o", missing]);
     expect(code).toBe(EXIT_USAGE);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  it("removes its temp file when the rename fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qj-export-"));
+    const target = join(dir, "metrics.json");
+    mkdirSync(target); // rename onto a directory fails
+    const h = harness(
+      fakeClient({ metrics: async () => metricsFixture() }),
+      { cwd: dir },
+    );
+
+    const code = await h.run(["export", "metrics", "r1", "-o", target]);
+
+    expect(code).toBe(EXIT_USAGE);
+    expect(statSync(target).isDirectory()).toBe(true);
+    expect(readdirSync(dir)).toEqual(["metrics.json"]);
+  });
+
+  it("trims the positional round id before the API call", async () => {
+    const calls: string[] = [];
+    const client = fakeClient({
+      metrics: async (roundId) => {
+        calls.push(roundId);
+        return metricsFixture();
+      },
+    });
+    const h = harness(client);
+
+    const code = await h.run(["export", "metrics", "  r1  ", "--format", "csv"]);
+
+    expect(code).toBe(EXIT_OK);
+    expect(calls).toEqual(["r1"]);
   });
 });
 
@@ -352,6 +474,35 @@ describe("export project", () => {
 
     expect(code).toBe(EXIT_OK);
     expect(new Uint8Array(readFileSync(out))).toEqual(bytes);
+  });
+
+  it("writes export.tar.gz in the working directory by default", async () => {
+    const bytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+    const h = harness(fakeClient({ projectArchive: async () => bytes }));
+
+    const code = await h.run(["export", "project", "p1"]);
+
+    expect(code).toBe(EXIT_OK);
+    expect(
+      new Uint8Array(readFileSync(join(h.cwd, "export.tar.gz"))),
+    ).toEqual(bytes);
+  });
+
+  it("trims the positional project id before the API call", async () => {
+    const bytes = new Uint8Array([0x1f, 0x8b]);
+    const calls: string[] = [];
+    const client = fakeClient({
+      projectArchive: async (projectId) => {
+        calls.push(projectId);
+        return bytes;
+      },
+    });
+    const h = harness(client);
+
+    const code = await h.run(["export", "project", "  p1  ", "-o", "-"]);
+
+    expect(code).toBe(EXIT_OK);
+    expect(calls).toEqual(["p1"]);
   });
 });
 

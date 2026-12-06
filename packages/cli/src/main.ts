@@ -50,6 +50,8 @@ export interface CliDeps {
   sleep: (ms: number) => Promise<void>;
   fetch?: typeof fetch;
   home?: string;
+  /** Working directory for relative `-o` paths and default export filenames. */
+  cwd?: string;
   /**
    * Pre-built API client. Tests and embedders set this to avoid config
    * resolution and network setup; production builds one from resolved config.
@@ -77,7 +79,7 @@ Commands:
 Export options:
   --project <id>         Project id for labels/performance
   --format json|csv      Output format (default json)
-  -o, --output <path>    Write to a file; - means stdout
+  -o, --output <path>    Output file (default labels.csv / export.tar.gz); - is stdout
   --k <n>                Single NDCG cut-off for metrics (default 10)
   --gain exp|linear      Gain function for metrics
   --weight frequency|none  Weight function for metrics
@@ -179,6 +181,7 @@ function runExportCommand(
   return runExport(args, {
     client,
     flags: exportFlags,
+    cwd: deps.cwd ?? process.cwd(),
     stdout: deps.stdout,
     stdoutBytes: deps.stdoutBytes,
   });
@@ -253,6 +256,7 @@ export async function main(
     stdout: (text) => process.stdout.write(text),
     stdoutBytes: (bytes) => process.stdout.write(bytes),
     stderr: (text) => process.stderr.write(text),
+    cwd: process.cwd(),
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     ...overrides,

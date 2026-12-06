@@ -1,4 +1,6 @@
-import { writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MetricsOptions, QueryJudgeClient } from "@queryjudge/api-client";
 import type { ExportFlags } from "../args.js";
 import { EXIT_OK, UsageError } from "../errors.js";
@@ -9,12 +11,16 @@ export interface ExportCommandOptions {
   /** API client; tests inject a fake, production resolves config and builds one. */
   client: QueryJudgeClient;
   flags: ExportFlags;
+  /** Base directory for relative `-o` paths and default filenames. */
+  cwd: string;
   stdout: (text: string) => void;
   /** Binary sink used for `-o -` and for byte payloads that default to stdout. */
   stdoutBytes: (bytes: Uint8Array) => void;
 }
 
 const DEFAULT_K = 10;
+const DEFAULT_LABELS_FILENAME = "labels.csv";
+const DEFAULT_ARCHIVE_FILENAME = "export.tar.gz";
 const EXPORT_ACTIONS = new Set(["metrics", "labels", "performance", "project"]);
 
 /** Runs `qj export <metrics|labels|performance|project>`. */
@@ -26,13 +32,19 @@ export async function runExport(
   const [action, ...rest] = args;
   switch (action) {
     case "metrics":
-      return exportMetrics(rest[0], options);
+      return exportMetrics(
+        requireSinglePositional(rest, "需要 <round-id>。"),
+        options,
+      );
     case "labels":
       return exportLabels(options);
     case "performance":
       return exportPerformance(options);
     case "project":
-      return exportProject(rest[0], options);
+      return exportProject(
+        requireSinglePositional(rest, "需要 <project-id>。"),
+        options,
+      );
     default:
       // assertExportInvocation already rejects unknown actions.
       throw new UsageError(`未知 export 子命令: ${action}`);
@@ -59,9 +71,8 @@ function requireSinglePositional(args: string[], message: string): string {
 }
 
 /**
- * Validates the subcommand, positional shape, and required output target.
- * `main` calls this before resolving config so usage mistakes do not surface as
- * missing-config errors.
+ * Validates the subcommand and positional shape. `main` calls this before
+ * resolving config so usage mistakes do not surface as missing-config errors.
  */
 export function assertExportInvocation(
   args: string[],
@@ -92,15 +103,6 @@ export function assertExportInvocation(
       requireProject(flags);
       break;
   }
-
-  if (
-    (action === "labels" || action === "project") &&
-    flags.output === undefined
-  ) {
-    throw new UsageError(
-      `export ${action} 是二进制导出，需要 -o <file> 或 -o -。`,
-    );
-  }
 }
 
 async function exportMetrics(
@@ -120,8 +122,7 @@ async function exportMetrics(
   }
 
   const metrics = await options.client.rounds.metrics(roundId, metricsOptions);
-  const format = options.flags.format ?? "json";
-  if (format === "csv") {
+  if ((options.flags.format ?? "json") === "csv") {
     emitText(options, metricsToCsv(metrics, k));
   } else {
     emitText(options, formatJson(metrics));
@@ -132,7 +133,7 @@ async function exportMetrics(
 async function exportLabels(options: ExportCommandOptions): Promise<number> {
   const project = requireProject(options.flags);
   const bytes = await options.client.exports.labelsCsv(project);
-  emitBytes(options, bytes, { required: true });
+  emitBytes(options, bytes, DEFAULT_LABELS_FILENAME);
   return EXIT_OK;
 }
 
@@ -144,7 +145,7 @@ async function exportPerformance(
     const bytes = await options.client.exports.performanceCsv(project);
     // Performance CSV is text-with-BOM; unlike labels/project it may default
     // to stdout when no `-o` is supplied.
-    emitBytes(options, bytes, { required: false });
+    emitBytes(options, bytes);
   } else {
     const report = await options.client.performance.get(project);
     emitText(options, formatJson(report));
@@ -157,7 +158,7 @@ async function exportProject(
   options: ExportCommandOptions,
 ): Promise<number> {
   const bytes = await options.client.exports.projectArchive(projectId);
-  emitBytes(options, bytes, { required: true });
+  emitBytes(options, bytes, DEFAULT_ARCHIVE_FILENAME);
   return EXIT_OK;
 }
 
@@ -167,13 +168,13 @@ function emitText(options: ExportCommandOptions, text: string): void {
     options.stdout(text);
     return;
   }
-  writeTextFile(target, text);
+  atomicWrite(resolveTarget(options.cwd, target), text);
 }
 
 function emitBytes(
   options: ExportCommandOptions,
   bytes: Uint8Array,
-  opts: { required: boolean },
+  defaultFilename?: string,
 ): void {
   const target = options.flags.output;
   if (target === "-") {
@@ -181,28 +182,43 @@ function emitBytes(
     return;
   }
   if (target === undefined) {
-    if (opts.required) {
-      throw new UsageError("二进制导出需要 -o <file> 或 -o -。");
+    if (defaultFilename === undefined) {
+      options.stdoutBytes(bytes);
+      return;
     }
-    options.stdoutBytes(bytes);
+    atomicWrite(resolveTarget(options.cwd, defaultFilename), bytes);
     return;
   }
-  writeBytesFile(target, bytes);
+  atomicWrite(resolveTarget(options.cwd, target), bytes);
 }
 
-function writeTextFile(path: string, text: string): void {
-  try {
-    writeFileSync(path, text, "utf8");
-  } catch (error) {
-    throw new UsageError(`写入 ${path} 失败: ${describeError(error)}`);
-  }
+function resolveTarget(cwd: string, path: string): string {
+  return isAbsolute(path) ? path : resolve(cwd, path);
 }
 
-function writeBytesFile(path: string, bytes: Uint8Array): void {
+/**
+ * Writes through a sibling temp file and renames it into place, so a failure
+ * never truncates an existing target or leaves a partial archive/CSV.
+ */
+function atomicWrite(target: string, data: string | Uint8Array): void {
+  const tmp = join(
+    dirname(target),
+    `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`,
+  );
   try {
-    writeFileSync(path, bytes);
+    if (typeof data === "string") {
+      writeFileSync(tmp, data, "utf8");
+    } else {
+      writeFileSync(tmp, data);
+    }
+    renameSync(tmp, target);
   } catch (error) {
-    throw new UsageError(`写入 ${path} 失败: ${describeError(error)}`);
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // Keep the original write error.
+    }
+    throw new UsageError(`写入 ${target} 失败: ${describeError(error)}`);
   }
 }
 
