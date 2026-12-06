@@ -24,9 +24,23 @@ export interface RoundFlags {
   wait?: boolean;
 }
 
+export type ExportFormat = "json" | "csv";
+
+/** Flags specific to the `export` command group. */
+export interface ExportFlags {
+  project?: string;
+  output?: string;
+  format?: ExportFormat;
+  k?: number;
+  gain?: "exp" | "linear";
+  weight?: "frequency" | "none";
+  relevanceThreshold?: number;
+}
+
 export interface ParsedGlobalArgs {
   flags: GlobalFlags;
   round: RoundFlags;
+  export: ExportFlags;
   positionals: string[];
   help: boolean;
   version: boolean;
@@ -55,15 +69,90 @@ const ROUND_OPTIONS = {
   wait: { type: "boolean" },
 } as const;
 
+const EXPORT_OPTIONS = {
+  output: { type: "string", short: "o" },
+  format: { type: "string" },
+  k: { type: "string" },
+  gain: { type: "string" },
+  weight: { type: "string" },
+  "relevance-threshold": { type: "string" },
+} as const;
+
 /** True when any round-only flag was supplied. */
 export function hasRoundFlags(flags: RoundFlags): boolean {
   return Object.values(flags).some((value) => value !== undefined);
+}
+
+/** True when a round flag that `export` does not share (`--project` is shared) was supplied. */
+export function hasRoundOnlyFlags(flags: RoundFlags): boolean {
+  return (
+    flags.name !== undefined ||
+    flags.searchSource !== undefined ||
+    flags.querySet !== undefined ||
+    flags.topN !== undefined ||
+    flags.judging !== undefined ||
+    flags.start === true ||
+    flags.wait === true
+  );
+}
+
+/** True when an export-only flag was supplied. `--project` is shared with `round`. */
+export function hasExportOnlyFlags(flags: ExportFlags): boolean {
+  return (
+    flags.output !== undefined ||
+    flags.format !== undefined ||
+    flags.k !== undefined ||
+    flags.gain !== undefined ||
+    flags.weight !== undefined ||
+    flags.relevanceThreshold !== undefined
+  );
 }
 
 function parseTopN(raw: string): number {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     throw new UsageError("--top-n 必须是正整数");
+  }
+  return value;
+}
+
+/** `--k` carries a single positive cut-off so the CSV has one NDCG column. */
+function parseK(raw: string): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new UsageError("--k 必须是单个正整数");
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new UsageError("--k 必须是单个正整数");
+  }
+  return value;
+}
+
+function parseFormat(raw: string): ExportFormat {
+  if (raw !== "json" && raw !== "csv") {
+    throw new UsageError("--format 必须是 json 或 csv");
+  }
+  return raw;
+}
+
+function parseGain(raw: string): "exp" | "linear" {
+  if (raw !== "exp" && raw !== "linear") {
+    throw new UsageError("--gain 必须是 exp 或 linear");
+  }
+  return raw;
+}
+
+function parseWeight(raw: string): "frequency" | "none" {
+  if (raw !== "frequency" && raw !== "none") {
+    throw new UsageError("--weight 必须是 frequency 或 none");
+  }
+  return raw;
+}
+
+function parseThreshold(raw: string): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) {
+    throw new UsageError("--relevance-threshold 必须是数字");
   }
   return value;
 }
@@ -84,7 +173,7 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
   try {
     ({ values, positionals } = parseArgs({
       args: argv,
-      options: { ...GLOBAL_OPTIONS, ...ROUND_OPTIONS },
+      options: { ...GLOBAL_OPTIONS, ...ROUND_OPTIONS, ...EXPORT_OPTIONS },
       strict: true,
       allowPositionals: true,
     }));
@@ -139,9 +228,36 @@ export function parseGlobalArgs(argv: string[]): ParsedGlobalArgs {
     round.wait = true;
   }
 
+  const exportFlags: ExportFlags = {};
+  // `--project` is shared by `round` and `export labels|performance`.
+  if (values.project !== undefined) {
+    exportFlags.project = String(values.project);
+  }
+  if (values.output !== undefined) {
+    exportFlags.output = String(values.output);
+  }
+  if (values.format !== undefined) {
+    exportFlags.format = parseFormat(String(values.format));
+  }
+  if (values.k !== undefined) {
+    exportFlags.k = parseK(String(values.k));
+  }
+  if (values.gain !== undefined) {
+    exportFlags.gain = parseGain(String(values.gain));
+  }
+  if (values.weight !== undefined) {
+    exportFlags.weight = parseWeight(String(values.weight));
+  }
+  if (values["relevance-threshold"] !== undefined) {
+    exportFlags.relevanceThreshold = parseThreshold(
+      String(values["relevance-threshold"]),
+    );
+  }
+
   return {
     flags,
     round,
+    export: exportFlags,
     positionals,
     help: values.help === true,
     version: values.version === true,

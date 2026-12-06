@@ -4,11 +4,18 @@ import {
   type QueryJudgeClient,
 } from "@queryjudge/api-client";
 import {
+  hasExportOnlyFlags,
   hasRoundFlags,
+  hasRoundOnlyFlags,
   parseGlobalArgs,
+  type ExportFlags,
   type GlobalFlags,
   type RoundFlags,
 } from "./args.js";
+import {
+  assertExportInvocation,
+  runExport,
+} from "./commands/export.js";
 import { assertRoundInvocation, runRound } from "./commands/rounds.js";
 import {
   defaultConfigPath,
@@ -29,14 +36,15 @@ import {
 export { EXIT_OK, EXIT_REGRESSION, EXIT_RUNTIME, EXIT_USAGE };
 export { RuntimeError, UsageError } from "./errors.js";
 export { ConfigError } from "./errors.js";
-export type { GlobalFlags } from "./args.js";
-export type { RoundFlags } from "./args.js";
+export type { ExportFlags, GlobalFlags, RoundFlags } from "./args.js";
 export type { ResolvedConfig } from "./config.js";
 
 /** Injectable process dependencies, used by tests and later commands. */
 export interface CliDeps {
   env: NodeJS.ProcessEnv;
   stdout: (text: string) => void;
+  /** Binary sink for byte exports (`-o -` and default-stdout CSV). */
+  stdoutBytes: (bytes: Uint8Array) => void;
   stderr: (text: string) => void;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
@@ -61,6 +69,19 @@ Commands:
   round create     Create a round (optionally start and wait)
   round start      Start a round
   round wait       Wait for a round to reach done
+  export metrics   Export round metrics (JSON or CSV)
+  export labels    Export gold labels CSV
+  export performance  Export a project performance report (JSON or CSV)
+  export project   Export a project archive (tar.gz)
+
+Export options:
+  --project <id>         Project id for labels/performance
+  --format json|csv      Output format (default json)
+  -o, --output <path>    Write to a file; - means stdout
+  --k <n>                Single NDCG cut-off for metrics (default 10)
+  --gain exp|linear      Gain function for metrics
+  --weight frequency|none  Weight function for metrics
+  --relevance-threshold <n>  Relevance threshold for metrics
 
 Global options:
   --base-url <url>       Override the QueryJudge origin
@@ -74,7 +95,7 @@ Global options:
   -v, --version          Show the version
 `;
 
-const KNOWN_FUTURE_COMMANDS = new Set(["export", "baseline", "compare"]);
+const KNOWN_FUTURE_COMMANDS = new Set(["baseline", "compare"]);
 
 function readVersion(): string {
   try {
@@ -145,6 +166,24 @@ function runRoundCommand(
   });
 }
 
+function runExportCommand(
+  args: string[],
+  flags: GlobalFlags,
+  exportFlags: ExportFlags,
+  deps: CliDeps,
+): Promise<number> {
+  // Validate before config resolution so `qj export` alone is a usage error even
+  // when no config exists.
+  assertExportInvocation(args, exportFlags);
+  const client = deps.client ?? createConfiguredClient(flags, deps);
+  return runExport(args, {
+    client,
+    flags: exportFlags,
+    stdout: deps.stdout,
+    stdoutBytes: deps.stdoutBytes,
+  });
+}
+
 function runConfig(
   positionals: string[],
   flags: GlobalFlags,
@@ -212,6 +251,7 @@ export async function main(
   const deps: CliDeps = {
     env: process.env,
     stdout: (text) => process.stdout.write(text),
+    stdoutBytes: (bytes) => process.stdout.write(bytes),
     stderr: (text) => process.stderr.write(text),
     now: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -237,14 +277,27 @@ export async function main(
       deps.stderr(USAGE);
       return EXIT_USAGE;
     }
-    if (command !== "round" && hasRoundFlags(parsed.round)) {
-      throw new UsageError("--project、--name 等选项仅用于 round 命令。");
+    if (
+      command !== "round" &&
+      command !== "export" &&
+      hasRoundFlags(parsed.round)
+    ) {
+      throw new UsageError("--project、--name 等选项仅用于 round 和 export 命令。");
+    }
+    if (command === "export" && hasRoundOnlyFlags(parsed.round)) {
+      throw new UsageError("--name 等选项仅用于 round 命令。");
+    }
+    if (command !== "export" && hasExportOnlyFlags(parsed.export)) {
+      throw new UsageError("--format、-o、--k 等选项仅用于 export 命令。");
     }
     if (command === "config") {
       return runConfig([command, ...rest], parsed.flags, deps);
     }
     if (command === "round") {
       return await runRoundCommand(rest, parsed.flags, parsed.round, deps);
+    }
+    if (command === "export") {
+      return await runExportCommand(rest, parsed.flags, parsed.export, deps);
     }
     if (KNOWN_FUTURE_COMMANDS.has(command)) {
       throw new UsageError(`子命令尚未实现: ${command}`);
