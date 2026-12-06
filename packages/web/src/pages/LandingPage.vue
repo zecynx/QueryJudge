@@ -182,7 +182,13 @@ async function enterAs(role: DemoRole): Promise<void> {
         <HeroBoard class="hero-panel" />
       </section>
 
-      <section id="pains" class="section">
+      <p class="case-strip">
+        <span class="case-strip-label">{{ t("page.landing.caseLabel") }}</span>
+        <span class="case-strip-title">{{ t("page.landing.caseTitle") }}</span>
+        <span class="case-strip-note">{{ t("page.landing.caseNote") }}</span>
+      </p>
+
+      <section id="pains" class="section section--band">
         <header class="section-head">
           <span class="section-index" aria-hidden="true">01</span>
           <div class="section-head-main">
@@ -219,19 +225,22 @@ async function enterAs(role: DemoRole): Promise<void> {
             </div>
           </li>
         </ol>
+      </section>
 
-        <section id="modes" class="modes-block">
-          <div class="subsection-head">
-            <h3 class="subsection-title">{{ t("page.landing.modesTitle") }}</h3>
+      <section id="modes" class="section section--band">
+        <header class="section-head">
+          <span class="section-index" aria-hidden="true">03</span>
+          <div class="section-head-main">
+            <h2 class="section-title">{{ t("page.landing.modesTitle") }}</h2>
             <p class="section-note">{{ t("page.landing.modesNote") }}</p>
           </div>
-          <ModeGrid />
-        </section>
+        </header>
+        <ModeGrid />
       </section>
 
       <section id="results" class="section">
         <header class="section-head">
-          <span class="section-index" aria-hidden="true">03</span>
+          <span class="section-index" aria-hidden="true">04</span>
           <div class="section-head-main">
             <h2 class="section-title">{{ t("page.landing.resultsTitle") }}</h2>
             <p class="section-note">{{ t("page.landing.resultsNote") }}</p>
@@ -241,9 +250,9 @@ async function enterAs(role: DemoRole): Promise<void> {
         <p class="results-drill">{{ t("page.landing.resultsDrillNote") }}</p>
       </section>
 
-      <section id="qc" class="section">
+      <section id="qc" class="section section--band">
         <header class="section-head">
-          <span class="section-index" aria-hidden="true">04</span>
+          <span class="section-index" aria-hidden="true">05</span>
           <div class="section-head-main">
             <h2 class="section-title">{{ t("page.landing.qcTitle") }}</h2>
           </div>
@@ -261,7 +270,7 @@ async function enterAs(role: DemoRole): Promise<void> {
 
       <section id="ai" class="section">
         <header class="section-head">
-          <span class="section-index" aria-hidden="true">05</span>
+          <span class="section-index" aria-hidden="true">06</span>
           <div class="section-head-main">
             <h2 class="section-title">{{ t("page.landing.aiTitle") }}</h2>
             <p class="section-note">{{ t("page.landing.aiNote") }}</p>
@@ -288,10 +297,10 @@ async function enterAs(role: DemoRole): Promise<void> {
         </ul>
       </section>
 
-      <section id="deploy" class="section section--deploy">
+      <section id="deploy" class="section section--deploy section--band">
         <div class="deploy-grid">
           <div class="deploy-main">
-            <span class="section-index" aria-hidden="true">06</span>
+            <span class="section-index" aria-hidden="true">07</span>
             <div>
               <h2 class="section-title">{{ t("page.landing.deployTitle") }}</h2>
               <p class="deploy-note">{{ t("page.landing.deployNote") }}</p>
@@ -524,8 +533,43 @@ main {
 }
 
 .section {
-  padding: 56px 0;
-  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 80vh;
+  padding: 96px 0;
+}
+
+.section--band {
+  background: var(--surface);
+  box-shadow: 0 0 0 100vmax var(--surface);
+  clip-path: inset(0 -100vmax);
+}
+
+.case-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 20px 0;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.case-strip-label {
+  color: var(--accent);
+  letter-spacing: 0.08em;
+}
+
+.case-strip-title {
+  color: var(--text);
+}
+
+.case-strip-note {
+  color: var(--text-muted);
 }
 
 /* Keep an anchored section's kicker, title, and first row clear of the
@@ -537,8 +581,8 @@ section[id] {
 .section-head {
   display: flex;
   align-items: flex-start;
-  gap: 24px;
-  margin-bottom: 32px;
+  gap: 20px;
+  margin-bottom: 40px;
 }
 
 .section-index {
@@ -546,8 +590,6 @@ section[id] {
   box-sizing: border-box;
   height: 20px;
   margin-top: 6px;
-  padding-right: 16px;
-  border-right: 1px solid var(--line);
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -562,7 +604,7 @@ section[id] {
 .section-title {
   margin: 0;
   color: var(--text);
-  font-size: clamp(24px, 2.6vw, 32px);
+  font-size: clamp(28px, 3vw, 36px);
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.25;
@@ -571,27 +613,8 @@ section[id] {
 .section-note {
   margin: 10px 0 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-}
-
-.modes-block {
-  margin-top: 48px;
-  padding-top: 40px;
-  border-top: 1px solid var(--line);
-}
-
-.subsection-head {
-  margin-bottom: 24px;
-}
-
-.subsection-title {
-  margin: 0;
-  color: var(--text);
-  font-size: clamp(20px, 2.2vw, 26px);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
 }
 
 .results-drill {
@@ -873,6 +896,11 @@ section[id] {
     max-width: 560px;
   }
 
+  .section {
+    min-height: auto;
+    padding: 64px 0;
+  }
+
   .flow {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -903,11 +931,6 @@ section[id] {
 
   .pillar-grid--pains {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .modes-block {
-    margin-top: 40px;
-    padding-top: 32px;
   }
 
   .deploy-grid {
@@ -963,7 +986,7 @@ section[id] {
   }
 
   .section {
-    padding: 40px 0;
+    padding: 48px 0;
   }
 
   .section-head {
@@ -973,7 +996,6 @@ section[id] {
   .section-index {
     height: 18px;
     margin-top: 4px;
-    padding-right: 12px;
     line-height: 18px;
   }
 

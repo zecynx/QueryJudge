@@ -100,6 +100,12 @@ describe("landing content (repositioning)", () => {
     }
   });
 
+  it("frames the page as one sample headphone case", () => {
+    expect(landing.caseLabel).toBe("示例案例");
+    expect(landing.caseTitle).toContain("耳机类目排序改版");
+    expect(landing.caseNote).toContain("同一组查询");
+  });
+
   it("demo reset wording is consistent across banner and footer", () => {
     expect(landing.footerDemoNote).toContain("03:17 (UTC)");
     expect(messages.layout.demoBanner).toContain("03:17 (UTC)");

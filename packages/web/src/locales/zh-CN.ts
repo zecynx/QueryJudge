@@ -1389,6 +1389,9 @@ export default {
         "校准、双盲与仲裁机制保障结果可信，每一轮产出可对比的量化指标。",
       ],
       heroDemoError: "演示登录失败，请稍后重试",
+      caseLabel: "示例案例",
+      caseTitle: "耳机类目排序改版 · 第 2 轮",
+      caseNote: "以下用同一组查询，展开一次评测的完整链路。",
       heroBoard: {
         head: "示例运行 · 第 2 轮",
         query: "无线降噪耳机",
