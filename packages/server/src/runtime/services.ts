@@ -7,6 +7,7 @@ import {
   type LlmBatch,
   type LlmMessageBody,
   type Services,
+  type SessionStore,
 } from "@queryjudge/core";
 import { createPasswordHasher } from "../adapters/passwords";
 import {
@@ -15,9 +16,7 @@ import {
   recoverPendingJobs,
   type InProcessQueue,
 } from "../adapters/queue";
-import { createSessionStore, ensureSessionSchema } from "../adapters/sessions";
 import type { ServerConfig } from "../config";
-import type { SqliteHandle } from "../db/sqlite";
 
 export interface ServerRuntime {
   services: Services;
@@ -31,10 +30,8 @@ export interface ServerRuntime {
 export function buildRuntime(
   config: ServerConfig,
   db: Database,
-  raw: SqliteHandle,
+  sessions: SessionStore,
 ): ServerRuntime {
-  ensureSessionSchema(raw);
-  const sessions = createSessionStore(raw);
   const passwords = createPasswordHasher();
 
   // The queues are declared before `services` exists so their consumers can

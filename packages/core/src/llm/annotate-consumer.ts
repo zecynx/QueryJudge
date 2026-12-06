@@ -52,6 +52,7 @@ import {
 } from "../crypto/credentials";
 import type { Database } from "../db/database";
 import { insertLlmVoteIfEligible } from "../db/dialect";
+import { dbNow } from "../db/time";
 import {
   evalRounds,
   goldenTasks,
@@ -325,6 +326,7 @@ async function annotatePair(
     jobId: job.id,
     roundId: job.roundId,
     attempts: job.attempts,
+    createdAt: dbNow(),
   });
   const judging = parseRoundJudging(ctx.roundConfig);
   const isCascadePrimary =

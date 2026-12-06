@@ -3,6 +3,16 @@ export interface ServerConfig {
   host: string;
   databasePath: string;
   migrationsDir: string;
+  /** When set, the server talks to Postgres instead of SQLite. */
+  databaseUrl?: string;
+  /** Maximum pooled PG connections. Ignored by the SQLite build. */
+  databasePoolSize: number;
+  /** Directory holding the Postgres drizzle migrations. */
+  pgMigrationsDir: string;
+  /** Schema holding the drizzle migration ledger. Undefined keeps Drizzle's
+   *  own "drizzle" default; schema-isolated deployments/tests set it so two
+   *  stores never share one ledger. */
+  pgMigrationsSchema?: string;
   staticDir: string;
   masterKey: string;
   credentialKey?: string;
@@ -35,12 +45,24 @@ function optional(value: string | undefined): string | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
+/** Startup-log form of a database URL: scheme, host, port and database only.
+ *  Credentials and query parameters are dropped so secrets never reach logs. */
+export function formatPgUrlForLog(url: string): string {
+  const parsed = new URL(url);
+  const port = parsed.port === "" ? "" : `:${parsed.port}`;
+  return `${parsed.protocol}//${parsed.hostname}${port}${parsed.pathname}`;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const databaseUrl = optional(env.DATABASE_URL);
   return {
     port: portNumber(env.PORT, 3000),
     host: env.HOST || "0.0.0.0",
     databasePath: env.DATABASE_PATH || "./data/queryjudge.db",
     migrationsDir: env.MIGRATIONS_DIR || "../core/drizzle",
+    databaseUrl,
+    databasePoolSize: positiveInteger("DATABASE_POOL_SIZE", env.DATABASE_POOL_SIZE, 10),
+    pgMigrationsDir: env.PG_MIGRATIONS_DIR || "../core/drizzle-pg",
     staticDir: env.STATIC_DIR || "../web/dist",
     masterKey: env.MASTER_KEY || "",
     credentialKey: optional(env.CREDENTIAL_KEY),

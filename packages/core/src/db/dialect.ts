@@ -1,9 +1,61 @@
-// Raw-SQL dialect boundary. Every hand-written statement lives here so a
-// future non-D1 dialect only has to be rewritten in this module; callers keep
-// using typed Drizzle queries plus these typed helpers.
+// Raw-SQL dialect boundary. Every dialect-specific hand-written statement lives here;
+// the Postgres version is packages/core/dialect/pg/db/dialect.ts and is
+// assembled over this file by scripts/build-pg.mjs. Callers keep using typed
+// Drizzle queries plus these helpers, so dialect branching stays out of the
+// domain code.
 import { sql } from "drizzle-orm";
 import { API_TOKEN_LIMIT } from "../auth/api-token";
-import type { Database } from "./database";
+import type { Database, DatabaseBatch, DrizzleDb } from "./database";
+import { judgments } from "./schema";
+
+/** SQLite stores every timestamp as unix seconds. Callers pass a `Date`; the
+ *  driver cannot bind one in raw SQL, so the dialect helper truncates it here.
+ *  The Postgres overlay binds the `Date` directly instead. */
+function unixSeconds(at: Date): number {
+  return Math.floor(at.getTime() / 1000);
+}
+
+/**
+ * Unique-constraint targets that route handlers turn into a 409. SQLite names
+ * the offending columns in the error message; the Postgres overlay matches its
+ * own shape for the same five targets.
+ */
+export type UniqueTarget =
+  | "setup_state.id"
+  | "users.email"
+  | "assignments.pair_user"
+  | "judgments.assignment"
+  | "arbitrations.pair";
+
+/** True when `err` is the unique-constraint rejection for `target`. Drizzle
+ *  wraps D1 errors as "Failed query: ..." with the real message in the cause
+ *  chain, so walk the chain instead of reading only the outer message. */
+export function isUniqueViolation(err: unknown, target: UniqueTarget): boolean {
+  const messages: string[] = [];
+  let current: unknown = err;
+  while (current instanceof Error) {
+    messages.push(current.message);
+    current = current.cause;
+  }
+  const text = messages.join("\n");
+  if (!text.includes("UNIQUE constraint failed")) return false;
+  switch (target) {
+    case "setup_state.id":
+      return text.includes("setup_state.id");
+    case "users.email":
+      return text.includes("users.email");
+    case "assignments.pair_user":
+      return (
+        text.includes("assignments.pair_id") && text.includes("assignments.user_id")
+      );
+    case "judgments.assignment":
+      return text.includes("judgments.assignment_id");
+    case "arbitrations.pair":
+      return text.includes("arbitrations.pair_id");
+    default:
+      return false;
+  }
+}
 
 /** Atomically claim one assignment on the given pair. The INSERT is a single
  * conditional statement: it only takes effect while the pair has fewer live
@@ -18,12 +70,13 @@ export async function claimAssignmentSlot(
   assignmentId: string,
   pairId: string,
   userId: string,
+  at: Date,
 ): Promise<number> {
   const result = await db.runSql(sql`
     INSERT INTO "assignments" (id, pair_id, user_id, kind, seq, status, assigned_at)
     SELECT ${assignmentId}, ${pairId}, ${userId}, 'initial',
       (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}) + 1,
-      'assigned', unixepoch()
+      'assigned', ${unixSeconds(at)}
     WHERE (SELECT COUNT(*) FROM "assignments" WHERE "pair_id" = ${pairId}
         AND "status" != 'expired') <
       (SELECT "human_votes_required" FROM "pairs" WHERE "id" = ${pairId})
@@ -39,9 +92,10 @@ export async function claimAssignmentSubmission(
   db: Database,
   assignmentId: string,
   userId: string,
+  at: Date,
 ): Promise<boolean> {
   const result = await db.runSql(sql`
-    UPDATE "assignments" SET status = 'submitted', submitted_at = unixepoch()
+    UPDATE "assignments" SET status = 'submitted', submitted_at = ${unixSeconds(at)}
     WHERE id = ${assignmentId} AND user_id = ${userId} AND status = 'assigned'
   `);
   return result.changes > 0;
@@ -60,7 +114,7 @@ export async function insertApiTokenWithinLimit(
     name: string;
     tokenHash: string;
     prefix: string;
-    createdAtSeconds: number;
+    createdAt: Date;
   },
 ): Promise<number> {
   const result = await db.runSql(sql`
@@ -73,7 +127,7 @@ export async function insertApiTokenWithinLimit(
       ${args.name},
       ${args.tokenHash},
       ${args.prefix},
-      ${args.createdAtSeconds}
+      ${unixSeconds(args.createdAt)}
     WHERE (
       SELECT COUNT(*) FROM "api_tokens"
       WHERE "tenant_id" = ${args.tenantId}
@@ -143,11 +197,12 @@ export async function insertLlmVoteIfEligible(
     jobId: string;
     roundId: string;
     attempts: number;
+    createdAt: Date;
   },
 ): Promise<void> {
   await db.runSql(sql`
     INSERT INTO "judgments" (id, pair_id, assignment_id, source, grade, reason, confidence, judge_id, llm_config_id, created_at)
-    SELECT ${args.id}, ${args.pairId}, NULL, 'llm', ${args.grade}, ${args.reason}, ${args.confidence}, NULL, ${args.llmConfigId}, unixepoch()
+    SELECT ${args.id}, ${args.pairId}, NULL, 'llm', ${args.grade}, ${args.reason}, ${args.confidence}, NULL, ${args.llmConfigId}, ${unixSeconds(args.createdAt)}
     FROM "pairs"
     WHERE id = ${args.pairId} AND status IN ('pending', 'rating')
       AND NOT EXISTS (
@@ -200,5 +255,42 @@ export async function insertCascadeJobIfEligible(
         AND "pairs"."human_votes_required" = 0
     )
     ON CONFLICT DO NOTHING
+  `);
+}
+
+// NOTE: drizzle emits the target column list in SCHEMA-definition order
+// (…, reason, confidence, judge_id, llm_config_id, created_at), so each
+// SELECT's third NULL fills the M9 confidence and the second NULL fills the
+// M7 llm_config_id.
+
+/** Statement for automatic label reuse: finalizes a still-pending pair by
+ *  recording a `source='reused'` judgment with the active label's grade. The
+ *  guarded UPDATE that flips the pair stays in the caller's unitOfWork batch,
+ *  so both statements observe the same pre-transition state. */
+export function buildInsertReuseJudgment(
+  tx: DrizzleDb,
+  args: { id: string; pairId: string; grade: number; reason: string; at: Date },
+): DatabaseBatch {
+  return tx.insert(judgments).select(sql`
+    SELECT ${args.id}, id, NULL, 'reused', ${args.grade},
+      ${args.reason}, NULL, NULL, NULL, ${unixSeconds(args.at)}
+    FROM "pairs"
+    WHERE id = ${args.pairId} AND status = 'pending' AND skip_reuse_detection = 0
+  `);
+}
+
+/** Statement for PM invalidation exemptions: finalizes a queued pair by
+ *  recording a `source='reused'` judgment whose grade is the staged
+ *  `prev_grade`. As with reuse, the guarded UPDATE stays in the same
+ *  unitOfWork batch. */
+export function buildInsertInvalidatedJudgment(
+  tx: DrizzleDb,
+  args: { id: string; pairId: string; reason: string; at: Date },
+): DatabaseBatch {
+  return tx.insert(judgments).select(sql`
+    SELECT ${args.id}, id, NULL, 'reused', prev_grade,
+      ${args.reason}, NULL, NULL, NULL, ${unixSeconds(args.at)}
+    FROM "pairs"
+    WHERE id = ${args.pairId} AND status = 'invalidated' AND prev_grade IS NOT NULL
   `);
 }

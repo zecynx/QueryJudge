@@ -16,6 +16,7 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm --filter web build \
  && pnpm --filter @queryjudge/server build \
+ && pnpm --filter @queryjudge/server build:pg \
  && pnpm --filter @queryjudge/server deploy --legacy --prod /out
 
 FROM node:22-bookworm-slim AS runtime
@@ -24,14 +25,17 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     DATABASE_PATH=/data/queryjudge.db \
     MIGRATIONS_DIR=/app/drizzle \
+    PG_MIGRATIONS_DIR=/app/drizzle-pg \
     STATIC_DIR=/app/public
 WORKDIR /app
 COPY --from=build /out/ ./
 COPY --from=build /repo/packages/server/dist ./dist
 COPY --from=build /repo/packages/core/drizzle ./drizzle
+COPY --from=build /repo/packages/core/drizzle-pg ./drizzle-pg
+COPY --from=build /repo/scripts/docker-entrypoint.sh ./docker-entrypoint.sh
 COPY --from=build /repo/packages/web/dist ./public
 RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 3000
-CMD ["node", "dist/server.mjs"]
+CMD ["./docker-entrypoint.sh"]

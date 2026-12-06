@@ -25,7 +25,7 @@
 - 方言差异只允许出现在 `packages/core/dialect/pg/db/*`、`packages/server/src/db/postgres.ts` 及其会话适配器。
 - core 不得出现 `if (dialect === "pg")`；不得在 5 个方言文件之外新增 `unixepoch(` / `RANDOM(`。
 - PG schema 类型映射固定为：`text`（JSON 仍 text）/ `integer`（0/1 标志仍 integer）/ `real` → `double precision` / 时间戳 → `timestamptz(3)`？见 Task 3 的最终值：`timestamptz`，`precision: 0`，`mode: "date"`，且 `text` 列 `COLLATE "C"`。
-- 写路径使用 `SERIALIZABLE` + 最多 3 次重试（SQLSTATE `40001`/`40P01`），不得为了 PG 放宽现有不变量。
+- 写路径使用 `SERIALIZABLE` + 有界重试（默认 6 次尝试；SQLSTATE `40001`/`40P01`），不得为了 PG 放宽现有不变量。
 - 唯一约束错误必须通过方言中立的 `isUniqueViolation` 分类，重复邮箱仍 409，重复认领仍幂等。
 - 时间戳统一秒精度；`$defaultFn` 用 `dbNow()`，避免 PG 四舍五入与 SQLite 截断在 `.5s` 处差一秒。
 - PG 表必须有与 SQLite 迁移等价的 SQL 默认值（裸 SQL 依赖它们）。
@@ -668,7 +668,7 @@ Expected: FAIL — `../src/db/postgres` 不存在。
 - `unitOfWork`：`withSerializableRetry(() => db.transaction(async (tx) => { const out = []; for (const stmt of build(tx)) { const res = await stmt; out.push({ changes: res.rowCount ?? 0 }); } return out; }, { isolationLevel: "serializable" }))`。重试重新调用 `build`，每次用新的 `tx`。
 - `runSql`：`withSerializableRetry(() => db.transaction((tx) => tx.execute(query), { isolationLevel: "serializable" }))`，返回 `rowCount`。
 - `allSql`：`(await db.execute(query)).rows`，不做重试。
-- `withSerializableRetry`：最多 3 次，遇 `isRetryablePgError`（walk cause，`code === "40001" || code === "40P01"`）重试，否则抛。
+- `withSerializableRetry`：默认最多 6 次尝试（5 次重试；25 路并发实测 4 次不足），遇 `isRetryablePgError`（walk cause，`code === "40001" || code === "40P01"`）重试，否则抛。
 - `migratePgDatabase(pool, dir, opts)`：`pool.connect()` → `SELECT pg_advisory_lock($1)` → `migrate(drizzle(client, { schema }), { migrationsFolder: dir, migrationsSchema: opts?.migrationsSchema })` → unlock → release；失败也 unlock/release。
 - PG sessions DDL：
   ```sql

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createSessionStore, ensureSessionSchema } from "../src/adapters/sessions";
 import { loadConfig } from "../src/config";
 import { migrateDatabase, openDatabase, type SqliteHandle } from "../src/db/sqlite";
 import { buildRuntime } from "../src/runtime/services";
@@ -18,6 +19,7 @@ beforeAll(() => {
   raw = opened.raw;
   db = opened.db;
   migrateDatabase(db, MIGRATIONS);
+  ensureSessionSchema(raw);
 });
 
 afterAll(() => {
@@ -27,7 +29,7 @@ afterAll(() => {
 
 describe("buildRuntime", () => {
   it("maps the server config into core config", () => {
-    const runtime = buildRuntime(loadConfig({}), db, raw);
+    const runtime = buildRuntime(loadConfig({}), db, createSessionStore(raw));
     expect(runtime.services.config).toEqual({
       masterKey: "",
       credentialKey: undefined,
@@ -41,7 +43,7 @@ describe("buildRuntime", () => {
     const runtime = buildRuntime(
       loadConfig({ CREDENTIAL_KEY: "credential-key", DEMO_MODE: "true" }),
       db,
-      raw,
+      createSessionStore(raw),
     );
     expect(runtime.services.config).toEqual({
       masterKey: "",
@@ -56,13 +58,13 @@ describe("buildRuntime", () => {
     const runtime = buildRuntime(
       loadConfig({ COOKIE_SECURE: "false" }),
       db,
-      raw,
+      createSessionStore(raw),
     );
     expect(runtime.services.config.secureCookies).toBe(false);
   });
 
   it("wires in-process queues and leaves Workers AI unset", () => {
-    const runtime = buildRuntime(loadConfig({}), db, raw);
+    const runtime = buildRuntime(loadConfig({}), db, createSessionStore(raw));
     expect(runtime.services.queues.searchFetch).toBeDefined();
     expect(runtime.services.queues.llmAnnotate).toBeDefined();
     expect(runtime.queues.searchFetch).toBeDefined();
@@ -70,11 +72,11 @@ describe("buildRuntime", () => {
     expect(runtime.services.workersAi).toBeUndefined();
   });
 
-  it("creates the session schema", () => {
-    buildRuntime(loadConfig({}), db, raw);
-    const table = raw
-      .prepare("select name from sqlite_master where type = 'table' and name = 'sessions'")
-      .get();
-    expect(table).toEqual({ name: "sessions" });
+  it("uses the injected session store", async () => {
+    const runtime = buildRuntime(loadConfig({}), db, createSessionStore(raw));
+    await runtime.services.sessions.put("injected-key", "value");
+    expect(await runtime.services.sessions.get("injected-key")).toBe("value");
+    await runtime.services.sessions.delete("injected-key");
+    expect(await runtime.services.sessions.get("injected-key")).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import { auditLog } from "../audit/log";
 import type { Database } from "../db/database";
 import { insertApiTokenWithinLimit } from "../db/dialect";
 import { apiTokens, memberships, users } from "../db/schema";
+import { dbNow } from "../db/time";
 import { requireAuth, requireSession } from "../middleware/auth";
 import { demoGuard } from "../middleware/demo-guard";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -51,7 +52,7 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
   const { token, prefix } = generateApiToken();
   const tokenHash = await hashApiToken(token);
   const id = crypto.randomUUID();
-  const createdAt = new Date();
+  const createdAt = dbNow();
 
   const inserted = await insertApiTokenWithinLimit(db, {
     id,
@@ -60,7 +61,7 @@ tokens.post("/", demoGuard, zValidator("json", createSchema), async (c) => {
     name,
     tokenHash,
     prefix,
-    createdAtSeconds: Math.floor(createdAt.getTime() / 1000),
+    createdAt,
   });
   if (inserted === 0) {
     return c.json({ error: "token_limit_reached" }, 409);

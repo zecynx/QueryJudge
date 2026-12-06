@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { auditLog } from "../audit/log";
 import type { Database } from "../db/database";
+import { isUniqueViolation } from "../db/dialect";
 import {
   arbitrations,
   evalRounds,
@@ -69,24 +70,6 @@ async function loadVoteJudgments(db: Db, pairId: string) {
     // sees exactly the first two ballots that resolved the pair.
     .orderBy(asc(judgments.createdAt), asc(judgments.id))
     .limit(2);
-}
-
-/** True when `err` is the D1 unique-constraint rejection from the
- *  arbitrations partial unique index — i.e. a concurrent submit committed
- *  the pair's active ruling first. Drizzle wraps D1 errors as "Failed
- *  query: ..." with the real message in the cause chain, so walk it. */
-function isActiveArbitrationConflict(err: unknown): boolean {
-  const messages: string[] = [];
-  let current: unknown = err;
-  while (current instanceof Error) {
-    messages.push(current.message);
-    current = current.cause;
-  }
-  const text = messages.join("\n");
-  return (
-    text.includes("UNIQUE constraint failed") &&
-    text.includes("arbitrations.pair_id")
-  );
 }
 
 /** Fisher–Yates shuffle; the A/B order is deliberately NOT persisted, so
@@ -305,7 +288,7 @@ app.post(
       // ruling first: the partial unique index rejected this whole batch
       // (arbitration row AND judgment roll back together). Answer with the
       // established duplicate-submit contract instead of a bare 500.
-      if (isActiveArbitrationConflict(error)) {
+      if (isUniqueViolation(error, "arbitrations.pair")) {
         return c.json({ error: "not_arbitration" }, 409);
       }
       throw error;

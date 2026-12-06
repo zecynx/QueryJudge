@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tenants, users } from "@queryjudge/core/db/schema";
+import { createSessionStore, ensureSessionSchema } from "../src/adapters/sessions";
 import { loadConfig } from "../src/config";
 import { migrateDatabase, openDatabase, type SqliteHandle } from "../src/db/sqlite";
 import { createHttpApp } from "../src/http/app";
@@ -31,7 +32,8 @@ beforeAll(async () => {
   const opened = openDatabase(join(dir, "queryjudge.db"));
   raw = opened.raw;
   migrateDatabase(opened.db, MIGRATIONS);
-  const runtime = buildRuntime(loadConfig({}), opened.db, raw);
+  ensureSessionSchema(raw);
+  const runtime = buildRuntime(loadConfig({}), opened.db, createSessionStore(raw));
 
   const tenantId = crypto.randomUUID();
   const userId = crypto.randomUUID();
@@ -136,7 +138,12 @@ describe("session cookie secure flag", () => {
   } {
     const opened = openDatabase(":memory:");
     migrateDatabase(opened.db, MIGRATIONS);
-    const runtime = buildRuntime(loadConfig(env), opened.db, opened.raw);
+    ensureSessionSchema(opened.raw);
+    const runtime = buildRuntime(
+      loadConfig(env),
+      opened.db,
+      createSessionStore(opened.raw),
+    );
     return {
       app: createHttpApp({ services: runtime.services, staticDir }),
       raw: opened.raw,

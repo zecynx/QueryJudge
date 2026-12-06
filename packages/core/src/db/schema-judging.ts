@@ -7,26 +7,27 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { dbNow } from "./time";
 
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 const updatedAt = () =>
   integer("updated_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 const capturedAt = () =>
   integer("captured_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 const assignedAt = () =>
   integer("assigned_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 export const queries = sqliteTable(
   "queries",
@@ -337,7 +338,7 @@ export const raterQualifications = sqliteTable(
     examScore: real("exam_score"),
     qualifiedAt: integer("qualified_at", { mode: "timestamp" })
       .notNull()
-      .$defaultFn(() => new Date()),
+      .$defaultFn(dbNow),
     suspendedAt: integer("suspended_at", { mode: "timestamp" }),
     suspendReason: text("suspend_reason"),
   },

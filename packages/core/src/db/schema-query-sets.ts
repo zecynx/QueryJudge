@@ -7,11 +7,12 @@ import {
   text,
   type AnySQLiteColumn,
 } from "drizzle-orm/sqlite-core";
+import { dbNow } from "./time";
 
 const createdAt = () =>
   integer("created_at", { mode: "timestamp" })
     .notNull()
-    .$defaultFn(() => new Date());
+    .$defaultFn(dbNow);
 
 // A named, project-scoped collection of queries drawn from the library —
 // the unit later tasks sample evaluation rounds from. spec is the JSON

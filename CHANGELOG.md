@@ -4,6 +4,34 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [2.6.0] - 2026-12-06
+
+### Postgres（可选）
+
+- Node 自部署新增 Postgres 17 方言：设置 `DATABASE_URL` 即由同一镜像改连 PG（入口脚本选 `server-pg.mjs`）；未设置时仍是 SQLite 文件，默认行为不变
+- core 新增 `packages/core/dialect/pg/` 覆盖层（schema / schema-judging / schema-query-sets / database / dialect）与独立 `packages/core/drizzle-pg` 迁移；类型映射为 `real → double precision`、时间戳 `timestamptz`（秒精度）、文本 `COLLATE "C"`，SQLite 的枚举 text、JSON text 与 0/1 标志语义保持不变
+- 启动时自动应用 PG 迁移（`pg_advisory_lock` 防并发，账本 `drizzle.__drizzle_migrations`）并自动建 `sessions` 表；`PG_MIGRATIONS_DIR` 可覆盖迁移目录，`DATABASE_POOL_SIZE` 控制连接池（默认 10）
+- 写路径使用 `SERIALIZABLE` + 有界重试（最多 6 次，SQLSTATE `40001` / `40P01`，指数退避 + 抖动）；唯一约束按方言统一分类，重复邮箱/邀请仍 409，重复领取、仲裁与重评仍保持幂等
+- 新增 PG session store；成功启动的日志只显示脱敏后的 `DATABASE_URL`（scheme/host/database，不含密码）
+- 新增 schema 漂移门禁：PG 套件分别按 SQLite 与 PG 迁移建库，比较表、列类型、默认值、主键、索引与外键，任一分叉即失败
+- 新增 `pnpm build:pg`：组装 `.build/core-pg`、对 core/server 做 PG 专用类型检查并产出 `packages/server/dist/server-pg.mjs`；Docker 镜像内置两个入口与 `drizzle-pg`，按 `DATABASE_URL` 选择
+
+### CI
+
+- 新增 `pg` job（`postgres:17` service）：`pnpm build:pg` + `pnpm --filter @queryjudge/server test:pg`（适配器、HTTP、漂移三个套件）
+- `docker` job 增加 PG 容器 smoke：同一镜像设置 `DATABASE_URL` 后验证 `/api/health`、`/v1/health` 与首页
+
+### 文档
+
+- README 新增「Postgres（可选）」：Compose / `docker run` 示例、环境变量、启动迁移、单进程与无数据迁移说明；SQLite 仍为默认，Cloudflare Demo 仍用 D1
+- CONTRIBUTING 增加本地 PG 临时集群、`PG_TEST_URL` 强制项、`build:pg` 与 PG 迁移/漂移门禁流程
+
+### 未包含
+
+- 无 SQLite → Postgres 数据迁移；PG 从空库开始，去掉 `DATABASE_URL` 即回到原 SQLite 文件，两边数据不自动同步
+- 不支持多进程/多副本共享同一 PG；抓取与 LLM 队列、自愈调度器仍是进程内单实例
+- Cloudflare / D1 路径与官方 Demo 未改动
+
 ## [2.5.1] - 2026-12-06
 
 ### Landing Page

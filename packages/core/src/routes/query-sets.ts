@@ -1,9 +1,8 @@
 import { and, asc, count, countDistinct, desc, eq } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditLog } from "../audit/log";
-import type { Database } from "../db/database";
+import type { Database, DatabaseBatch } from "../db/database";
 import {
   evalRounds,
   projects,
@@ -443,7 +442,7 @@ app.post(
     for (let i = 0; i < statementCount; i += BATCH_STATEMENT_LIMIT) {
       const end = Math.min(i + BATCH_STATEMENT_LIMIT, statementCount);
       await db.unitOfWork((tx) => {
-        const statements: BatchItem<"sqlite">[] = [];
+        const statements: DatabaseBatch[] = [];
         for (let k = i; k < end; k++) {
           statements.push(
             k === 0

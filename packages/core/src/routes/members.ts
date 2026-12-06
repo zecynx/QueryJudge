@@ -4,7 +4,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { generateToken } from "../auth/crypto";
 import { auditLog } from "../audit/log";
-import { disableMemberWithAdminGuard } from "../db/dialect";
+import {
+  disableMemberWithAdminGuard,
+  isUniqueViolation,
+} from "../db/dialect";
 import { memberships, projects, users } from "../db/schema";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { tenantScope, type TenantAppEnv } from "../middleware/tenant";
@@ -158,7 +161,7 @@ members.post(
       // A concurrent invite racing on the same email: the unique
       // constraint is the final arbiter. Other constraint errors must not
       // be mislabeled, and the batch leaves no membership-less user.
-      if (err instanceof Error && err.message.includes("users.email")) {
+      if (isUniqueViolation(err, "users.email")) {
         return c.json({ error: "email_taken" }, 409);
       }
       throw err;

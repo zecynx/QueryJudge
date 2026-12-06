@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config";
+import { formatPgUrlForLog, loadConfig } from "../src/config";
 
 describe("loadConfig", () => {
   it("applies the documented defaults", () => {
@@ -63,5 +63,44 @@ describe("loadConfig", () => {
 
   it("rejects a non-positive concurrency", () => {
     expect(() => loadConfig({ SCORING_CONCURRENCY: "0" })).toThrow(/SCORING_CONCURRENCY/);
+  });
+
+  it("leaves the database URL unset by default", () => {
+    expect(loadConfig({}).databaseUrl).toBeUndefined();
+  });
+
+  it("prefers DATABASE_URL and ignores DATABASE_PATH", () => {
+    const cfg = loadConfig({
+      DATABASE_URL: "postgres://u:p@h:5432/db",
+      DATABASE_PATH: "/data/x.db",
+    });
+    expect(cfg.databaseUrl).toBe("postgres://u:p@h:5432/db");
+  });
+
+  it("defaults the database pool size", () => {
+    expect(loadConfig({}).databasePoolSize).toBe(10);
+    expect(loadConfig({ DATABASE_POOL_SIZE: "25" }).databasePoolSize).toBe(25);
+  });
+
+  it("validates DATABASE_POOL_SIZE", () => {
+    expect(() => loadConfig({ DATABASE_POOL_SIZE: "0" })).toThrow(/DATABASE_POOL_SIZE/);
+    expect(() => loadConfig({ DATABASE_POOL_SIZE: "many" })).toThrow(/DATABASE_POOL_SIZE/);
+  });
+
+  it("defaults PG migrations dir", () => {
+    expect(loadConfig({}).pgMigrationsDir).toBe("../core/drizzle-pg");
+    expect(loadConfig({ PG_MIGRATIONS_DIR: "/app/drizzle-pg" }).pgMigrationsDir).toBe(
+      "/app/drizzle-pg",
+    );
+  });
+
+  it("redacts the database password in logs", () => {
+    expect(formatPgUrlForLog("postgres://u:secret@db.internal:5432/qj")).toBe(
+      "postgres://db.internal:5432/qj",
+    );
+    expect(formatPgUrlForLog("postgresql://u:p%40ss@db:5432/qj?sslmode=require")).toBe(
+      "postgresql://db:5432/qj",
+    );
+    expect(formatPgUrlForLog("postgres://db/qj")).toBe("postgres://db/qj");
   });
 });

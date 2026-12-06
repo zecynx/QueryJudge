@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { createSession, destroySession } from "../auth/session";
+import { isUniqueViolation } from "../db/dialect";
 import { memberships, setupState, tenants, users } from "../db/schema";
 import {
   SESSION_COOKIE,
@@ -61,13 +62,11 @@ auth.post("/register", zValidator("json", registerSchema), async (c) => {
       }),
     ]);
   } catch (err) {
-    if (err instanceof Error && err.message.includes("UNIQUE constraint failed")) {
-      if (err.message.includes("setup_state.id")) {
-        return c.json({ error: "bootstrap_conflict" }, 409);
-      }
-      if (err.message.includes("users.email")) {
-        return c.json({ error: "email_taken" }, 409);
-      }
+    if (isUniqueViolation(err, "setup_state.id")) {
+      return c.json({ error: "bootstrap_conflict" }, 409);
+    }
+    if (isUniqueViolation(err, "users.email")) {
+      return c.json({ error: "email_taken" }, 409);
     }
     throw err;
   }
