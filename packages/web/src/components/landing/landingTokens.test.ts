@@ -31,7 +31,7 @@ describe("landing surface tokens", () => {
   });
 
   it("scopes the lifted dark values to html.dark", () => {
-    expect(landingSource).toContain(":global(html.dark) .landing");
+    expect(landingSource).toContain(":global(html.dark .landing)");
     expect(landingSource).toContain("--text-faint: #8b8b94;");
     expect(landingSource).toContain("--grade-0: #9aa3ae;");
     expect(contrast("#8b8b94", "#111113")).toBeGreaterThanOrEqual(4.5);

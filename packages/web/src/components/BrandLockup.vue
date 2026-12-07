@@ -38,15 +38,15 @@ withDefaults(
   display: block;
 }
 
-.brand-mark__light {
+.brand-mark img.brand-mark__light {
   display: none;
 }
 
-:global(html:not(.dark)) .brand-mark__light {
+:global(html:not(.dark) .brand-mark img.brand-mark__light) {
   display: block;
 }
 
-:global(html:not(.dark)) .brand-mark__dark {
+:global(html:not(.dark) .brand-mark img.brand-mark__dark) {
   display: none;
 }
 </style>

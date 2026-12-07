@@ -33,8 +33,13 @@ describe("BrandLockup", () => {
   });
 
   it("switches variants with the html dark class", () => {
-    expect(source).toContain("html:not(.dark)");
+    expect(source).toContain(":global(html:not(.dark) .brand-mark img.brand-mark__light)");
+    expect(source).toContain(":global(html:not(.dark) .brand-mark img.brand-mark__dark)");
     expect(source).toContain(".brand-mark__light");
     expect(source).toContain(".brand-mark__dark");
+  });
+
+  it("hides the light artwork by default in dark mode", () => {
+    expect(source).toContain(".brand-mark img.brand-mark__light");
   });
 });

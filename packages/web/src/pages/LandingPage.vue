@@ -311,7 +311,7 @@ docker run -d -p 3000:3000 \
 
 /* Dark landing surfaces are darker than the app shell; lift faint text and
  * the grade-0 numeral to meet 4.5:1 contrast on --surface (#111113). */
-:global(html.dark) .landing {
+:global(html.dark .landing) {
   --text-faint: #8b8b94;
   --grade-0: #9aa3ae;
 }
