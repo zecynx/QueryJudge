@@ -59,4 +59,28 @@ describe("logo assets (2026-12 official version)", () => {
     expect(lockup).not.toContain("<text");
     expect(lockup).not.toContain("@font-face");
   });
+
+  const icon = readFileSync(resolve(process.cwd(), "public/logo.svg"), "utf8");
+
+  it("favicon is the new Q on a dark rounded tile", () => {
+    expect(icon).toContain('viewBox="0 0 512 512"');
+    expect(icon).toContain('fill="#111113"');
+    expect(icon).toContain('rx="112"');
+    expect(icon).toContain("#FBFCFD");
+    expect(icon).toContain("#68A8FD");
+  });
+
+  it("keeps the light-theme lockup unreferenced until the light theme ships", () => {
+    const light = readFileSync(resolve(process.cwd(), "public/logo-lockup-light.svg"), "utf8");
+    expect(light).toContain("#042262");
+    for (const source of [landing, login, setup, layout]) {
+      expect(source).not.toContain("logo-lockup-light");
+    }
+  });
+
+  it("leaves no references to the retired dark-tile icon", () => {
+    for (const source of [landing, login, setup, layout]) {
+      expect(source).not.toContain("logo-dark");
+    }
+  });
 });
