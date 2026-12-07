@@ -134,3 +134,35 @@ html.dark {
   right: var(--space-4);
   z-index: 20;
 }
+
+.el-radio-button {
+  --el-radio-button-checked-bg-color: var(--accent-fill);
+  --el-radio-button-checked-border-color: var(--accent-fill);
+  --el-radio-button-checked-text-color: var(--on-accent);
+}
+
+.el-radio__input.is-checked .el-radio__inner {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+
+.el-checkbox {
+  --el-checkbox-checked-bg-color: var(--accent-fill);
+  --el-checkbox-checked-input-border-color: var(--accent-fill);
+  --el-checkbox-checked-icon-color: var(--on-accent);
+}
+
+.el-switch {
+  --el-switch-on-color: var(--accent-fill);
+}
+
+.el-pager li.is-active {
+  background-color: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+:root,
+html.dark,
+.el-picker-panel {
+  --el-datepicker-active-color: var(--accent-fill);
+}

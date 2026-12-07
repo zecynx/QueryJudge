@@ -53,6 +53,7 @@ function onUpdate(value: unknown): void {
   --el-input-focus-border-color: var(--accent);
   --el-input-text-color: var(--text);
   --el-input-placeholder-color: var(--text-faint);
+  --el-datepicker-active-color: var(--accent-fill);
   max-width: 280px;
 }
 

@@ -34,7 +34,7 @@ function onUpdate(value: string | number | boolean): void {
 
 <style scoped>
 .app-switch {
-  --el-switch-on-color: var(--accent);
+  --el-switch-on-color: var(--accent-fill);
   --el-switch-off-color: var(--line-strong);
 }
 

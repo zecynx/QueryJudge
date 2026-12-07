@@ -35,8 +35,9 @@ function onUpdate(value: string | number | boolean): void {
 
 <style scoped>
 .app-checkbox {
-  --el-checkbox-checked-bg-color: var(--accent);
-  --el-checkbox-checked-input-border-color: var(--accent);
+  --el-checkbox-checked-bg-color: var(--accent-fill);
+  --el-checkbox-checked-input-border-color: var(--accent-fill);
+  --el-checkbox-checked-icon-color: var(--on-accent);
   --el-checkbox-checked-text-color: var(--text);
   --el-checkbox-input-border-color-hover: var(--accent);
   --el-checkbox-text-color: var(--text);

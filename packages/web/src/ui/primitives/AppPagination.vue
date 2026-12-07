@@ -61,7 +61,8 @@ function onPageSize(value: number): void {
 }
 
 .app-pagination :deep(.el-pager li.is-active) {
-  color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-weight: 600;
 }
 </style>
