@@ -70,9 +70,14 @@ describe("logo assets (2026-12 official version)", () => {
     expect(icon).toContain("#68A8FD");
   });
 
-  it("keeps the light-theme lockup unreferenced until the light theme ships", () => {
+  it("light lockup is trimmed to its artwork and keeps the official colors", () => {
     const light = readFileSync(resolve(process.cwd(), "public/logo-lockup-light.svg"), "utf8");
+    expect(light).toContain('viewBox="225 210 1754 278"');
+    expect(light).not.toContain("<metadata>");
+    expect(light).not.toContain("M0 0L2172 0L2172 724L0 724L0 0Z");
     expect(light).toContain("#042262");
+    expect(light).toContain("#0267FE");
+    expect(light).toContain("#76A7FD");
     for (const source of [landing, login, setup, layout]) {
       expect(source).not.toContain("logo-lockup-light");
     }
