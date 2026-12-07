@@ -48,3 +48,15 @@ describe("integrated wordmark lockup", () => {
     }
   });
 });
+
+describe("logo assets (2026-12 official version)", () => {
+  const lockup = readFileSync(resolve(process.cwd(), "public/logo-lockup.svg"), "utf8");
+
+  it("lockup is the official dark version trimmed to its artwork", () => {
+    expect(lockup).toContain('viewBox="179 166 1396 219"');
+    expect(lockup).toContain("#FBFCFD");
+    expect(lockup).toContain("#68A8FD");
+    expect(lockup).not.toContain("<text");
+    expect(lockup).not.toContain("@font-face");
+  });
+});
