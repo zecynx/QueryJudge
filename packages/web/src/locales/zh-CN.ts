@@ -1,4 +1,8 @@
 export default {
+  theme: {
+    toLight: "切换到浅色主题",
+    toDark: "切换到深色主题",
+  },
   layout: {
     brand: "QueryJudge",
     navWork: "运行",
