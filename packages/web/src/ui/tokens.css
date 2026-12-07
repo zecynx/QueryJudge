@@ -1,80 +1,55 @@
-/* QueryJudge UI tokens.
- *
- * :root keeps light values as fallback for un-migrated pages. The
- * authenticated app mounts with `html.dark`; public auth pages and the
- * Landing page opt into the same dark tokens with a `.dark-surface` wrapper,
- * keeping relevance as the only saturated data color.
- */
+/* QueryJudge UI tokens. Light is the default; html.dark overrides. */
 :root {
-  --paper: #fbfbf9;
-  --ink: #1a1d21;
-  --ink-soft: #5c6470;
-  --line: #e3e4de;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
 
-  --grade-0: #9aa3ae;
-  --grade-1: #c98f2e;
-  --grade-2: #2f8f83;
-  --grade-3: #1e7a4c;
+  /* surface/text/line/accent/status/grade/font/space/radius/motion */
+  --bg: #FAFAF7;
+  --surface: #FFFFFF;
+  --surface-raised: #F4F4EF;
+  --surface-hover: #EDEDE7;
+  --overlay: rgba(26, 29, 33, 0.32);
+  --line: #E3E4DE;
+  --line-strong: #C9CCC5;
+  --text: #1A1D21;
+  --text-muted: #4F5763;
+  --text-faint: #636C79;
 
   --accent: #0267FE;
   --accent-strong: #0252CC;
-  --el-color-primary: var(--accent);
-  --el-color-primary-light-3: #93c5fd;
-  --el-color-primary-light-5: #bfdbfe;
-  --el-color-primary-light-7: #dbeafe;
-  --el-color-primary-light-8: #eff6ff;
-  --el-color-primary-light-9: #f0f7ff;
-  --el-color-primary-dark-2: var(--accent-strong);
-}
+  --accent-on-tint: #0252CC;
+  --accent-fill: #0267FE;
+  --accent-fill-hover: #0252CC;
+  --accent-fill-active: #013E9E;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(2, 103, 254, 0.08);
+  --focus: #0267FE;
 
-html.dark,
-.dark-surface {
-  color-scheme: dark;
+  --success: #15803D;
+  --success-on-tint: #166534;
+  --warning: #B45309;
+  --warning-on-tint: #92400E;
+  --danger: #BE123C;
+  --danger-on-tint: #BE123C;
+  --info: #64748B;
+  --info-on-tint: #475569;
 
-  /* surface */
-  --bg: #09090b;
-  --surface: #111113;
-  --surface-raised: #18181b;
-  --surface-hover: #1f1f23;
-  --overlay: rgba(9, 9, 11, 0.72);
+  --danger-fill: #BE123C;
+  --danger-fill-hover: #A30F33;
+  --danger-fill-active: #8A0C2B;
+  --on-danger: #FFFFFF;
+  --warning-fill: #B45309;
+  --warning-fill-hover: #92400E;
+  --warning-fill-active: #78350F;
+  --on-warning: #FFFFFF;
 
-  /* line */
-  --line: #27272a;
-  --line-strong: #3f3f46;
+  --grade-0: #6B7280;
+  --grade-1: #C2410C;
+  --grade-2: #A16207;
+  --grade-3: #15803D;
+  --on-grade: #FFFFFF;
 
-  /* text */
-  --text: #fafafa;
-  --text-muted: #a1a1aa;
-  --text-faint: #71717a;
-
-  /* accent: interaction + AI only (logo blue) */
-  --accent: #68A8FD;
-  --accent-strong: #4593F2;
-  --accent-soft: rgba(104, 168, 253, 0.12);
-  --focus: rgba(104, 168, 253, 0.45);
-
-  /* status */
-  --success: #4ade80;
-  --warning: #fbbf24;
-  --danger: #fb7185;
-  --info: #a1a1aa;
-
-  /* relevance heat scale (0-3) */
-  --grade-0: #71717a;
-  --grade-1: #fb923c;
-  --grade-2: #facc15;
-  --grade-3: #4ade80;
-
-  /* legacy aliases used by un-migrated pages */
-  --paper: var(--bg);
-  --ink: var(--text);
-  --ink-soft: var(--text-muted);
-
-  /* type */
   --font-sans: "Inter", system-ui, -apple-system, "PingFang SC", sans-serif;
-
-  /* space / radius / motion */
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -84,10 +59,73 @@ html.dark,
   --space-12: 48px;
   --radius: 0px;
   --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
+
+  --paper: var(--bg);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
 }
 
-html.dark body {
+/* Transitional scope: removed once pages use the global theme. */
+html.dark,
+.dark-surface {
+  color-scheme: dark;
+
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-raised: #18181b;
+  --surface-hover: #1f1f23;
+  --overlay: rgba(9, 9, 11, 0.72);
+  --line: #27272a;
+  --line-strong: #3f3f46;
+  --text: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-faint: #71717a;
+
+  --accent: #68A8FD;
+  --accent-strong: #4593F2;
+  --accent-on-tint: #68A8FD;
+  --accent-fill: #2E6BE0;
+  --accent-fill-hover: #3370E6;
+  --accent-fill-active: #2A63D4;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(104, 168, 253, 0.12);
+  --focus: #68A8FD;
+
+  --success: #4ade80;
+  --success-on-tint: #4ade80;
+  --warning: #fbbf24;
+  --warning-on-tint: #fbbf24;
+  --danger: #fb7185;
+  --danger-on-tint: #fb7185;
+  --info: #a1a1aa;
+  --info-on-tint: #a1a1aa;
+
+  --danger-fill: #FB7185;
+  --danger-fill-hover: #FC8A9B;
+  --danger-fill-active: #F85D75;
+  --on-danger: #09090B;
+  --warning-fill: #FBBF24;
+  --warning-fill-hover: #FCD34D;
+  --warning-fill-active: #F59E0B;
+  --on-warning: #09090B;
+
+  --grade-0: #71717a;
+  --grade-1: #fb923c;
+  --grade-2: #facc15;
+  --grade-3: #4ade80;
+  --on-grade: #09090B;
+
+  --paper: var(--bg);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+}
+
+html,
+body {
   background: var(--bg);
   color: var(--text);
+}
+
+body {
   font-family: var(--font-sans);
 }

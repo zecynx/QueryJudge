@@ -343,7 +343,7 @@ describe("auth dark scope", () => {
   it("extends the dark token blocks to a .dark-surface wrapper", () => {
     expect(tokensCss).toMatch(/html\.dark,\s*\.dark-surface\s*\{/);
     expect(themeCss).toMatch(/html\.dark,\s*\.dark-surface\s*\{/);
-    expect(themeCss).toMatch(/\.dark-surface \.el-button--primary/);
+    expect(themeCss).toMatch(/\.el-button--primary:not\(\.is-text\)/);
   });
 
   it("auth pages opt into dark-surface without direct Element Plus usage", () => {

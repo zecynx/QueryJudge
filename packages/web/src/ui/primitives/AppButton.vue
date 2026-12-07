@@ -93,10 +93,15 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
   --el-button-active-text-color: var(--text);
 }
 
-.app-button--primary,
+.app-button--primary {
+  --el-button-text-color: var(--on-accent);
+  --el-button-hover-text-color: var(--on-accent);
+  --el-button-active-text-color: var(--on-accent);
+}
+
 .app-button--danger {
-  --el-button-text-color: var(--bg);
-  --el-button-hover-text-color: var(--bg);
-  --el-button-active-text-color: var(--bg);
+  --el-button-text-color: var(--on-danger);
+  --el-button-hover-text-color: var(--on-danger);
+  --el-button-active-text-color: var(--on-danger);
 }
 </style>
