@@ -34,6 +34,6 @@ const canManage = computed(() =>
 .empty-hint {
   margin: 0;
   font-size: 13px;
-  color: #909399;
+  color: var(--text-muted);
 }
 </style>

@@ -29,6 +29,6 @@ const router = useRouter();
 .forbidden-hint {
   margin: 0;
   font-size: 14px;
-  color: #909399;
+  color: var(--text-muted);
 }
 </style>

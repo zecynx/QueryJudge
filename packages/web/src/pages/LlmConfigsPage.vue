@@ -1335,7 +1335,7 @@ onUnmounted(stopPolling);
   font-weight: 600;
 }
 :deep(.wrong-row) {
-  background: rgba(248, 113, 113, 0.12);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 @media (max-width: 720px) {

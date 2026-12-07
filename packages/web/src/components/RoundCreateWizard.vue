@@ -1409,7 +1409,7 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .file-name {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-muted);
   word-break: break-all;
 }
 .file-input {
@@ -1429,7 +1429,7 @@ async function copySample(text: string, index: number): Promise<void> {
 }
 .field-hint {
   font-size: 12px;
-  color: #909399;
+  color: var(--text-muted);
   line-height: 1.4;
 }
 .locked-hint {
