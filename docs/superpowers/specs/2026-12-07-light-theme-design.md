@@ -266,7 +266,7 @@ QueryJudge 目前是深色单主题。用户需要两件事：
    - `--el-datepicker-active-color` → `--accent-fill`（选中日文字为白色）。
 5. **tint 上的文字使用 on-tint 强变体**：
    - `StatusBadge`、`ModeCard` 的“已选”、demo banner、Login 的 setup link 改用 `--accent-on-tint`/对应状态 on-tint。
-   - Element Plus 默认 `el-alert`、`el-message`、light effect `el-tag`、`el-select` 选中项，以及 text/link 按钮 hover 的文字，在 `theme.css` 中映射到 on-tint 变体；`AppAlert` 的标题/描述已用 `--text`/`--text-muted`，不受影响。
+   - Element Plus 默认 `el-alert`、`el-message`、light effect `el-tag`、`el-select` 选中项，以及 primary text / link 按钮 hover 的文字，在 `theme.css` 中映射到 on-tint 变体；`AppAlert` 的标题/描述已用 `--text`/`--text-muted`，不受影响。
    - 深色 on-tint 与 base 相同，浅色用更深的值。
 6. **状态浅底**用 `color-mix` 从语义色派生，避免深色专用 rgba 写死：
    - `--el-color-success-light-8/9`、warning、danger、info 同理。
