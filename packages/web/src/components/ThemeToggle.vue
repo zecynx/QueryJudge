@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { Moon, Sunny } from "@element-plus/icons-vue";
-import { ElIcon } from "element-plus";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -20,10 +19,8 @@ const label = computed(() => (isDark.value ? t("theme.toLight") : t("theme.toDar
     :title="label"
     @click="toggleTheme"
   >
-    <el-icon :size="15">
-      <Moon v-if="isDark" />
-      <Sunny v-else />
-    </el-icon>
+    <Moon v-if="isDark" class="theme-toggle__icon" />
+    <Sunny v-else class="theme-toggle__icon" />
   </button>
 </template>
 
@@ -54,5 +51,10 @@ const label = computed(() => (isDark.value ? t("theme.toLight") : t("theme.toDar
 .theme-toggle:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+.theme-toggle__icon {
+  width: 15px;
+  height: 15px;
 }
 </style>
