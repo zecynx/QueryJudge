@@ -33,6 +33,8 @@ function blend(foreground: string, background: string, alpha: number): string {
 }
 
 const tokens = readFileSync(resolve(process.cwd(), "src/ui/tokens.css"), "utf8");
+const theme = readFileSync(resolve(process.cwd(), "src/ui/theme.css"), "utf8");
+const dataTable = readFileSync(resolve(process.cwd(), "src/ui/patterns/DataTable.vue"), "utf8");
 
 describe("theme contrast", () => {
   it("keeps light body and metadata text at AA", () => {
@@ -71,6 +73,18 @@ describe("theme contrast", () => {
     }
     expect(contrast("#0267FE", "#FFFFFF")).toBeGreaterThanOrEqual(3);
     expect(contrast("#68A8FD", "#09090B")).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps loading overlays readable in both themes", () => {
+    const lightMask = blend("#1A1D21", "#FFFFFF", 0.32);
+    const darkMask = blend("#09090B", "#111113", 0.72);
+    expect(contrast("#1A1D21", lightMask)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#FAFAFA", darkMask)).toBeGreaterThanOrEqual(4.5);
+
+    expect(theme).toContain(".el-loading-mask .el-loading-spinner .el-loading-text");
+    expect(theme).toContain(".el-loading-mask .el-loading-spinner .path");
+    expect(theme).toContain("stroke: var(--text)");
+    expect(dataTable).toMatch(/\.data-table__loading\s*\{[^}]*color:\s*var\(--text\)/);
   });
 
   it("pins the exact light/dark token values", () => {

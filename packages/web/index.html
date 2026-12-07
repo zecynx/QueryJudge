@@ -10,16 +10,17 @@
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <script>
       (() => {
+        let stored = null;
         try {
-          const stored = localStorage.getItem("qj-theme");
-          const systemDark =
-            typeof window.matchMedia === "function" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches;
-          const dark = stored ? stored === "dark" : systemDark;
-          document.documentElement.classList.toggle("dark", dark);
+          stored = localStorage.getItem("qj-theme");
         } catch {
-          /* storage unavailable: CSS defaults to light */
+          /* storage unavailable: follow the OS preference */
         }
+        const systemDark =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const dark = stored === "light" || stored === "dark" ? stored === "dark" : systemDark;
+        document.documentElement.classList.toggle("dark", dark);
       })();
     </script>
     <title>QueryJudge · AI 驱动的搜索相关性评估</title>

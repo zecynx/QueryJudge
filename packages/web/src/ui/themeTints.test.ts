@@ -38,4 +38,10 @@ describe("text on tint", () => {
       expect(theme).toContain(fragment);
     }
   });
+
+  it("uses tag selectors that beat Element Plus specificity", () => {
+    for (const tone of ["primary", "success", "warning", "danger", "error", "info"]) {
+      expect(theme).toContain(`.el-tag.el-tag--${tone}`);
+    }
+  });
 });

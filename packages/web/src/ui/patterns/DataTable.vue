@@ -137,7 +137,7 @@ function onRowClick(row: Record<string, unknown>): void {
   align-items: center;
   justify-content: center;
   background: var(--overlay);
-  color: var(--text-muted);
+  color: var(--text);
   font-size: 12px;
 }
 </style>
