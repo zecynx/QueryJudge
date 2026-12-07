@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const landingSource = readFileSync(resolve(process.cwd(), "src/pages/LandingPage.vue"), "utf8");
+const tokens = readFileSync(resolve(process.cwd(), "src/ui/tokens.css"), "utf8");
 
 function channel(value: number): number {
   const normalized = value / 255;
@@ -22,15 +23,18 @@ function contrast(foreground: string, background: string): number {
 }
 
 describe("landing surface tokens", () => {
-  const surface = "#111113";
-
-  it("lifts faint text to WCAG AA on the landing surface", () => {
-    expect(landingSource).toContain("--text-faint: #8b8b94;");
-    expect(contrast("#8b8b94", surface)).toBeGreaterThanOrEqual(4.5);
+  it("keeps light faint text and grade-0 numerals at AA on paper", () => {
+    expect(tokens).toContain("--text-faint: #636C79;");
+    expect(tokens).toContain("--grade-0: #6B7280;");
+    expect(contrast("#636C79", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#6B7280", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("lifts grade-0 numerals to WCAG AA on the landing surface", () => {
+  it("scopes the lifted dark values to html.dark", () => {
+    expect(landingSource).toContain(":global(html.dark) .landing");
+    expect(landingSource).toContain("--text-faint: #8b8b94;");
     expect(landingSource).toContain("--grade-0: #9aa3ae;");
-    expect(contrast("#9aa3ae", surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#8b8b94", "#111113")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#9aa3ae", "#111113")).toBeGreaterThanOrEqual(4.5);
   });
 });

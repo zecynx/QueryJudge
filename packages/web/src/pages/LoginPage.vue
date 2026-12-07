@@ -14,6 +14,8 @@ import {
   type FormInstance,
   type FormRules,
 } from "../ui";
+import BrandLockup from "../components/BrandLockup.vue";
+import ThemeToggle from "../components/ThemeToggle.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -77,11 +79,12 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-page dark-surface">
+  <div class="login-page">
+    <ThemeToggle class="auth-theme-toggle" />
     <div class="login-shell">
       <aside class="login-brand">
         <div class="brand-lockup">
-          <img src="/logo-lockup.svg" width="191" height="30" alt="QueryJudge" class="brand-mark-logo">
+          <BrandLockup :width="191" :height="30" />
           <div class="brand-caption">{{ t("page.login.brandCaption") }}</div>
         </div>
         <p class="brand-tagline">{{ t("page.login.tagline") }}</p>
@@ -164,6 +167,7 @@ async function onSubmit(): Promise<void> {
   overflow-y: auto;
   min-height: 100vh;
   padding: var(--space-8) var(--space-6);
+  padding-top: max(var(--space-8), 56px);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -188,10 +192,6 @@ async function onSubmit(): Promise<void> {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
-}
-
-.brand-mark-logo {
-  display: block;
 }
 
 .brand-caption {

@@ -7,45 +7,44 @@ const landing = readFileSync(resolve(process.cwd(), "src/pages/LandingPage.vue")
 const login = readFileSync(resolve(process.cwd(), "src/pages/LoginPage.vue"), "utf8");
 const setup = readFileSync(resolve(process.cwd(), "src/pages/SetupPage.vue"), "utf8");
 const layout = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
+const brand = readFileSync(resolve(process.cwd(), "src/components/BrandLockup.vue"), "utf8");
 
 // The integrated lockup (magnifier-Q as the letter Q of "QueryJudge") replaces
-// the icon+text combo. viewBox 168×26.2 at font-size 28 units, so display
-// height ≈ fontSize × 26.2/28.
+// the icon+text combo. BrandLockup swaps dark/light artwork per theme.
 
 describe("integrated wordmark lockup", () => {
-  it("uses the lockup as the whole nav wordmark", () => {
-    expect(landing).toMatch(/<span class="wordmark">\s*<img[^>]*src="\/logo-lockup\.svg"[^>]*height="17"/);
+  it("uses the theme-aware lockup as the whole nav wordmark", () => {
+    expect(landing).toMatch(/<span class="wordmark">\s*<BrandLockup[^>]*:width="108"[^>]*:height="17"/);
     // No separate text or icon remains inside the wordmark
     expect(landing).not.toMatch(/<span class="wordmark">[^<]*QueryJudge/);
     expect(landing).not.toMatch(/\.wordmark::before/);
-    expect(landing).not.toMatch(/<span class="wordmark">\s*<img[^>]*\/logo\.svg/);
+    expect(landing).not.toMatch(/<span class="wordmark">\s*<img/);
   });
 
   it("uses the lockup in the footer wordmark", () => {
-    expect(landing).toMatch(/footer-word[\s\S]{0,200}?src="\/logo-lockup\.svg"[\s\S]{0,100}?height="12"/);
+    expect(landing).toMatch(/footer-word[\s\S]{0,200}?<BrandLockup[^>]*:width="76"[^>]*:height="12"/);
     expect(landing).not.toMatch(/<span class="footer-word">[^<]*QueryJudge/);
   });
 
   it("uses the lockup on the login brand", () => {
-    expect(login).toMatch(/brand-lockup[\s\S]{0,200}?<img[^>]*src="\/logo-lockup\.svg"[^>]*height="30"/);
+    expect(login).toMatch(/brand-lockup[\s\S]{0,200}?<BrandLockup[^>]*:width="191"[^>]*:height="30"/);
     expect(login).not.toMatch(/class="brand-mark"/);
     expect(login).not.toMatch(/>QJ</);
     expect(login).not.toMatch(/<div class="brand-wordmark">/);
   });
 
   it("uses the lockup on the setup brand", () => {
-    expect(setup).toMatch(/setup-brand[\s\S]{0,300}?src="\/logo-lockup\.svg"[\s\S]{0,100}?height="17"/);
+    expect(setup).toMatch(/setup-brand[\s\S]{0,300}?<BrandLockup[^>]*:width="108"[^>]*:height="17"/);
     expect(setup).not.toMatch(/<span class="brand-wordmark">/);
   });
 
   it("uses the lockup in the app header brand", () => {
-    expect(layout).toMatch(/app-brand[\s\S]{0,200}?src="\/logo-lockup\.svg"[\s\S]{0,100}?height="16"/);
+    expect(layout).toMatch(/app-brand[\s\S]{0,200}?<BrandLockup[^>]*:width="102"[^>]*:height="16"/);
   });
 
   it("names the brand for screen readers", () => {
-    for (const source of [landing, login, setup, layout]) {
-      expect(source).toMatch(/<img[^>]*src="\/logo-lockup\.svg"[^>]*alt="QueryJudge"/);
-    }
+    expect(brand).toContain('{ alt: "QueryJudge" }');
+    expect(brand).toContain(':alt="alt"');
   });
 });
 
@@ -78,9 +77,6 @@ describe("logo assets (2026-12 official version)", () => {
     expect(light).toContain("#042262");
     expect(light).toContain("#0267FE");
     expect(light).toContain("#76A7FD");
-    for (const source of [landing, login, setup, layout]) {
-      expect(source).not.toContain("logo-lockup-light");
-    }
   });
 
   it("leaves no references to the retired dark-tile icon", () => {

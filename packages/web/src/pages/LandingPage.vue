@@ -18,6 +18,8 @@ import { resolveLandingCta } from "../landing-cta";
 import { useAuthStore } from "../stores/auth";
 import { useCurrentProjectStore } from "../stores/currentProject";
 import { AppButton } from "../ui";
+import BrandLockup from "../components/BrandLockup.vue";
+import ThemeToggle from "../components/ThemeToggle.vue";
 
 const { t, tm } = useI18n();
 const router = useRouter();
@@ -98,10 +100,10 @@ async function enterAs(role: DemoRole): Promise<void> {
 </script>
 
 <template>
-  <div class="landing dark-surface">
+  <div class="landing">
     <header class="landing-nav">
       <div class="nav-inner">
-        <span class="wordmark"><img src="/logo-lockup.svg" width="108" height="17" alt="QueryJudge" class="wordmark-logo"></span>
+        <span class="wordmark"><BrandLockup :width="108" :height="17" /></span>
         <nav class="nav-links" :aria-label="t('page.landing.navAria')">
           <a class="nav-link" href="#modes">{{ t("page.landing.navModes") }}</a>
           <a class="nav-link" href="#results">{{ t("page.landing.navResults") }}</a>
@@ -126,6 +128,7 @@ async function enterAs(role: DemoRole): Promise<void> {
           <AppButton v-else variant="primary" size="sm" :loading="entering" @click="onCta">
             {{ ctaLabel }}
           </AppButton>
+          <ThemeToggle />
         </div>
       </div>
     </header>
@@ -282,7 +285,7 @@ docker run -d -p 3000:3000 \
         @cta="onCta"
       />
       <div class="footer-inner">
-        <span class="footer-word"><img src="/logo-lockup.svg" width="76" height="12" alt="QueryJudge" class="footer-logo"></span>
+        <span class="footer-word"><BrandLockup :width="76" :height="12" /></span>
         <div class="footer-meta">
           <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
           <span class="footer-sep">·</span>
@@ -304,8 +307,11 @@ docker run -d -p 3000:3000 \
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  /* Landing surfaces are darker than the app shell; lift faint text and the
-   * grade-0 numeral to meet 4.5:1 contrast on --surface (#111113). */
+}
+
+/* Dark landing surfaces are darker than the app shell; lift faint text and
+ * the grade-0 numeral to meet 4.5:1 contrast on --surface (#111113). */
+:global(html.dark) .landing {
   --text-faint: #8b8b94;
   --grade-0: #9aa3ae;
 }
@@ -341,10 +347,6 @@ docker run -d -p 3000:3000 \
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
-}
-
-.wordmark-logo {
-  flex: none;
 }
 
 .nav-links {
@@ -701,10 +703,6 @@ section[id] {
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
-}
-
-.footer-logo {
-  flex: none;
 }
 
 .footer-meta {

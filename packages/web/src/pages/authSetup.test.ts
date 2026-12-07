@@ -30,6 +30,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { ApiError, api } from "../api/client";
+import { setTheme } from "../composables/useTheme";
 import { i18n } from "../i18n";
 import LoginPage from "./LoginPage.vue";
 import loginSource from "./LoginPage.vue?raw";
@@ -87,6 +88,8 @@ beforeEach(() => {
   routerReplace.mockReset();
   routeQuery.value = {};
   document.body.innerHTML = "";
+  localStorage.clear();
+  setTheme("light");
 });
 
 afterEach(() => {
@@ -95,7 +98,7 @@ afterEach(() => {
 });
 
 describe("Login page", () => {
-  it("renders the dark auth surface with migrated form primitives", async () => {
+  it("renders the auth surface with migrated form primitives and theme toggle", async () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/api/auth/me") return Promise.reject(new Error("401"));
       if (path === "/api/setup/status") return Promise.resolve({ needsSetup: false });
@@ -106,13 +109,15 @@ describe("Login page", () => {
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/setup/status"));
 
     const root = el.querySelector(".login-page");
-    expect(root?.classList.contains("dark-surface")).toBe(true);
+    expect(root?.classList.contains("dark-surface")).toBe(false);
+    expect(el.querySelector(".theme-toggle")).not.toBeNull();
     expect(el.querySelector(".app-form")).not.toBeNull();
     expect(el.querySelectorAll(".app-form .app-input")).toHaveLength(2);
     expect(findButton(el, i18n.global.t("page.login.submit"))).toBeDefined();
-    const brandImg = el.querySelector<HTMLImageElement>('.brand-lockup img[alt="QueryJudge"]');
-    expect(brandImg).not.toBeNull();
-    expect(brandImg?.src).toContain("/logo-lockup.svg");
+    const brandImages = el.querySelectorAll<HTMLImageElement>(".brand-mark img");
+    expect(brandImages).toHaveLength(2);
+    expect(brandImages[0]?.src).toContain("/logo-lockup.svg");
+    expect(brandImages[1]?.src).toContain("/logo-lockup-light.svg");
     expect(el.textContent).toContain(i18n.global.t("page.login.brandCaption"));
     expect(el.textContent).toContain(i18n.global.t("page.login.formHint"));
     expect(el.textContent).toContain(i18n.global.t("page.login.tagline"));
@@ -221,7 +226,7 @@ describe("Login page", () => {
 });
 
 describe("Setup page", () => {
-  it("renders the dark auth surface with the first-user form", async () => {
+  it("renders the auth surface with the first-user form and theme toggle", async () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/api/setup/status") return Promise.resolve({ needsSetup: true });
       return Promise.reject(new Error(`unexpected ${path}`));
@@ -231,10 +236,12 @@ describe("Setup page", () => {
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/setup/status"));
 
     const root = el.querySelector(".setup-page");
-    expect(root?.classList.contains("dark-surface")).toBe(true);
+    expect(root?.classList.contains("dark-surface")).toBe(false);
+    expect(el.querySelector(".theme-toggle")).not.toBeNull();
     expect(el.querySelector(".app-form")).not.toBeNull();
     expect(el.querySelectorAll(".app-form .app-input")).toHaveLength(4);
     expect(findButton(el, i18n.global.t("page.setup.submit"))).toBeDefined();
+    expect(el.querySelectorAll(".brand-mark img")).toHaveLength(2);
     expect(el.textContent).toContain(i18n.global.t("page.setup.eyebrow"));
     expect(el.textContent).toContain(i18n.global.t("page.setup.description"));
   });
@@ -339,16 +346,19 @@ describe("Setup page", () => {
   });
 });
 
-describe("auth dark scope", () => {
-  it("extends the dark token blocks to a .dark-surface wrapper", () => {
-    expect(tokensCss).toMatch(/html\.dark,\s*\.dark-surface\s*\{/);
-    expect(themeCss).toMatch(/html\.dark,\s*\.dark-surface\s*\{/);
+describe("auth global theme", () => {
+  it("uses root light tokens and an html.dark override", () => {
+    expect(tokensCss).toMatch(/:root\s*\{/);
+    expect(tokensCss).toMatch(/html\.dark\s*\{/);
+    expect(tokensCss).not.toContain(".dark-surface");
+    expect(themeCss).toContain("html.dark");
+    expect(themeCss).not.toContain(".dark-surface");
     expect(themeCss).toMatch(/\.el-button--primary:not\(\.is-text\)/);
   });
 
-  it("auth pages opt into dark-surface without direct Element Plus usage", () => {
+  it("auth pages avoid page-level theming and direct Element Plus usage", () => {
     for (const source of [loginSource, setupSource]) {
-      expect(source).toContain("dark-surface");
+      expect(source).not.toContain("dark-surface");
     }
     for (const source of [loginSource, setupSource, examSource]) {
       expect(source).not.toMatch(/\bfrom\s+["']element-plus["']/);

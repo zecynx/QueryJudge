@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Key } from "@element-plus/icons-vue";
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -8,6 +8,8 @@ import { useDemoStatus } from "../composables/useDemoStatus";
 import { useAuthStore } from "../stores/auth";
 import { useCurrentProjectStore } from "../stores/currentProject";
 import { buildNavSections } from "../utils/nav";
+import BrandLockup from "./BrandLockup.vue";
+import ThemeToggle from "./ThemeToggle.vue";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -23,15 +25,9 @@ const canManage = computed(() =>
 const sections = computed(() => buildNavSections(roles.value, currentProject.currentId));
 
 onMounted(() => {
-  // The authenticated app is dark; public auth/landing pages use .dark-surface.
-  document.documentElement.classList.add("dark");
   // Routes without a project id (members, settings) never trigger the
   // router's project guard, so the layout makes sure the list is loaded.
   void currentProject.ensureLoaded();
-});
-
-onBeforeUnmount(() => {
-  document.documentElement.classList.remove("dark");
 });
 
 async function onSelectProject(id: string): Promise<void> {
@@ -63,7 +59,7 @@ async function onLogout(): Promise<void> {
 <template>
   <el-container class="app-layout">
     <el-header class="app-header" height="56px">
-      <div class="app-brand"><img src="/logo-lockup.svg" width="102" height="16" alt="QueryJudge" class="app-brand-logo"></div>
+      <div class="app-brand"><BrandLockup :width="102" :height="16" /></div>
       <div class="header-project">
         <el-select
           v-if="currentProject.projects.length > 0"
@@ -89,6 +85,7 @@ async function onLogout(): Promise<void> {
         >
           {{ t("layout.newEvaluation") }}
         </el-button>
+        <ThemeToggle />
         <el-tooltip :content="t('apiTokens.headerTooltip')" placement="bottom">
           <el-button
             class="header-token-button"
@@ -145,9 +142,6 @@ async function onLogout(): Promise<void> {
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text);
-}
-.app-brand-logo {
-  flex: none;
 }
 .header-project {
   flex: 1;

@@ -21,6 +21,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
+import { setTheme } from "../composables/useTheme";
 import { i18n } from "../i18n";
 import AppLayout from "./AppLayout.vue";
 
@@ -38,20 +39,17 @@ function mountLayout() {
 
 afterEach(() => {
   document.documentElement.classList.remove("dark");
+  localStorage.clear();
   document.body.innerHTML = "";
 });
 
-describe("AppLayout dark theme scope", () => {
-  it("adds the dark class while the authenticated layout is mounted", async () => {
+describe("AppLayout theme ownership", () => {
+  it("does not own the dark class and renders the toggle", async () => {
+    setTheme("light");
     const { app } = mountLayout();
     await nextTick();
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-    app.unmount();
-  });
-
-  it("removes the dark class when the layout unmounts", async () => {
-    const { app } = mountLayout();
-    await nextTick();
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.querySelector(".theme-toggle")).not.toBeNull();
     app.unmount();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });

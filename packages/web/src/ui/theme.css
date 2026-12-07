@@ -1,8 +1,7 @@
 /* Shared Element Plus mapping.
  * Also keyed to html.dark so it overrides Element Plus dark css-vars. */
 :root,
-html.dark,
-.dark-surface {
+html.dark {
   --el-color-primary: var(--accent);
   --el-color-primary-dark-2: var(--accent-strong);
 
@@ -75,8 +74,7 @@ html.dark,
   --el-color-primary-light-9: #f0f7ff;
 }
 
-html.dark,
-.dark-surface {
+html.dark {
   --el-color-primary-light-3: #93c5fd;
   --el-color-primary-light-5: #bfdbfe;
   --el-color-primary-light-7: #dbeafe;
@@ -128,4 +126,11 @@ html.dark,
   --el-button-disabled-bg-color: var(--surface-hover);
   --el-button-disabled-border-color: var(--line);
   --el-button-disabled-text-color: var(--text-faint);
+}
+
+.auth-theme-toggle {
+  position: fixed;
+  top: var(--space-4);
+  right: var(--space-4);
+  z-index: 20;
 }

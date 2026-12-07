@@ -66,8 +66,7 @@
 }
 
 /* Transitional scope: removed once pages use the global theme. */
-html.dark,
-.dark-surface {
+html.dark {
   color-scheme: dark;
 
   --bg: #09090b;
