@@ -192,7 +192,7 @@ async function onLogout(): Promise<void> {
   padding: 8px 20px;
   background: var(--accent-soft);
   border-bottom: 1px solid var(--line);
-  color: var(--accent);
+  color: var(--accent-on-tint);
   font-size: 13px;
 }
 </style>

@@ -166,3 +166,36 @@ html.dark,
 .el-picker-panel {
   --el-datepicker-active-color: var(--accent-fill);
 }
+
+.el-alert--success.is-light .el-alert__title,
+.el-alert--success.is-light .el-alert__description { color: var(--success-on-tint); }
+.el-alert--warning.is-light .el-alert__title,
+.el-alert--warning.is-light .el-alert__description { color: var(--warning-on-tint); }
+.el-alert--error.is-light .el-alert__title,
+.el-alert--error.is-light .el-alert__description { color: var(--danger-on-tint); }
+.el-alert--info.is-light .el-alert__title,
+.el-alert--info.is-light .el-alert__description { color: var(--info-on-tint); }
+
+.el-message--success { --el-message-text-color: var(--success-on-tint); }
+.el-message--warning { --el-message-text-color: var(--warning-on-tint); }
+.el-message--error { --el-message-text-color: var(--danger-on-tint); }
+.el-message--info { --el-message-text-color: var(--info-on-tint); }
+
+.el-tag--primary { --el-tag-text-color: var(--accent-on-tint); }
+.el-tag--success { --el-tag-text-color: var(--success-on-tint); }
+.el-tag--warning { --el-tag-text-color: var(--warning-on-tint); }
+.el-tag--danger { --el-tag-text-color: var(--danger-on-tint); }
+.el-tag--error { --el-tag-text-color: var(--danger-on-tint); }
+.el-tag--info { --el-tag-text-color: var(--info-on-tint); }
+
+.el-select-dropdown__item.is-selected { color: var(--accent-on-tint); }
+
+.el-button--primary.is-text:hover,
+.el-button--primary.is-text:active {
+  color: var(--accent-on-tint);
+}
+
+.el-button.is-link:hover,
+.el-button.is-link:active {
+  --el-button-hover-link-text-color: var(--accent-on-tint);
+}

@@ -45,21 +45,21 @@ withDefaults(
 .status-badge--accent {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-on-tint);
 }
 
 .status-badge--success {
   border-color: var(--success);
-  color: var(--success);
+  color: var(--success-on-tint);
 }
 
 .status-badge--warning {
   border-color: var(--warning);
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 
 .status-badge--danger {
   border-color: var(--danger);
-  color: var(--danger);
+  color: var(--danger-on-tint);
 }
 </style>

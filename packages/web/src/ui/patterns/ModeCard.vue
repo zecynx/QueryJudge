@@ -115,7 +115,7 @@ function onSelect(): void {
 }
 
 .mode-card__state {
-  color: var(--accent);
+  color: var(--accent-on-tint);
   font-size: 11px;
   font-weight: 500;
 }

@@ -221,7 +221,7 @@ async function onSubmit(): Promise<void> {
   justify-content: center;
   width: 44px;
   height: 44px;
-  color: var(--bg);
+  color: var(--on-grade);
   font-family: var(--font-mono);
   font-size: 15px;
   font-variant-numeric: tabular-nums;
@@ -271,7 +271,7 @@ async function onSubmit(): Promise<void> {
 }
 
 .setup-link {
-  color: var(--accent);
+  color: var(--accent-on-tint);
   font-weight: 500;
 }
 

@@ -164,7 +164,7 @@ function select(grade: number): void {
 
 .is-selected .grade-scale__number,
 .is-selected .grade-scale__label {
-  color: var(--bg);
+  color: var(--on-grade);
 }
 
 @media (max-width: 959px) {
