@@ -112,20 +112,15 @@ async function enterAs(role: DemoRole): Promise<void> {
           <a class="nav-link" :href="GITHUB_URL" target="_blank" rel="noopener">GitHub</a>
         </nav>
         <div class="nav-actions">
-          <template v-if="cta.kind === 'demo'">
-            <AppButton
-              variant="primary"
-              size="sm"
-              :loading="entering"
-              @click="enterAs('rater')"
-            >
-              {{ t("page.landing.navDemoRater") }}
-            </AppButton>
-            <AppButton size="sm" :loading="entering" @click="enterAs('admin')">
-              {{ t("page.landing.navDemoAdmin") }}
-            </AppButton>
-          </template>
-          <AppButton v-else variant="primary" size="sm" :loading="entering" @click="onCta">
+          <!-- Demo role entries live in the hero only, so the sticky nav and
+               the hero don't show the same pair twice in one viewport. -->
+          <AppButton
+            v-if="cta.kind !== 'demo'"
+            variant="primary"
+            size="sm"
+            :loading="entering"
+            @click="onCta"
+          >
             {{ ctaLabel }}
           </AppButton>
           <ThemeToggle />
@@ -147,11 +142,11 @@ async function enterAs(role: DemoRole): Promise<void> {
           <p v-for="(line, index) in heroSubLines" :key="index" class="hero-sub">{{ line }}</p>
           <div class="hero-actions">
             <template v-if="cta.kind === 'demo'">
-              <AppButton variant="primary" :loading="entering" @click="enterAs('rater')">
-                {{ t("page.landing.navDemoRater") }}
-              </AppButton>
-              <AppButton :loading="entering" @click="enterAs('admin')">
+              <AppButton variant="primary" :loading="entering" @click="enterAs('admin')">
                 {{ t("page.landing.navDemoAdmin") }}
+              </AppButton>
+              <AppButton :loading="entering" @click="enterAs('rater')">
+                {{ t("page.landing.navDemoRater") }}
               </AppButton>
             </template>
             <AppButton v-else variant="primary" :loading="entering" @click="onCta">
@@ -785,21 +780,21 @@ section[id] {
 
 @media (max-width: 640px) {
   .nav-inner {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     padding: 12px 16px;
   }
 
   .nav-links {
-    grid-column: 1;
+    grid-column: 1 / -1;
     gap: 14px 16px;
   }
 
+  /* Only the theme toggle remains in the nav; keep it on the wordmark row
+     instead of reserving a full-width third row for a single icon. */
   .nav-actions {
-    grid-column: 1;
-    grid-row: 3;
-    justify-content: flex-start;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
   }
 
   section[id] {

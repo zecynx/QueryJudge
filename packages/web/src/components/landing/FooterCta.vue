@@ -51,12 +51,12 @@ const ctaLabel = computed(() => {
         <AppButton
           variant="primary"
           :loading="entering"
-          @click="emit('enter', 'rater')"
+          @click="emit('enter', 'admin')"
         >
-          {{ t("page.landing.navDemoRater") }}
-        </AppButton>
-        <AppButton :loading="entering" @click="emit('enter', 'admin')">
           {{ t("page.landing.navDemoAdmin") }}
+        </AppButton>
+        <AppButton :loading="entering" @click="emit('enter', 'rater')">
+          {{ t("page.landing.navDemoRater") }}
         </AppButton>
       </template>
       <AppButton v-else variant="primary" :loading="entering" @click="emit('cta')">

@@ -56,17 +56,21 @@ describe("landing footer CTA", () => {
     expect(el.querySelector("button")?.textContent?.trim()).toBe(buttonLabel);
   });
 
-  it("emits the chosen demo role", async () => {
+  it("emits the chosen demo role, admin first", async () => {
     const onEnter = vi.fn();
     const el = mount("demo", { onEnter });
     const buttons = [...el.querySelectorAll("button")];
+
+    expect(buttons[0].textContent?.trim()).toBe("以管理员身份体验");
+    expect(buttons[0].className).toContain("app-button--primary");
+    expect(buttons[1].textContent?.trim()).toBe("以标注员身份体验");
 
     buttons[0].click();
     buttons[1].click();
     await nextTick();
 
-    expect(onEnter).toHaveBeenCalledWith("rater");
     expect(onEnter).toHaveBeenCalledWith("admin");
+    expect(onEnter).toHaveBeenCalledWith("rater");
   });
 
   it("surfaces a demo login failure next to the footer buttons", () => {
