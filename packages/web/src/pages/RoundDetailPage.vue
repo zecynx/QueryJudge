@@ -833,7 +833,7 @@ onUnmounted(stopPolling);
 .round-detail-page {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   max-width: 1280px;
   margin: 0 auto;
 }
