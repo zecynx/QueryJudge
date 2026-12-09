@@ -71,4 +71,15 @@ const emit = defineEmits<{
 .error-state__retry {
   flex-shrink: 0;
 }
+
+@media (max-width: 639px) {
+  .error-state {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .error-state__retry {
+    width: 100%;
+  }
+}
 </style>
