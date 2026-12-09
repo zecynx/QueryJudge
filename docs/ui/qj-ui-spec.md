@@ -115,8 +115,8 @@ Tokens 定义在 `src/ui/tokens.css`，`html.dark` 覆盖颜色。以下是可�
 |---|---|---|---|
 | 375 | 0（抽屉） | 12 × 2 | 351 |
 | 768 | 0（抽屉） | 16 × 2 | 736 |
-| 960 | 184 | 16 × 2 | 744 |
-| 1024 | 184 | 16 × 2 | 808 |
+| 960 | 184 | 24 × 2 | 728 |
+| 1024 | 184 | 24 × 2 | 792 |
 | 1280 | 220 | 24 × 2 | 1012 |
 | 1440 | 220 | 24 × 2 | 1172 |
 
@@ -178,6 +178,8 @@ useIsCompact(); // <= 959
   `direction="ltr"`、`size="280px"`、`max-width: 84vw`、`with-header="false"`；
   抽屉只在 `isCompact` 时用 `v-if` 渲染。路由变化、点击菜单、按 Esc、切到 ≥960 时关闭；
   关闭后焦点回到汉堡按钮。
+- 抽屉底部保留当前用户身份（姓名 + 邮箱）与退出按钮；顶栏的 `.app-user*` 隐藏规则
+  必须限定在 `.header-user` 下，否则 teleport 的抽屉内容会被一起隐藏。
 - 主内容：`.app-main { padding: var(--page-pad); }`；
   demo banner 负边距为 `calc(-1 * var(--page-pad))`。
 - 目标：任何页面都不需要**页面级**横向滚动。
@@ -214,9 +216,13 @@ useIsCompact(); // <= 959
   <div class="exam-page qj-page qj-page--narrow">
   <div class="llm-configs-page qj-page qj-page--wide">
   ```
+- 例外：`LoginPage` / `SetupPage` 自带 440px 认证外壳（`.login-shell` / `.setup-shell`），
+  不使用 `.qj-page`，因此 `pageShellUsage` 契约测试将它们豁免；认证页的左右留白由
+  页面自身的 `padding` 提供。
 - 页面 class 只放该页特有样式；页面级左右 padding 由 `.app-main` 提供，页面内不重复。
-- 容器选择：任务/认证/结果页 `--narrow`；列表/报表/管理 `default`；轮次详情/LLM `--wide`；
-  Setup/登录卡 `--form`。
+- 容器选择：任务/认证/结果页 `--narrow`；列表/报表/管理 `default`；轮次详情/LLM `--wide`。
+- `.qj-page--form` / `--content-form` 保留为可选 kit 工具类（复制项目若需要 440px 内容壳可用）；
+  当前 QJ 的登录/Setup 不消费它们，不要为凑壳而改造认证页。
 
 ### 5.2 页头与区块头
 
@@ -273,6 +279,9 @@ useIsCompact(); // <= 959
 - 卡片：主列标题（label 小字 + value 14px/600 大字）→ 字段 `dl`（label 固定 88px，
   value `overflow-wrap: anywhere`）→ 底部操作区（`@click.stop` 隔离行点击）。
 - 空数据渲染 `emptyText`；加载遮罩共用；`rowClick` 在卡片上同样触发。
+- 有 `@row-click` 消费者时卡片是键盘按钮：`role="button"`、`tabindex="0"`、
+  Enter/Space 触发；`rowClassName` 同样应用到卡片（样式不因断点丢失）。
+- 标题列回退只考虑非操作列；操作列即使声明在最前也不会被复用为卡片标题。
 
 ### 6.2 列元数据 API
 
@@ -382,6 +391,14 @@ interface AppDialogProps {
 - `<640`：`width: calc(100vw - 16px)`，`top: 8px`、`--el-dialog-margin-top: 8px`；
   body `max-height: calc(100dvh - 160px)` + `overflow-y: auto`，内容在弹窗内部滚动到底。
 - 禁止直接写 `<el-dialog>`；所有弹窗必须经 `AppDialog`，由契约测试强制。
+- 自定义 `header` 插槽**必须**消费插槽参数 `titleId`（绑到标题元素），可选消费
+  `titleClass`。ElDialog 在空 `title` + header slot 时把 `aria-labelledby` 指向
+  `titleId`；不绑定会留下悬空引用、弹窗无无障碍名称。
+  ```vue
+  <template #header="{ titleId, titleClass }">
+    <span :id="titleId" :class="titleClass">自定义标题</span>
+  </template>
+  ```
 - 84% 宽度在手机上同样走 `calc(100vw - 16px)`，桌面保持 `min(84%, calc(100vw - 32px))`。
 
 ### 7.2 复杂弹窗
@@ -425,7 +442,11 @@ interface AppDialogProps {
 - 指标数字等宽 + `tabular-nums`。
 - 手机主操作与图标按钮触摸高度 ≥ `--tap-primary`（40px）；表格内文字按钮可保留
   32px，但操作列同时提供卡片底部按钮，不做唯一入口。
-- `@media (pointer: coarse)` 下 `.qj-page .el-button--primary { min-height: var(--tap-primary); }`。
+- `@media (pointer: coarse)` 统一提升命中区（`src/ui/layout.css`，全局，覆盖 teleport 到 body 的层）：
+  - `.qj-page .el-button--primary`、AppDialog footer 按钮、卡片操作区按钮/`AppButton`、
+    抽屉退出按钮、认证页主题切换 → `min-height/min-width: var(--tap-primary)`（40px）；
+  - 失效卡片“展开对比”等密集次级控件 → `var(--tap-min)`（36px）。
+  - 命中区用 `min-*` 放大，不改变细指针（桌面）密度。
 - 汉堡：`aria-label` / `aria-expanded` / `aria-controls`；头像菜单 `aria-label` 为用户名；
   抽屉自行管理焦点陷阱，关闭回焦汉堡。
 - 错误块 `role="alert"`；加载遮罩 `role="status"`。
@@ -444,9 +465,9 @@ interface AppDialogProps {
 | `src/ui/dialogUsage.test.ts` | 递归扫描整个 `src`，仅豁免精确相对路径 `src/ui/primitives/AppDialog.vue`；其他 `.vue` 不得包含 `<el-dialog>`/`<ElDialog>`（标签名大小写不敏感）；自测证明 `AppDialog.vue` 豁免、`<ElDialog>` 被抓 |
 | `src/ui/pageShellUsage.test.ts` | 递归扫描 `src/pages`，除 Landing/Login/Setup/RoundRedirect 外，每个页面必须有独立的 `qj-page` **class token**（只解析静态 `class="..."` 属性值并按空白分词；`:class` 绑定不在识别范围）；`qj-page--narrow`、仅 modifier、注释/正文中的字符串不算；自测覆盖 token 与非 token 情形 |
 | `src/composables/useMediaQuery.test.ts` | mock `matchMedia`，断言初始值、change 事件、监听清理 |
-| `src/components/AppLayout.responsive.test.ts` | 窄屏汉堡开抽屉、菜单/路由关闭、`aria-expanded`、切桌面关闭 |
-| `src/ui/patterns/dataTableResponsive.test.ts` | 手机卡片结构、标题列、字段顺序、隐藏列、操作 slot、rowClick；桌面仍 `el-table` |
-| `src/ui/primitives/appDialogResponsive.test.ts` | 手机 `calc(100vw - 16px)`、桌面 `min(560px, calc(100vw - 32px))`、attrs/事件透传 |
+| `src/components/AppLayout.responsive.test.ts` | 窄屏汉堡开抽屉、菜单/路由关闭、`aria-expanded`、切桌面关闭；抽屉底部身份块可见（姓名/邮箱/退出）；点击开抽屉（不预聚焦）后 Esc 关闭回到汉堡焦点 |
+| `src/ui/patterns/dataTableResponsive.test.ts` | 手机卡片结构、标题列（排除操作列）、字段顺序（`mobile.order`）、隐藏列、body `cell-*` 插槽、操作 slot、rowClick、`rowClassName`、可点击卡片的 role/tabindex/Enter/Space；桌面仍 `el-table`；<960 关闭 `fixed` 列 |
+| `src/ui/primitives/appDialogResponsive.test.ts` | 手机 `calc(100vw - 16px)`、桌面 `min(560px, calc(100vw - 32px))`、自定义 header 的 `titleId`/`titleClass`、`before-close` 等 attrs/事件透传 |
 | `src/pages/phoneSmoke.test.ts` | 375px 挂载 Exam/Dashboard/Performance/Members/LlmConfigs，断言 `.qj-page`、`.page-header__title`、初始无 `.el-dialog` |
 
 约定：
@@ -471,8 +492,11 @@ interface AppDialogProps {
       （requires manual walkthrough）。
 - [ ] 控件可见性阶梯正确：<1280 隐藏邮箱，<960 隐藏 Token/退出/文字新建，
       <640 Token 与退出只出现在头像菜单（requires manual walkthrough）。
-- [ ] 所有列表在 <640 变为卡片，操作按钮可点，字段不丢。
-- [ ] 所有弹窗在 375 不溢出，内容可滚动到底（requires manual walkthrough）。
+- [ ] 抽屉底部可见当前用户姓名/邮箱与退出按钮（requires manual walkthrough）。
+- [ ] 所有列表在 <640 变为卡片，操作按钮可点，字段不丢；有行点击时卡片可 Tab 聚焦并用
+      Enter/Space 打开（requires manual walkthrough）。
+- [ ] 所有弹窗在 375 不溢出，内容可滚动到底；自定义 header 弹窗有可读的无障碍名称
+      （requires manual walkthrough）。
 - [ ] 评分按钮在 375 单列、≥960 四列（requires manual walkthrough）。
 - [ ] 表单在 <960 单列。
 - [ ] 触摸目标 ≥40px（主操作/图标按钮，requires manual walkthrough）。

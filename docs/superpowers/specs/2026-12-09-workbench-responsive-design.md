@@ -340,7 +340,7 @@ interface DataColumnMobile {
 ## 14. 认证与杂项
 
 - `Login`：`<960` 收起为单列 440px；品牌区居中；面板 padding 24px；主题切换固定右上角不遮挡品牌。
-- `Setup`：440px 卡片；`<640` 卡片 padding 20px；品牌行允许换行。
+- `Setup`：440px 卡片；`<640` 卡片 padding 24px（`var(--space-6)`）；品牌行允许换行。
 - `Forbidden` / `ProjectEmpty`：`--content-narrow`，手机端 `el-result` / `el-empty` 图片缩小，操作全宽。
 - `RoundRedirect`：无 UI，不改。
 
