@@ -3,7 +3,7 @@ import { onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { api } from "../api/client";
-import { AppSelect, AppTag, ErrorState } from "../ui";
+import { AppDialog, AppSelect, AppTag, ErrorState } from "../ui";
 
 const { t, te } = useI18n();
 
@@ -129,7 +129,7 @@ watch(
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
     v-model="visible"
     width="84%"
     top="4vh"
@@ -137,15 +137,17 @@ watch(
     @close="emit('close')"
   >
     <template #header>
-      <span class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
-      <AppSelect
-        v-if="rounds && rounds.length > 0"
-        :model-value="roundId"
-        :options="rounds.map((round) => ({ value: round.id, label: round.name }))"
-        class="drill-round-switch"
-        @update:model-value="(id) => emit('switchRound', String(id))"
-      />
-      <span v-else class="drill-round-name">{{ roundName }}</span>
+      <div class="drill-header">
+        <span class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
+        <AppSelect
+          v-if="rounds && rounds.length > 0"
+          :model-value="roundId"
+          :options="rounds.map((round) => ({ value: round.id, label: round.name }))"
+          class="drill-round-switch"
+          @update:model-value="(id) => emit('switchRound', String(id))"
+        />
+        <span v-else class="drill-round-name">{{ roundName }}</span>
+      </div>
     </template>
 
     <div v-loading="loading" class="drill-body">
@@ -165,96 +167,110 @@ watch(
           </div>
         </div>
 
-        <el-table :data="data.pairs" row-key="pair_id" size="small">
-          <el-table-column type="expand">
-            <template #default="{ row }">
-              <div class="pair-detail">
-                <span class="pair-detail-title">{{ t("page.roundDetail.drill.judgmentsTitle") }}</span>
-                <el-table :data="row.judgments" size="small" class="judgments-table">
-                  <el-table-column :label="t('page.roundDetail.drill.colJSource')" width="90">
-                    <template #default="{ row: j }">{{ judgmentSourceLabel(j.source) }}</template>
-                  </el-table-column>
-                  <el-table-column :label="t('page.roundDetail.drill.colJGrade')" width="130">
-                    <template #default="{ row: j }">{{ gradeLabel(j.grade) }}</template>
-                  </el-table-column>
-                  <el-table-column :label="t('page.roundDetail.drill.colJReason')" min-width="220">
-                    <template #default="{ row: j }">
-                      {{ j.reason || t("page.roundDetail.drill.noReason") }}
-                    </template>
-                  </el-table-column>
-                  <el-table-column :label="t('page.roundDetail.drill.colJJudge')" width="120">
-                    <template #default="{ row: j }">
-                      {{ j.judge_name ?? t("page.roundDetail.drill.system") }}
-                    </template>
-                  </el-table-column>
-                  <el-table-column :label="t('page.roundDetail.drill.colJTime')" width="170">
-                    <template #default="{ row: j }">{{ formatTime(j.created_at) }}</template>
-                  </el-table-column>
-                </el-table>
-
-                <div v-if="row.resample" class="resample-record">
-                  <span class="pair-detail-title">{{ t("page.roundDetail.drill.resampleTitle") }}</span>
-                  <span class="resample-line">
-                    {{
-                      t("page.roundDetail.drill.resampleLine", {
-                        original: gradeLabel(row.resample.original_grade),
-                        regrade: gradeLabel(row.resample.regrade),
-                      })
-                    }}
+        <div class="qj-scroll-x">
+          <el-table :data="data.pairs" row-key="pair_id" size="small" class="drill-pairs-table">
+            <el-table-column type="expand">
+              <template #default="{ row }">
+                <div class="pair-detail">
+                  <span class="pair-detail-title">
+                    {{ t("page.roundDetail.drill.judgmentsTitle") }}
                   </span>
-                  <AppTag
-                    :tone="row.resample.overturned ? 'warning' : 'neutral'"
-                    size="sm"
-                  >
-                    {{
-                      row.resample.overturned
-                        ? t("page.roundDetail.drill.overturned")
-                        : t("page.roundDetail.drill.notOverturned")
-                    }}
-                  </AppTag>
+                  <div class="qj-scroll-x">
+                    <el-table :data="row.judgments" size="small" class="judgments-table">
+                      <el-table-column :label="t('page.roundDetail.drill.colJSource')" width="90">
+                        <template #default="{ row: j }">{{ judgmentSourceLabel(j.source) }}</template>
+                      </el-table-column>
+                      <el-table-column :label="t('page.roundDetail.drill.colJGrade')" width="130">
+                        <template #default="{ row: j }">{{ gradeLabel(j.grade) }}</template>
+                      </el-table-column>
+                      <el-table-column :label="t('page.roundDetail.drill.colJReason')" min-width="220">
+                        <template #default="{ row: j }">
+                          {{ j.reason || t("page.roundDetail.drill.noReason") }}
+                        </template>
+                      </el-table-column>
+                      <el-table-column :label="t('page.roundDetail.drill.colJJudge')" width="120">
+                        <template #default="{ row: j }">
+                          {{ j.judge_name ?? t("page.roundDetail.drill.system") }}
+                        </template>
+                      </el-table-column>
+                      <el-table-column :label="t('page.roundDetail.drill.colJTime')" width="170">
+                        <template #default="{ row: j }">{{ formatTime(j.created_at) }}</template>
+                      </el-table-column>
+                    </el-table>
+                  </div>
+
+                  <div v-if="row.resample" class="resample-record">
+                    <span class="pair-detail-title">
+                      {{ t("page.roundDetail.drill.resampleTitle") }}
+                    </span>
+                    <span class="resample-line">
+                      {{
+                        t("page.roundDetail.drill.resampleLine", {
+                          original: gradeLabel(row.resample.original_grade),
+                          regrade: gradeLabel(row.resample.regrade),
+                        })
+                      }}
+                    </span>
+                    <AppTag
+                      :tone="row.resample.overturned ? 'warning' : 'neutral'"
+                      size="sm"
+                    >
+                      {{
+                        row.resample.overturned
+                          ? t("page.roundDetail.drill.overturned")
+                          : t("page.roundDetail.drill.notOverturned")
+                      }}
+                    </AppTag>
+                  </div>
                 </div>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.roundDetail.drill.colRank')" width="70">
-            <template #default="{ row }">#{{ row.rank }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.roundDetail.drill.colProduct')" min-width="320">
-            <template #default="{ row }">
-              <div class="product-cell">
-                <span class="product-title">{{ row.product.title }}</span>
-                <span class="product-meta">
-                  {{ row.product.product_id }} · {{ orDash(row.product.category) }} ·
-                  {{ row.product.price ? `¥${row.product.price}` : orDash(null) }}
-                </span>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.roundDetail.drill.colFinal')" width="220">
-            <template #default="{ row }">
-              <template v-if="row.final_grade !== null">
-                <span class="final-grade">{{ gradeLabel(row.final_grade) }}</span>
-                <AppTag :tone="finalSourceTone(row.final_source)" size="sm" class="final-tag">
-                  {{ finalSourceLabel(row.final_source) }}
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('page.roundDetail.drill.colRank')" width="70">
+              <template #default="{ row }">#{{ row.rank }}</template>
+            </el-table-column>
+            <el-table-column :label="t('page.roundDetail.drill.colProduct')" min-width="320">
+              <template #default="{ row }">
+                <div class="product-cell">
+                  <span class="product-title">{{ row.product.title }}</span>
+                  <span class="product-meta">
+                    {{ row.product.product_id }} · {{ orDash(row.product.category) }} ·
+                    {{ row.product.price ? `¥${row.product.price}` : orDash(null) }}
+                  </span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('page.roundDetail.drill.colFinal')" width="220">
+              <template #default="{ row }">
+                <template v-if="row.final_grade !== null">
+                  <span class="final-grade">{{ gradeLabel(row.final_grade) }}</span>
+                  <AppTag :tone="finalSourceTone(row.final_source)" size="sm" class="final-tag">
+                    {{ finalSourceLabel(row.final_source) }}
+                  </AppTag>
+                </template>
+                <AppTag v-else tone="neutral" size="sm">
+                  {{ t("page.roundDetail.drill.notFinalized") }}
                 </AppTag>
               </template>
-              <AppTag v-else tone="neutral" size="sm">
-                {{ t("page.roundDetail.drill.notFinalized") }}
-              </AppTag>
-            </template>
-          </el-table-column>
-          <template #empty>{{ t("page.roundDetail.drill.empty") }}</template>
-        </el-table>
+            </el-table-column>
+            <template #empty>{{ t("page.roundDetail.drill.empty") }}</template>
+          </el-table>
+        </div>
       </template>
     </div>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>
+.drill-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
 .drill-title {
   font-size: 16px;
   font-weight: 600;
-  margin-right: 12px;
 }
 .drill-round-name {
   font-size: 13px;
@@ -318,5 +334,24 @@ watch(
 }
 .final-grade {
   margin-right: 8px;
+}
+
+@media (max-width: 639px) {
+  .drill-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .drill-round-switch {
+    width: 100%;
+  }
+  .drill-body .qj-scroll-x {
+    overflow-x: auto;
+  }
+  .drill-pairs-table {
+    min-width: 720px;
+  }
+  .judgments-table {
+    min-width: 700px;
+  }
 }
 </style>
