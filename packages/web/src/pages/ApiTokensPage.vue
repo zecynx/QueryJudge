@@ -83,11 +83,17 @@ const columns = computed(() => [
     label: t("apiTokens.colName"),
     minWidth: 180,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "prefix", label: t("apiTokens.colPrefix"), minWidth: 140 },
-  { key: "createdAt", label: t("apiTokens.colCreatedAt"), width: 200 },
-  { key: "lastUsedAt", label: t("apiTokens.colLastUsedAt"), width: 200 },
-  { key: "status", label: t("apiTokens.colStatus"), width: 100 },
+  { key: "prefix", label: t("apiTokens.colPrefix"), minWidth: 140, mobile: { order: 10 } },
+  { key: "createdAt", label: t("apiTokens.colCreatedAt"), width: 200, mobile: { order: 30 } },
+  {
+    key: "lastUsedAt",
+    label: t("apiTokens.colLastUsedAt"),
+    width: 200,
+    mobile: { order: 40 },
+  },
+  { key: "status", label: t("apiTokens.colStatus"), width: 100, mobile: { order: 20 } },
   {
     key: "actions",
     label: t("apiTokens.colActions"),
@@ -197,8 +203,8 @@ function onRevokeRow(row: Record<string, unknown>): void {
   void onRevoke(row as unknown as ApiToken);
 }
 
-// AppDialog does not forward ElDialog's @closed hook; reset the transient
-// form and the one-time plaintext when their dialogs close.
+// Reset the transient create form and the one-time plaintext when their
+// dialogs close.
 watch(createVisible, (visible) => {
   if (!visible) createForm.name = "";
 });
@@ -210,7 +216,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="api-tokens-page">
+  <div class="api-tokens-page qj-page">
     <PageHeader :title="t('apiTokens.title')" :subtitle="t('apiTokens.subtitle')">
       <template #actions>
         <AppButton variant="primary" size="sm" @click="openCreate">
@@ -396,14 +402,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.api-tokens-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .token-guide {
   display: flex;
   flex-direction: column;
@@ -586,6 +584,7 @@ onMounted(load);
   font-family: var(--font-mono);
   font-size: 14px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   word-break: break-all;
   background: var(--surface-raised);
   color: var(--text);
@@ -594,13 +593,24 @@ onMounted(load);
   user-select: all;
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 959px) {
   .guide-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "what"
       "how"
       "security";
+  }
+}
+
+@media (max-width: 639px) {
+  .app-form :deep(.el-input) {
+    width: 100%;
+  }
+
+  .snippet-code {
+    overflow-x: auto;
+    overflow-wrap: anywhere;
   }
 }
 </style>

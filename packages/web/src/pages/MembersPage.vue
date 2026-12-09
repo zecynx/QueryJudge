@@ -61,11 +61,12 @@ const columns = computed(() => [
     label: t("page.members.email"),
     minWidth: 220,
     overflowTooltip: true,
+    mobile: { order: 10 },
   },
-  { key: "name", label: t("page.members.name"), minWidth: 120 },
-  { key: "roles", label: t("page.members.roles"), minWidth: 180 },
-  { key: "status", label: t("page.members.status"), width: 100 },
-  { key: "createdAt", label: t("page.members.createdAt"), width: 200 },
+  { key: "name", label: t("page.members.name"), minWidth: 120, mobile: { primary: true } },
+  { key: "roles", label: t("page.members.roles"), minWidth: 180, mobile: { order: 20 } },
+  { key: "status", label: t("page.members.status"), width: 100, mobile: { order: 30 } },
+  { key: "createdAt", label: t("page.members.createdAt"), width: 200, mobile: { order: 40 } },
   {
     key: "actions",
     label: t("page.members.actions"),
@@ -194,8 +195,8 @@ function onResetRow(row: Record<string, unknown>): void {
   void onResetPassword(asMember(row));
 }
 
-// AppDialog wraps ElDialog without re-emitting its @closed hook, so clear the
-// one-time secret and stale validation when the model flips back to false.
+// Reset the transient invite form and the one-time secret when their dialogs
+// close.
 watch(inviteVisible, (visible) => {
   if (!visible) inviteFormRef.value?.resetFields();
 });
@@ -215,7 +216,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="members-page">
+  <div class="members-page qj-page">
     <PageHeader :title="t('page.members.title')" :subtitle="t('page.members.subtitle')">
       <template #actions>
         <AppButton variant="primary" size="sm" @click="openInvite">
@@ -353,14 +354,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.members-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .role-tags {
   display: inline-flex;
   flex-wrap: wrap;
@@ -400,5 +393,12 @@ onMounted(async () => {
   border: 1px solid var(--line);
   border-radius: 0;
   user-select: all;
+}
+
+@media (max-width: 639px) {
+  .app-form :deep(.el-input),
+  .app-form :deep(.el-select) {
+    width: 100%;
+  }
 }
 </style>

@@ -59,13 +59,15 @@ const columns = computed(() => [
     label: t("page.projects.name"),
     minWidth: 240,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "createdAt", label: t("page.projects.createdAt"), width: 200 },
+  { key: "createdAt", label: t("page.projects.createdAt"), width: 200, mobile: { order: 10 } },
   {
     key: "actions",
     label: t("page.projects.colActions"),
     width: 170,
     align: "right" as const,
+    mobile: { action: true },
   },
 ]);
 
@@ -213,7 +215,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="project-manage-page">
+  <div class="project-management-page qj-page">
     <PageHeader :title="t('page.projects.title')" :subtitle="t('page.projects.subtitle')">
       <template #actions>
         <AppButton variant="primary" size="sm" @click="openDialog">
@@ -349,14 +351,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.project-manage-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .project-link {
   color: var(--accent);
   font-weight: 500;
@@ -372,5 +366,11 @@ onMounted(load);
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--space-1);
+}
+
+@media (max-width: 639px) {
+  .app-form :deep(.el-input) {
+    width: 100%;
+  }
 }
 </style>
