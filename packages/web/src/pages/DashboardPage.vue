@@ -562,7 +562,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="dashboard-page">
+  <div class="dashboard-page qj-page">
     <PageHeader
       :title="t('page.dashboard.title')"
       :subtitle="subtitle"
@@ -905,14 +905,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.dashboard-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .dashboard-section {
   display: flex;
   flex-direction: column;
@@ -996,7 +988,7 @@ onMounted(load);
 
 .entry-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: var(--space-3);
 }
 
@@ -1146,7 +1138,7 @@ onMounted(load);
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: var(--space-3);
 }
 
@@ -1198,7 +1190,7 @@ onMounted(load);
   line-height: 1.6;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 959px) {
   .focus-card__head {
     flex-direction: column;
   }
@@ -1210,6 +1202,12 @@ onMounted(load);
 
   .round-row__progress-text {
     text-align: left;
+  }
+}
+
+@media (max-width: 639px) {
+  .focus-card__name {
+    white-space: normal;
   }
 }
 </style>
