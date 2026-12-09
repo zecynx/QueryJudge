@@ -305,8 +305,24 @@ function onUserCommand(command: string): void {
 .header-create-icon {
   display: none;
 }
+/* Element Plus still adds 6px before the label when the icon slot exists,
+   even while that icon is display:none. The label is only visible without
+   the icon, so drop the icon-adjacent margin at every width. */
+.header-create-button .header-create-label {
+  margin-left: 0;
+}
 .header-user-menu {
   display: none;
+}
+/* 40px hit areas at every width; the icon glyphs keep their own sizes. */
+.header-token-button {
+  width: var(--tap-primary);
+  height: var(--tap-primary);
+  padding: 0;
+}
+.app-header :deep(.theme-toggle) {
+  width: var(--tap-primary);
+  height: var(--tap-primary);
 }
 .user-menu {
   display: inline-flex;
@@ -378,13 +394,15 @@ function onUserCommand(command: string): void {
   font-size: 13px;
 }
 
-/* Drawer shell ---------------------------------------------------------- */
-.app-nav-drawer {
+/* Drawer shell ----------------------------------------------------------
+   el-drawer renders its panel through a Teleport root, so the panel does not
+   inherit this component's scope id. These rules must stay global. */
+:global(.app-nav-drawer) {
   max-width: 84vw;
   display: flex;
   flex-direction: column;
 }
-.app-nav-drawer :deep(.el-drawer__body) {
+:global(.app-nav-drawer .el-drawer__body) {
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -473,19 +491,6 @@ function onUserCommand(command: string): void {
     width: var(--tap-primary);
     height: var(--tap-primary);
     padding: 0;
-  }
-  .app-header :deep(.theme-toggle) {
-    width: var(--tap-primary);
-    height: var(--tap-primary);
-  }
-}
-
-/* Touch/narrow hit areas stay 40px even when the header is not narrowed. */
-@media (pointer: coarse) {
-  .app-header :deep(.theme-toggle),
-  .header-token-button {
-    width: var(--tap-primary);
-    height: var(--tap-primary);
   }
 }
 

@@ -66,6 +66,40 @@ describe("AppLayout responsive shell", () => {
     app.unmount();
   });
 
+  it("closes the drawer on Escape and returns focus to the hamburger", async () => {
+    mockViewport(768);
+    const { app } = mount();
+    await nextTick();
+    const toggle = document.querySelector<HTMLElement>(".nav-toggle")!;
+    toggle.focus();
+    toggle.click();
+    await nextTick();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Element Plus mounts its focus trap one tick after opening; wait until
+    // focus has moved into the drawer before pressing Escape.
+    await vi.waitFor(() => {
+      const panel = document.querySelector(".el-drawer");
+      expect(panel).not.toBeNull();
+      expect(panel!.contains(document.activeElement)).toBe(true);
+    });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    });
+    expect(document.activeElement).toBe(toggle);
+    app.unmount();
+  });
+
+  it("keeps a single navigation surface between 960 and 1279", async () => {
+    mockViewport(1024);
+    const { app } = mount();
+    await nextTick();
+    expect(document.querySelector(".app-aside")).not.toBeNull();
+    expect(document.querySelector(".app-nav-drawer")).toBeNull();
+    expect(document.querySelector(".app-nav-drawer__inner")).toBeNull();
+    app.unmount();
+  });
+
   it("defines the shell breakpoints in source", () => {
     const source = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
     expect(source).toContain("--shell-aside-compact");
