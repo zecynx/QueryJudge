@@ -411,6 +411,22 @@ main {
   left: 50%;
   width: 100vw;
   transform: translateX(-50%);
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 120px,
+      #000 calc(100% - 120px),
+      transparent 100%
+    ),
+    linear-gradient(
+      to right,
+      transparent 0,
+      #000 120px,
+      #000 calc(100% - 120px),
+      transparent 100%
+    );
+  mask-composite: intersect;
   pointer-events: none;
 }
 
@@ -430,8 +446,6 @@ main {
 .hg-edge {
   position: absolute;
   display: block;
-  backdrop-filter: blur(18px) saturate(1.08);
-  -webkit-backdrop-filter: blur(18px) saturate(1.08);
 }
 
 .hg-edge--top {
@@ -499,8 +513,8 @@ main {
   z-index: -1;
   inset: -40px -56px;
   background: color-mix(in srgb, var(--bg) 22%, transparent);
-  backdrop-filter: blur(18px) saturate(1.08);
-  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   mask-image:
     linear-gradient(
       to right,
@@ -900,6 +914,24 @@ section[id] {
         transparent 100%
       );
     mask-composite: intersect;
+  }
+
+  .hero-field {
+    mask-image:
+      linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 80px,
+        #000 calc(100% - 80px),
+        transparent 100%
+      ),
+      linear-gradient(
+        to right,
+        transparent 0,
+        #000 80px,
+        #000 calc(100% - 80px),
+        transparent 100%
+      );
   }
 
   .hg-edge--top,

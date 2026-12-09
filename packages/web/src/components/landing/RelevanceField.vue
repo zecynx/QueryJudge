@@ -10,6 +10,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 const REVEAL_MS = 1_800;
 const REVEAL_CELL_MS = 700;
 const FLOAT_MS = 3_600;
+const FRAME_MS = 1_000 / 30;
 const CELL_DESKTOP = 64;
 const GAP_DESKTOP = 16;
 const CELL_MOBILE = 48;
@@ -71,6 +72,7 @@ let palette: Palette = {
 
 let rafId: number | null = null;
 let lastFrame = 0;
+let lastDraw = 0;
 let elapsed = 0;
 let running = false;
 let visible = true;
@@ -328,7 +330,12 @@ function frame(now: number): void {
   const delta = lastFrame === 0 ? 16.667 : Math.min(now - lastFrame, 48);
   lastFrame = now;
   elapsed += delta;
-  draw(elapsed, false);
+
+  if (lastDraw === 0 || now - lastDraw >= FRAME_MS - 1) {
+    lastDraw = now;
+    draw(elapsed, false);
+  }
+
   rafId = requestFrame(frame);
 }
 
@@ -336,6 +343,7 @@ function start(): void {
   if (running || !ctx) return;
   running = true;
   lastFrame = 0;
+  lastDraw = 0;
   rafId = requestFrame(frame);
 }
 
@@ -346,6 +354,7 @@ function stop(): void {
     rafId = null;
   }
   lastFrame = 0;
+  lastDraw = 0;
 }
 
 function sync(): void {
@@ -369,7 +378,7 @@ function resize(): void {
   const rect = surface.getBoundingClientRect();
   width = Math.max(1, Math.round(rect.width || window.innerWidth));
   height = Math.max(1, Math.round(rect.height || window.innerHeight));
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = 1;
   element.width = Math.round(width * dpr);
   element.height = Math.round(height * dpr);
 
