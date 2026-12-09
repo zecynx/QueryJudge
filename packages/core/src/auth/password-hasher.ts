@@ -5,6 +5,8 @@ export const DEMO_PBKDF2_ITERATIONS = 1000;
 const PBKDF2_PREFIX = "pbkdf2-sha256";
 const SALT_BYTES = 16;
 const KEY_BITS = 256;
+/** Bound verification work so a corrupt row cannot burn the request budget. */
+const MAX_DEMO_PBKDF2_ITERATIONS = 10_000;
 
 export interface DemoPasswordHasherOptions {
   /** Verifies hashes produced before the demo hasher existed (argon2id). */
@@ -95,12 +97,25 @@ export function createDemoPasswordHasher(
       if (!/^[1-9][0-9]*$/.test(iterationsPart)) return false;
 
       const iterations = Number(iterationsPart);
+      if (iterations > MAX_DEMO_PBKDF2_ITERATIONS) return false;
+
       const salt = decodeHex(saltPart);
       const expected = decodeHex(hashPart);
-      if (salt === undefined || expected === undefined) return false;
+      if (
+        salt === undefined ||
+        salt.length !== SALT_BYTES ||
+        expected === undefined ||
+        expected.length !== KEY_BITS / 8
+      ) {
+        return false;
+      }
 
-      const actual = await derive(password, salt, iterations, expected.length * 8);
-      return constantTimeEqual(actual, expected);
+      try {
+        const actual = await derive(password, salt, iterations, KEY_BITS);
+        return constantTimeEqual(actual, expected);
+      } catch {
+        return false;
+      }
     },
   };
 }

@@ -38,6 +38,30 @@ describe("createDemoPasswordHasher", () => {
     }
   });
 
+  it("rejects truncated PBKDF2 hashes even with the correct password", async () => {
+    const hasher = createDemoPasswordHasher();
+    const hash = await hasher.hash("demo2026");
+    const [prefix, iterations, salt, digest] = hash.split("$");
+
+    for (const truncated of [
+      `${prefix}$${iterations}$${salt}$${digest.slice(0, -2)}`,
+      `${prefix}$${iterations}$${salt}$${digest.slice(0, 2)}`,
+    ]) {
+      await expect(hasher.verify(truncated, "demo2026")).resolves.toBe(false);
+    }
+  });
+
+  it("rejects out-of-range iteration counts without throwing", async () => {
+    const hasher = createDemoPasswordHasher();
+    const hash = await hasher.hash("demo2026");
+    const [prefix, , salt, digest] = hash.split("$");
+
+    for (const iterations of ["10001", "1000000", "4294967296"]) {
+      const malformed = `${prefix}$${iterations}$${salt}$${digest}`;
+      await expect(hasher.verify(malformed, "demo2026")).resolves.toBe(false);
+    }
+  });
+
   it("delegates legacy argon2 hashes to the fallback verifier", async () => {
     const legacyVerify = vi.fn(
       async (hash: string, password: string) =>
