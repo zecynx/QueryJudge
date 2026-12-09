@@ -55,4 +55,15 @@ defineProps<{
   flex-shrink: 0;
   gap: var(--space-2);
 }
+
+@media (max-width: 639px) {
+  .section-header {
+    flex-direction: column;
+  }
+
+  .section-header__actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+}
 </style>

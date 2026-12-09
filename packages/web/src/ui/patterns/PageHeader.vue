@@ -77,4 +77,23 @@ defineProps<{
   flex-shrink: 0;
   gap: var(--space-2);
 }
+
+@media (max-width: 639px) {
+  .page-header {
+    flex-direction: column;
+  }
+
+  .page-header__actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .page-header__actions > * {
+    max-width: 100%;
+  }
+
+  .page-header__title {
+    font-size: 18px;
+  }
+}
 </style>
