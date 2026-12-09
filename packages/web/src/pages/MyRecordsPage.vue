@@ -55,6 +55,7 @@ const columns = computed(() => [
     label: t("page.myRecords.colStatus"),
     width: 100,
     fixed: "left" as const,
+    mobile: { order: 20 },
   },
   {
     key: "query_text",
@@ -62,25 +63,39 @@ const columns = computed(() => [
     minWidth: 220,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "product_title",
     label: t("page.myRecords.colProduct"),
     minWidth: 180,
     overflowTooltip: true,
+    mobile: { order: 10 },
   },
-  { key: "grade", label: t("page.myRecords.colGrade"), width: 110 },
+  {
+    key: "grade",
+    label: t("page.myRecords.colGrade"),
+    width: 110,
+    mobile: { order: 30 },
+  },
   {
     key: "reason",
     label: t("page.myRecords.colReason"),
     minWidth: 180,
     overflowTooltip: true,
+    mobile: { order: 50 },
   },
-  { key: "source", label: t("page.myRecords.colSource"), width: 90 },
+  {
+    key: "source",
+    label: t("page.myRecords.colSource"),
+    width: 90,
+    mobile: { order: 40 },
+  },
   {
     key: "submitted_at",
     label: t("page.myRecords.colSubmittedAt"),
     width: 170,
+    mobile: { order: 60 },
   },
 ]);
 
@@ -155,7 +170,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="my-records-page">
+  <div class="my-records-page qj-page">
     <PageHeader
       :title="t('page.myRecords.title')"
       :subtitle="t('page.myRecords.subtitle')"
@@ -229,19 +244,17 @@ onMounted(load);
 </template>
 
 <style scoped>
-.my-records-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .status-filter {
   width: 160px;
 }
 
 .page-pagination {
   margin-top: var(--space-1);
+}
+
+@media (max-width: 639px) {
+  .status-filter {
+    width: 100%;
+  }
 }
 </style>
