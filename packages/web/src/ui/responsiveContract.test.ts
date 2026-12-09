@@ -4,16 +4,39 @@ import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 const ALLOWED = new Set([639, 959, 1279]);
+const SOURCE_EXTENSIONS = [".vue", ".css", ".scss", ".less", ".sass"];
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = resolve(dir, name);
     return statSync(full).isDirectory()
       ? walk(full)
-      : full.endsWith(".vue") || full.endsWith(".css")
+      : SOURCE_EXTENSIONS.some((extension) => full.endsWith(extension))
         ? [full]
         : [];
   });
+}
+
+/** Width clauses tolerate any media prelude: `screen and (...)`, no space after
+ *  `@media`, newlines, and px/em/rem units. Any min-width is outside this
+ *  desktop-first contract. Functional queries have no width clause and pass. */
+const WIDTH_QUERY = /\(\s*(min|max)-width\s*:\s*([\d.]+)(px|em|rem)\s*\)/gi;
+
+export function breakpointViolations(source: string): string[] {
+  const violations: string[] = [];
+  for (const block of source.matchAll(/@media([^{]*)\{/gi)) {
+    const prelude = (block[1] ?? "").trim();
+    for (const width of prelude.matchAll(WIDTH_QUERY)) {
+      const [, kind, value, unit] = width;
+      const px = Number(value);
+      const allowed =
+        kind?.toLowerCase() === "max" &&
+        unit?.toLowerCase() === "px" &&
+        ALLOWED.has(px);
+      if (!allowed) violations.push(`@media ${prelude}`);
+    }
+  }
+  return violations;
 }
 
 function workbenchFiles(): string[] {
@@ -62,19 +85,38 @@ describe("responsive tokens", () => {
 
   it("uses only the allowed breakpoints in the foundation files", () => {
     for (const file of ["src/ui/tokens.css", "src/ui/layout.css"]) {
-      const source = read(file);
-      for (const match of source.matchAll(/@media \(max-width:\s*(\d+)px\)/g)) {
-        expect(ALLOWED.has(Number(match[1])), `${file}: ${match[1]}px`).toBe(true);
-      }
+      expect(breakpointViolations(read(file)), file).toEqual([]);
     }
   });
 
   it("uses only the allowed breakpoints across every workbench file", () => {
     for (const file of workbenchFiles()) {
-      const source = read(file);
-      for (const match of source.matchAll(/@media \(max-width:\s*(\d+)px\)/g)) {
-        expect(ALLOWED.has(Number(match[1])), `${file}: ${match[1]}px`).toBe(true);
-      }
+      expect(breakpointViolations(read(file)), file).toEqual([]);
     }
+  });
+});
+
+describe("breakpoint gate self-tests", () => {
+  it.each([
+    "@media screen and (max-width: 800px) { .a { color: red; } }",
+    "@media(max-width:800px) { .a { color: red; } }",
+    "@media\n  (max-width: 800px) { .a { color: red; } }",
+    "@media (max-width: 79.98em) { .a { color: red; } }",
+    "@media (min-width: 800px) { .a { color: red; } }",
+    "@media (max-width: 639.5px) { .a { color: red; } }",
+  ])("rejects %s", (source) => {
+    expect(breakpointViolations(source).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "@media (max-width: 639px) { .a { color: red; } }",
+    "@media (max-width: 959px) { .a { color: red; } }",
+    "@media (max-width: 1279px) { .a { color: red; } }",
+    "@media screen and (max-width: 959px) { .a { color: red; } }",
+    "@media (pointer: coarse) { .a { color: red; } }",
+    "@media (prefers-reduced-motion: reduce) { .a { color: red; } }",
+    "@media (hover: hover) { .a { color: red; } }",
+  ])("accepts %s", (source) => {
+    expect(breakpointViolations(source)).toEqual([]);
   });
 });

@@ -458,16 +458,25 @@ interface AppDialogProps {
 
 ### 10.2 验收清单（复制后逐项打勾）
 
+> 下列条目分为「契约测试可机检」与「requires manual walkthrough」。契约测试只保证
+> 断点、弹窗入口与页面壳 token；控件可见性、两行顶栏、焦点回归与触摸目标必须在
+> 375 / 768 / 1024 / 1440 的人工走查中确认，不能用测试绿灯代替。
+
 - [ ] 375 / 768 / 1024 / 1440 四档无页面级横向滚动：
-      `document.documentElement.scrollWidth <= document.documentElement.clientWidth` 为 `true`。
-- [ ] 侧栏在 <960 变为抽屉，路由切换自动关闭。
-- [ ] 顶栏在 <640 为两行，项目切换不挤压其他操作。
+      `document.documentElement.scrollWidth <= document.documentElement.clientWidth` 为 `true`
+      （requires manual walkthrough）。
+- [ ] 侧栏在 <960 变为抽屉，路由切换自动关闭（requires manual walkthrough）。
+- [ ] 抽屉关闭后焦点回到汉堡按钮（requires manual walkthrough）。
+- [ ] 顶栏在 <640 为两行（48 + 44，含 4px 行距），项目切换不挤压其他操作
+      （requires manual walkthrough）。
+- [ ] 控件可见性阶梯正确：<1280 隐藏邮箱，<960 隐藏 Token/退出/文字新建，
+      <640 Token 与退出只出现在头像菜单（requires manual walkthrough）。
 - [ ] 所有列表在 <640 变为卡片，操作按钮可点，字段不丢。
-- [ ] 所有弹窗在 375 不溢出，内容可滚动到底。
-- [ ] 评分按钮在 375 单列、≥960 四列。
+- [ ] 所有弹窗在 375 不溢出，内容可滚动到底（requires manual walkthrough）。
+- [ ] 评分按钮在 375 单列、≥960 四列（requires manual walkthrough）。
 - [ ] 表单在 <960 单列。
-- [ ] 触摸目标 ≥40px（主操作/图标按钮）。
-- [ ] 深色与浅色主题在手机端对比度不退化。
+- [ ] 触摸目标 ≥40px（主操作/图标按钮，requires manual walkthrough）。
+- [ ] 深色与浅色主题在手机端对比度不退化（requires manual walkthrough）。
 - [ ] 现有测试全绿，`pnpm build` 通过。
 
 视觉走查页面：登录、Setup、Dashboard、Rounds、RoundDetail（4 Tab）、Rating、Arbitration、

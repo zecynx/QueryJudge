@@ -34,6 +34,11 @@ import PerformancePage from "./PerformancePage.vue";
 const apiMock = vi.mocked(api);
 const mounted: VueApp[] = [];
 
+// Minimal shell-smoke fixtures only. They intentionally cover just the endpoints
+// each page needs on mount; keep them in sync with the page suites in this folder
+// (dashboard.test.ts, performanceRecords.test.ts, membersProjects.test.ts,
+// llmRoster.test.ts, examPage.test.ts) when a page's initial API shape changes.
+
 const ROUNDS = [
   {
     id: "r1",

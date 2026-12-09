@@ -1,6 +1,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
+
+const APP_DIALOG = "src/ui/primitives/AppDialog.vue";
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -11,13 +13,9 @@ function walk(dir: string): string[] {
 
 describe("dialog usage", () => {
   it("uses AppDialog everywhere outside the primitive", () => {
-    const files = [
-      ...walk(resolve(process.cwd(), "src/pages")),
-      ...walk(resolve(process.cwd(), "src/components")),
-    ];
-    const offenders = files.filter((file) => {
-      const source = readFileSync(file, "utf8");
-      return source.includes("<el-dialog") && !file.endsWith("AppDialog.vue");
+    const offenders = walk(resolve(process.cwd(), "src")).filter((file) => {
+      const path = relative(process.cwd(), file).split(sep).join("/");
+      return path !== APP_DIALOG && readFileSync(file, "utf8").includes("<el-dialog");
     });
     expect(offenders).toEqual([]);
   });
