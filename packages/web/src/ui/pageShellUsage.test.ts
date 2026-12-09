@@ -17,7 +17,8 @@ function walk(dir: string): string[] {
   });
 }
 
-/** A standalone `qj-page` class token, not `qj-page--narrow` or a comment. */
+/** A standalone `qj-page` class token in a static `class="..."` attribute.
+ *  Bound `:class` arrays/objects and quoted expressions are not detected. */
 export function hasPageShell(source: string): boolean {
   for (const match of source.matchAll(CLASS_ATTRIBUTE)) {
     if ((match[1] ?? "").split(/\s+/).includes("qj-page")) return true;
