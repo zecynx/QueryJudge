@@ -6,8 +6,10 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import { useIsPhone } from "../composables/useMediaQuery";
 import {
   AppButton,
+  AppDialog,
   AppSkeleton,
   DataTable,
   EmptyState,
@@ -20,6 +22,7 @@ import {
 import { gateLabel as rosterGateLabel, latestRunByConfig } from "../utils/llmRoster";
 
 const { t } = useI18n();
+const isPhone = useIsPhone();
 const route = useRoute();
 const router = useRouter();
 const projectId = route.params.id as string;
@@ -546,15 +549,65 @@ function runOf(row: Record<string, unknown>): CalibrationRun {
 }
 
 const calibrationColumns = computed(() => [
-  { key: "config_name", label: t("page.llmConfigs.calibration.colConfig"), width: 150 },
-  { key: "model", label: t("page.llmConfigs.calibration.colModel"), width: 190 },
-  { key: "status", label: t("page.llmConfigs.calibration.colStatus"), width: 110 },
-  { key: "accuracy", label: t("page.llmConfigs.calibration.colAccuracy"), width: 110, mono: true },
-  { key: "kappa", label: t("page.llmConfigs.calibration.colKappa"), width: 150, mono: true },
-  { key: "ece", label: t("page.llmConfigs.calibration.colEce"), width: 100, mono: true },
-  { key: "gate", label: t("page.llmConfigs.calibration.colGate"), width: 130 },
-  { key: "created_at", label: t("page.llmConfigs.calibration.colCreatedAt"), width: 170, mono: true },
-  { key: "detail", label: t("page.llmConfigs.colActions"), width: 100, align: "right" as const },
+  {
+    key: "config_name",
+    label: t("page.llmConfigs.calibration.colConfig"),
+    width: 150,
+    mobile: { primary: true },
+  },
+  {
+    key: "model",
+    label: t("page.llmConfigs.calibration.colModel"),
+    width: 190,
+    mobile: { order: 10 },
+  },
+  {
+    key: "status",
+    label: t("page.llmConfigs.calibration.colStatus"),
+    width: 110,
+    mobile: { order: 60 },
+  },
+  {
+    key: "accuracy",
+    label: t("page.llmConfigs.calibration.colAccuracy"),
+    width: 110,
+    mono: true,
+    mobile: { order: 20 },
+  },
+  {
+    key: "kappa",
+    label: t("page.llmConfigs.calibration.colKappa"),
+    width: 150,
+    mono: true,
+    mobile: { order: 30 },
+  },
+  {
+    key: "ece",
+    label: t("page.llmConfigs.calibration.colEce"),
+    width: 100,
+    mono: true,
+    mobile: { order: 40 },
+  },
+  {
+    key: "gate",
+    label: t("page.llmConfigs.calibration.colGate"),
+    width: 130,
+    mobile: { order: 50 },
+  },
+  {
+    key: "created_at",
+    label: t("page.llmConfigs.calibration.colCreatedAt"),
+    width: 170,
+    mono: true,
+    mobile: { order: 70 },
+  },
+  {
+    key: "detail",
+    label: t("page.llmConfigs.colActions"),
+    width: 100,
+    align: "right" as const,
+    mobile: { action: true },
+  },
 ]);
 
 const calibrationRows = computed<Record<string, unknown>[]>(() =>
@@ -654,7 +707,7 @@ onUnmounted(stopPolling);
 </script>
 
 <template>
-  <div class="llm-configs-page">
+  <div class="llm-configs-page qj-page qj-page--wide">
     <PageHeader
       :title="t('page.llmConfigs.title')"
       :subtitle="t('page.llmConfigs.subtitle')"
@@ -876,7 +929,7 @@ onUnmounted(stopPolling);
     </section>
 
     <!-- Create / edit dialog -->
-    <el-dialog
+    <AppDialog
       v-model="dialogVisible"
       :title="isEdit ? t('page.llmConfigs.dialog.editTitle') : t('page.llmConfigs.dialog.createTitle')"
       width="680px"
@@ -942,10 +995,10 @@ onUnmounted(stopPolling);
           {{ saving ? t("page.llmConfigs.dialog.submitting") : t("page.llmConfigs.dialog.submit") }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <!-- Test dialog: one live annotation through the saved config. -->
-    <el-dialog
+    <AppDialog
       v-model="testVisible"
       :title="t('page.llmConfigs.testDialog.title')"
       width="560px"
@@ -996,18 +1049,18 @@ onUnmounted(stopPolling);
           {{ testing ? t("page.llmConfigs.testDialog.running") : t("page.llmConfigs.testDialog.run") }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <!-- Calibration run detail: per-item expected vs LLM grade, wrong rows
          highlighted. -->
-    <el-dialog
+    <AppDialog
       v-model="detailVisible"
       :title="t('page.llmConfigs.calibration.detailTitle')"
       width="860px"
       :close-on-click-modal="false"
     >
       <template v-if="detailRun">
-        <el-descriptions :column="3" border class="detail-desc">
+        <el-descriptions :column="isPhone ? 1 : 3" border class="detail-desc">
           <el-descriptions-item :label="t('page.llmConfigs.calibration.colConfig')">
             {{ detailRun.config_name }}
           </el-descriptions-item>
@@ -1060,66 +1113,63 @@ onUnmounted(stopPolling);
 
         <template v-if="detailPerGrade.length > 0">
           <div class="per-grade-title">{{ t("page.llmConfigs.calibration.perGradeTitle") }}</div>
-          <el-table :data="detailPerGrade" class="per-grade-table">
-            <el-table-column prop="grade" :label="t('page.llmConfigs.calibration.colGrade')" width="90" />
-            <el-table-column prop="total" :label="t('page.llmConfigs.calibration.colTotal')" width="90" />
-            <el-table-column prop="correct" :label="t('page.llmConfigs.calibration.colCorrect')" width="90" />
-            <el-table-column :label="t('page.llmConfigs.calibration.colAccuracy')" width="110">
-              <template #default="{ row }">{{ formatAccuracy(row.accuracy) }}</template>
-            </el-table-column>
-          </el-table>
+          <div class="qj-scroll-x">
+            <el-table :data="detailPerGrade" class="per-grade-table">
+              <el-table-column prop="grade" :label="t('page.llmConfigs.calibration.colGrade')" width="90" />
+              <el-table-column prop="total" :label="t('page.llmConfigs.calibration.colTotal')" width="90" />
+              <el-table-column prop="correct" :label="t('page.llmConfigs.calibration.colCorrect')" width="90" />
+              <el-table-column :label="t('page.llmConfigs.calibration.colAccuracy')" width="110">
+                <template #default="{ row }">{{ formatAccuracy(row.accuracy) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
         </template>
 
         <el-alert v-if="detailError" type="error" :title="detailError" class="page-error" :closable="false" />
-        <el-table
-          v-loading="detailLoading"
-          :data="detailItems"
-          :row-class-name="itemRowClass"
-          class="detail-table"
-        >
-          <el-table-column prop="query_text" :label="t('page.llmConfigs.calibration.colQuery')" min-width="140" show-overflow-tooltip />
-          <el-table-column :label="t('page.llmConfigs.calibration.colProduct')" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">
-              {{ row.product_title ?? t("page.llmConfigs.calibration.noTitle") }}
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.llmConfigs.calibration.colExpected')" width="90">
-            <template #default="{ row }">{{ row.expected_grade }}</template>
-          </el-table-column>
-          <el-table-column :label="t('page.llmConfigs.calibration.colLlm')" width="90">
-            <template #default="{ row }">
-              <span :class="{ 'wrong-grade': row.correct === false }">
-                {{ row.llm_grade ?? t("page.llmConfigs.calibration.noValue") }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.llmConfigs.calibration.colReason')" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span :class="{ 'wrong-grade': row.correct === false }">
-                {{ row.reason ?? row.error ?? t("page.llmConfigs.calibration.noValue") }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('page.llmConfigs.calibration.colItemStatus')" width="90">
-            <template #default="{ row }">
-              <el-tag size="small" :type="itemStatusType(row.status)">{{ itemStatusLabel(row.status) }}</el-tag>
-            </template>
-          </el-table-column>
-          <template #empty>{{ t("page.llmConfigs.calibration.emptyItems") }}</template>
-        </el-table>
+        <div class="qj-scroll-x">
+          <el-table
+            v-loading="detailLoading"
+            :data="detailItems"
+            :row-class-name="itemRowClass"
+            class="detail-table"
+          >
+            <el-table-column prop="query_text" :label="t('page.llmConfigs.calibration.colQuery')" min-width="140" show-overflow-tooltip />
+            <el-table-column :label="t('page.llmConfigs.calibration.colProduct')" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ row.product_title ?? t("page.llmConfigs.calibration.noTitle") }}
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('page.llmConfigs.calibration.colExpected')" width="90">
+              <template #default="{ row }">{{ row.expected_grade }}</template>
+            </el-table-column>
+            <el-table-column :label="t('page.llmConfigs.calibration.colLlm')" width="90">
+              <template #default="{ row }">
+                <span :class="{ 'wrong-grade': row.correct === false }">
+                  {{ row.llm_grade ?? t("page.llmConfigs.calibration.noValue") }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('page.llmConfigs.calibration.colReason')" min-width="200" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span :class="{ 'wrong-grade': row.correct === false }">
+                  {{ row.reason ?? row.error ?? t("page.llmConfigs.calibration.noValue") }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="t('page.llmConfigs.calibration.colItemStatus')" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="itemStatusType(row.status)">{{ itemStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <template #empty>{{ t("page.llmConfigs.calibration.emptyItems") }}</template>
+          </el-table>
+        </div>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.llm-configs-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  max-width: 1180px;
-  margin: 0 auto;
-}
 .roster-section,
 .calibration-section {
   display: flex;
@@ -1338,7 +1388,13 @@ onUnmounted(stopPolling);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 959px) {
+  .roster-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
   .roster-card__head {
     flex-direction: column;
   }
@@ -1347,6 +1403,12 @@ onUnmounted(stopPolling);
   }
   .roster-card__metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .per-grade-table {
+    min-width: 380px;
+  }
+  .detail-table {
+    min-width: 720px;
   }
 }
 </style>
