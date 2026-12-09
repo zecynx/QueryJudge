@@ -5,6 +5,9 @@ export default {
   },
   layout: {
     brand: "QueryJudge",
+    openNav: "打开导航",
+    closeNav: "关闭导航",
+    userMenu: "用户菜单",
     navWork: "运行",
     navData: "资产",
     navAdmin: "管理",
