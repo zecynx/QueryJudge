@@ -38,6 +38,13 @@ describe("landing hierarchy", () => {
     expect(source).toContain("<PainsTriptych");
   });
 
+  it("keeps the hero background decorative and behind the copy", () => {
+    expect(source).toContain("<RelevanceField");
+    expect(source).toContain('class="hero-field"');
+    expect(source).toMatch(/\.hero-field\s*\{[^}]*position:\s*absolute/s);
+    expect(source).toMatch(/\.hero-copy[\s\S]*?position:\s*relative/s);
+  });
+
   it("renders the quality gate map", () => {
     expect(source).toContain("<QualityGates");
   });

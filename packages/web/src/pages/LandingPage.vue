@@ -11,6 +11,7 @@ import FooterCta from "../components/landing/FooterCta.vue";
 import ModeGrid from "../components/landing/ModeGrid.vue";
 import PainsTriptych from "../components/landing/PainsTriptych.vue";
 import QualityGates from "../components/landing/QualityGates.vue";
+import RelevanceField from "../components/landing/RelevanceField.vue";
 import ResultsShowcase from "../components/landing/ResultsShowcase.vue";
 import { useDemoStatus } from "../composables/useDemoStatus";
 import { GITHUB_URL, demoCredentials, type DemoRole } from "../demo";
@@ -130,6 +131,15 @@ async function enterAs(role: DemoRole): Promise<void> {
 
     <main>
       <section class="hero">
+        <div class="hero-field">
+          <RelevanceField />
+        </div>
+        <div class="hero-glass" aria-hidden="true">
+          <span class="hg-edge hg-edge--top" />
+          <span class="hg-edge hg-edge--right" />
+          <span class="hg-edge hg-edge--bottom" />
+          <span class="hg-edge hg-edge--left" />
+        </div>
         <div class="hero-copy">
           <p class="hero-eyebrow">{{ t("page.landing.heroEyebrow") }}</p>
           <h1 class="hero-title">
@@ -298,6 +308,7 @@ docker run -d -p 3000:3000 \
 <style scoped>
 .landing {
   min-height: 100vh;
+  overflow-x: clip;
   border-top: 2px solid var(--accent);
   background: var(--bg);
   color: var(--text);
@@ -383,6 +394,8 @@ main {
 }
 
 .hero {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   align-items: center;
@@ -390,8 +403,124 @@ main {
   padding: 88px 0 96px;
 }
 
+.hero-field {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* Full-bleed frosted rim: the matrix stays crisp in the middle and dissolves
+ * into glass at the viewport edges. */
+.hero-glass {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.hg-edge {
+  position: absolute;
+  display: block;
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+}
+
+.hg-edge--top {
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 120px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg) 38%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+}
+
+.hg-edge--right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 120px;
+  background: linear-gradient(
+    to left,
+    color-mix(in srgb, var(--bg) 38%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+}
+
+.hg-edge--bottom {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 120px;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--bg) 38%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(to top, #000 0%, transparent 100%);
+}
+
+.hg-edge--left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 120px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--bg) 38%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+}
+
 .hero-copy {
+  position: relative;
+  z-index: 1;
   min-width: 0;
+}
+
+/* Keep the matrix from competing with the headline: soften it behind the
+ * copy, then fade the veil out before it reaches the board. */
+.hero-copy::before {
+  position: absolute;
+  z-index: -1;
+  inset: -40px -56px;
+  background: color-mix(in srgb, var(--bg) 22%, transparent);
+  backdrop-filter: blur(18px) saturate(1.08);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  mask-image:
+    linear-gradient(
+      to right,
+      transparent 0,
+      rgba(0, 0, 0, 0.58) 48px,
+      rgba(0, 0, 0, 0.82) 120px,
+      rgba(0, 0, 0, 0.82) 72%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      transparent 0,
+      rgba(0, 0, 0, 0.6) 40px,
+      rgba(0, 0, 0, 0.82) 80px,
+      rgba(0, 0, 0, 0.82) calc(100% - 80px),
+      transparent 100%
+    );
+  mask-composite: intersect;
+  content: "";
+  pointer-events: none;
 }
 
 .hero-eyebrow {
@@ -476,6 +605,8 @@ main {
 }
 
 .hero-panel {
+  position: relative;
+  z-index: 1;
   width: 100%;
   min-width: 0;
   align-self: center;
@@ -746,7 +877,39 @@ section[id] {
   .hero {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
-    padding: 56px 0 64px;
+    padding: 56px 0 140px;
+  }
+
+  .hero-copy::before {
+    inset: -28px -32px;
+    mask-image:
+      linear-gradient(
+        to bottom,
+        transparent 0,
+        rgba(0, 0, 0, 0.6) 28px,
+        rgba(0, 0, 0, 0.82) 64px,
+        rgba(0, 0, 0, 0.82) calc(100% - 64px),
+        transparent 100%
+      ),
+      linear-gradient(
+        to right,
+        transparent 0,
+        rgba(0, 0, 0, 0.6) 32px,
+        rgba(0, 0, 0, 0.82) 64px,
+        rgba(0, 0, 0, 0.82) 90%,
+        transparent 100%
+      );
+    mask-composite: intersect;
+  }
+
+  .hg-edge--top,
+  .hg-edge--bottom {
+    height: 80px;
+  }
+
+  .hg-edge--left,
+  .hg-edge--right {
+    width: 80px;
   }
 
   .hero-title {
@@ -806,7 +969,7 @@ section[id] {
   }
 
   .hero {
-    padding: 40px 0 48px;
+    padding: 40px 0 112px;
   }
 
   .hero-title {
