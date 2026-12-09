@@ -280,7 +280,7 @@ async function onSubmit(): Promise<void> {
   height: 40px;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 959px) {
   .login-shell {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
@@ -301,11 +301,18 @@ async function onSubmit(): Promise<void> {
   }
 
   .brand-scale {
+    flex-wrap: wrap;
     justify-content: center;
   }
 
   .login-panel {
     padding: var(--space-6);
+  }
+}
+
+@media (max-width: 639px) {
+  .login-panel {
+    padding: 20px;
   }
 }
 </style>

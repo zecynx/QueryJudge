@@ -135,6 +135,13 @@ html.dark {
   z-index: 20;
 }
 
+@media (max-width: 639px) {
+  .auth-theme-toggle {
+    top: 8px;
+    right: 8px;
+  }
+}
+
 .el-radio-button {
   --el-radio-button-checked-bg-color: var(--accent-fill);
   --el-radio-button-checked-border-color: var(--accent-fill);

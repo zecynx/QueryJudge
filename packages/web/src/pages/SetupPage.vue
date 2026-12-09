@@ -173,6 +173,7 @@ async function onSubmit(): Promise<void> {
 
 .setup-brand {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-4);
@@ -223,7 +224,7 @@ async function onSubmit(): Promise<void> {
   height: 40px;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 639px) {
   .setup-card {
     padding: var(--space-6);
   }
