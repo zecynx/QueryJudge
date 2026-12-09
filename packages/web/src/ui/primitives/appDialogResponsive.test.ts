@@ -38,6 +38,46 @@ describe("AppDialog responsive", () => {
     app.unmount();
   });
 
+  it("keeps an accessible name when no header slot is provided", async () => {
+    mockViewport(1440);
+    const el = document.createElement("div"); document.body.appendChild(el);
+    const app = createApp({ render: () => h(AppDialog, { modelValue: true, title: "Delete query" }) });
+    app.use(ElementPlus); app.mount(el);
+    await nextTick();
+
+    const dialogRoot = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const labelledBy = dialogRoot.getAttribute("aria-labelledby");
+    const accessibleName =
+      dialogRoot.getAttribute("aria-label") ??
+      (labelledBy ? document.getElementById(labelledBy)?.textContent?.trim() : null);
+    expect(accessibleName).toBe("Delete query");
+
+    const title = document.querySelector<HTMLElement>(".el-dialog__title");
+    expect(title?.textContent).toBe("Delete query");
+    expect(title?.getAttribute("id")).toBeTruthy();
+    expect(title?.getAttribute("role")).toBe("heading");
+    expect(title?.getAttribute("aria-level")).toBe("2");
+    app.unmount();
+  });
+
+  it("forwards titleId and titleClass to a custom header slot", async () => {
+    mockViewport(1440);
+    const el = document.createElement("div"); document.body.appendChild(el);
+    const app = createApp({ render: () => h(AppDialog, { modelValue: true, title: "" }, {
+      header: ({ titleId, titleClass }: { titleId: string; titleClass: string }) =>
+        h("span", { id: titleId, class: [titleClass, "custom-head"] }, "Head"),
+    }) });
+    app.use(ElementPlus); app.mount(el);
+    await nextTick();
+
+    const dialogRoot = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const labelledBy = dialogRoot.getAttribute("aria-labelledby")!;
+    expect(labelledBy).toBeTruthy();
+    expect(document.getElementById(labelledBy)?.textContent).toBe("Head");
+    expect(document.querySelector(".custom-head")?.className).toContain("el-dialog__title");
+    app.unmount();
+  });
+
   it("re-emits close as update:modelValue(false)", async () => {
     mockViewport(1440);
     const update = vi.fn();

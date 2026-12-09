@@ -44,14 +44,21 @@ function handleClose() {
     class="app-dialog"
     :class="{ 'app-dialog--phone': isPhone }"
     :model-value="modelValue"
+    :title="title"
     :width="dialogWidth"
     :top="dialogTop"
     :close-on-click-modal="closeOnClickModal"
     @close="handleClose"
   >
-    <template #header>
-      <slot name="header">
-        <span class="el-dialog__title">{{ title }}</span>
+    <template #header="{ titleId, titleClass }">
+      <slot name="header" :title-id="titleId" :title-class="titleClass">
+        <span
+          :id="titleId"
+          :class="titleClass"
+          class="el-dialog__title"
+          role="heading"
+          aria-level="2"
+        >{{ title }}</span>
       </slot>
     </template>
     <slot />
