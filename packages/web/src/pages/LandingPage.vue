@@ -579,8 +579,11 @@ main {
   margin-top: 32px;
 }
 
+/* The flex gap owns the spacing; Element Plus's adjacent-button margin would
+ * push the second demo entry out of alignment when the actions stack. */
 .hero-actions :deep(.app-button) {
   height: 40px;
+  margin-left: 0;
   padding: 0 18px;
   font-size: 14px;
 }
