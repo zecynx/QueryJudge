@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { ApiError, api } from "../api/client";
@@ -17,7 +17,7 @@ import {
   SectionHeader,
 } from "../ui";
 import InvalidationCompare from "./InvalidationCompare.vue";
-import type { InvalidationItem } from "./invalidation";
+import { fieldLabelKey, type InvalidationItem } from "./invalidation";
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
@@ -52,17 +52,8 @@ const reasonDialogVisible = ref(false);
 const reason = ref("");
 const reasonError = ref("");
 
-const FIELD_LABEL_KEYS: Record<string, string> = {
-  title: "fieldTitle",
-  category: "fieldCategory",
-  price: "fieldPrice",
-  image_url: "fieldImage",
-  attrs: "fieldAttrs",
-  product_id: "fieldProductId",
-};
-
 function fieldLabel(field: string): string {
-  const key = FIELD_LABEL_KEYS[field];
+  const key = fieldLabelKey(field);
   return key ? t(`page.roundDetail.invalidations.${key}`) : field;
 }
 
@@ -97,6 +88,11 @@ async function load(): Promise<void> {
       `/api/rounds/${props.roundId}/invalidations`,
     );
     items.value = res.items;
+    // The bulk actions post pair_ids. A selection or expansion that points
+    // at a row removed by this refresh must never survive it.
+    selected.value = [];
+    expanded.value = [];
+    tableRef.value?.clearSelection();
   } catch {
     loadError.value = t("page.roundDetail.invalidations.loadError");
   } finally {
@@ -167,6 +163,14 @@ async function confirmReuse(): Promise<void> {
     reasonDialogVisible.value = false;
   }
 }
+
+// The desktop table and the phone cards are separate selection surfaces; a
+// breakpoint flip unmounts one of them, so start the new surface clean.
+watch(isPhone, () => {
+  selected.value = [];
+  expanded.value = [];
+  tableRef.value?.clearSelection();
+});
 
 onMounted(() => {
   if (canManage.value) void load();

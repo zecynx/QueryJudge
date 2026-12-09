@@ -18,4 +18,10 @@ describe("LlmConfigs responsive", () => {
     expect(source).toMatch(/key:\s*"config_name"[\s\S]*?mobile:\s*\{\s*primary:\s*true/);
     expect(source).toMatch(/key:\s*"detail"[\s\S]*?mobile:\s*\{\s*action:\s*true/);
   });
+  it("puts the calibration loading mask on the scroll wrapper, not the wide table", () => {
+    expect(source).toMatch(
+      /<div v-loading="detailLoading" class="qj-scroll-x calibration-detail-scroll">\s*<el-table/s,
+    );
+    expect(source).not.toMatch(/<el-table\s+v-loading="detailLoading"/);
+  });
 });

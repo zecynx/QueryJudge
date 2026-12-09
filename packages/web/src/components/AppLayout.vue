@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Close, Key, Menu, Plus, User } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -21,6 +21,7 @@ const { demo: isDemoInstance } = useDemoStatus();
 
 const isCompact = useIsCompact();
 const navOpen = ref(false);
+const navToggleRef = ref<HTMLButtonElement | null>(null);
 
 const roles = computed(() => auth.user?.roles ?? []);
 const canManage = computed(() =>
@@ -69,6 +70,14 @@ function onNavSelect(): void {
   navOpen.value = false;
 }
 
+/** Element Plus restores focus to whatever was focused before the drawer
+ * opened (often <body> on a touch tap). Move it back to the hamburger after
+ * the drawer's leave transition has finished. */
+function onDrawerClosed(): void {
+  if (!isCompact.value) return;
+  void nextTick(() => navToggleRef.value?.focus());
+}
+
 function onUserCommand(command: string): void {
   if (command === "tokens") {
     void router.push("/settings/tokens");
@@ -85,6 +94,7 @@ function onUserCommand(command: string): void {
     <el-header class="app-header">
       <div class="header-main">
         <button
+          ref="navToggleRef"
           class="nav-toggle"
           type="button"
           :aria-label="navOpen ? t('layout.closeNav') : t('layout.openNav')"
@@ -193,6 +203,7 @@ function onUserCommand(command: string): void {
     :with-header="false"
     :append-to-body="true"
     :aria-label="t('layout.openNav')"
+    @closed="onDrawerClosed"
   >
     <div class="app-nav-drawer__inner">
       <div class="nav-drawer-head">
@@ -332,7 +343,7 @@ function onUserCommand(command: string): void {
   height: var(--tap-primary);
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: 0;
   background: var(--surface-raised);
   color: var(--text);
   cursor: pointer;
@@ -450,7 +461,8 @@ function onUserCommand(command: string): void {
     width: 100%;
     max-width: 240px;
   }
-  .app-user-email {
+  /* Header identity only — the drawer footer keeps its own identity block. */
+  .header-user .app-user-email {
     display: none;
   }
 }
@@ -476,7 +488,8 @@ function onUserCommand(command: string): void {
   .header-user-menu {
     display: inline-flex;
   }
-  .app-user,
+  /* Header identity only: the drawer still renders .nav-drawer-user. */
+  .header-user .app-user,
   .header-token-button,
   .logout-button {
     display: none;

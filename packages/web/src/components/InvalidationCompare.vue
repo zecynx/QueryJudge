@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 
-import type { InvalidationItem, Snapshot } from "./invalidation";
+import { fieldLabelKey, type InvalidationItem, type Snapshot } from "./invalidation";
 
 const props = defineProps<{
   item: InvalidationItem;
@@ -12,17 +12,8 @@ const { t } = useI18n();
 const COMPARE_FIELDS = ["title", "category", "price", "image_url"] as const;
 type CompareField = (typeof COMPARE_FIELDS)[number];
 
-const FIELD_LABEL_KEYS: Record<string, string> = {
-  title: "fieldTitle",
-  category: "fieldCategory",
-  price: "fieldPrice",
-  image_url: "fieldImage",
-  attrs: "fieldAttrs",
-  product_id: "fieldProductId",
-};
-
 function fieldLabel(field: string): string {
-  const key = FIELD_LABEL_KEYS[field];
+  const key = fieldLabelKey(field);
   return key ? t(`page.roundDetail.invalidations.${key}`) : field;
 }
 

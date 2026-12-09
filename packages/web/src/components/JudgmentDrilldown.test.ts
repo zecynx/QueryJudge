@@ -105,4 +105,20 @@ describe("judgment drilldown", () => {
     expect(document.body.textContent).toContain("双评一致");
     expect(document.body.textContent).toContain("完全满足");
   });
+
+  it("names the dialog from its custom header title", async () => {
+    apiMock.mockResolvedValue(DRILL);
+    await mountDrilldown();
+
+    const dialog = await vi.waitFor(() => {
+      const node = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    const labelledBy = dialog.getAttribute("aria-labelledby");
+    expect(labelledBy).toBeTruthy();
+    const title = document.getElementById(labelledBy!);
+    expect(title?.textContent).toBe("判定钻取");
+    expect(title?.classList.contains("drill-title")).toBe(true);
+  });
 });

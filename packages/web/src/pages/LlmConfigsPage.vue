@@ -1126,9 +1126,8 @@ onUnmounted(stopPolling);
         </template>
 
         <el-alert v-if="detailError" type="error" :title="detailError" class="page-error" :closable="false" />
-        <div class="qj-scroll-x">
+        <div v-loading="detailLoading" class="qj-scroll-x calibration-detail-scroll">
           <el-table
-            v-loading="detailLoading"
             :data="detailItems"
             :row-class-name="itemRowClass"
             class="detail-table"

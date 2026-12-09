@@ -9,6 +9,7 @@ import {
   AppButton,
   AppProgress,
   DataTable,
+  ErrorState,
   PageHeader,
   StatusBadge,
 } from "../ui";
@@ -59,8 +60,12 @@ const columns = computed(() => [
   },
 ]);
 
-const rows = computed<Record<string, unknown>[]>(
-  () => rounds.value as unknown as Record<string, unknown>[],
+const rows = computed<Record<string, unknown>[]>(() =>
+  rounds.value.map((round) => ({
+    ...round,
+    // Derived once per row per load; the cell slot renders both values.
+    progress: roundProgress(round),
+  })),
 );
 
 function formatDate(value: string): string {
@@ -95,7 +100,7 @@ function statusLabel(status: string): string {
 }
 
 function progressOf(row: Record<string, unknown>): { percent: number; total: number } {
-  return roundProgress(row as unknown as Round);
+  return row.progress as { percent: number; total: number };
 }
 
 function openRound(round: Round): void {
@@ -126,8 +131,9 @@ onMounted(loadRounds);
       </template>
     </PageHeader>
 
-    <el-alert v-if="roundsError" type="error" :title="roundsError" class="tab-error" />
+    <ErrorState v-if="roundsError" :title="roundsError" @retry="loadRounds" />
     <DataTable
+      v-else
       :columns="columns"
       :rows="rows"
       :loading="roundsLoading"
@@ -157,9 +163,6 @@ onMounted(loadRounds);
 </template>
 
 <style scoped>
-.tab-error {
-  margin-bottom: 12px;
-}
 .round-link {
   cursor: pointer;
   color: var(--el-color-primary);

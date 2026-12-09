@@ -136,9 +136,9 @@ watch(
     class="drill-dialog"
     @close="emit('close')"
   >
-    <template #header>
+    <template #header="{ titleId }">
       <div class="drill-header">
-        <span class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
+        <span :id="titleId" class="drill-title">{{ t("page.roundDetail.drill.title") }}</span>
         <AppSelect
           v-if="rounds && rounds.length > 0"
           :model-value="roundId"

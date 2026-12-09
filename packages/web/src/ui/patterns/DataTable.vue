@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, getCurrentInstance } from "vue";
 import { ElTable, ElTableColumn } from "element-plus";
 import { useIsCompact, useIsPhone } from "../../composables/useMediaQuery";
 
@@ -54,6 +54,12 @@ const emit = defineEmits<{
 const isPhone = useIsPhone();
 const isCompact = useIsCompact();
 
+// Cards behave like buttons only when the consumer listens for row clicks.
+const instance = getCurrentInstance();
+const hasRowClick = computed(
+  () => typeof instance?.vnode.props?.onRowClick === "function",
+);
+
 function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object") return JSON.stringify(value);
@@ -72,11 +78,16 @@ const visibleColumns = computed(() =>
   props.columns.filter((column) => !column.mobile?.hidden),
 );
 
-const titleColumn = computed<DataColumn | undefined>(
-  () =>
-    visibleColumns.value.find((column) => column.mobile?.primary) ??
-    visibleColumns.value[0],
-);
+const titleColumn = computed<DataColumn | undefined>(() => {
+  // An action column may never double as the card title, even when it is
+  // declared first and no column carries `mobile.primary`.
+  const candidates = visibleColumns.value.filter(
+    (column) => !isActionColumn(column),
+  );
+  return (
+    candidates.find((column) => column.mobile?.primary) ?? candidates[0]
+  );
+});
 
 const bodyColumns = computed<DataColumn[]>(() => {
   const title = titleColumn.value;
@@ -95,6 +106,16 @@ const bodyColumns = computed<DataColumn[]>(() => {
 const actionColumns = computed(() =>
   visibleColumns.value.filter((column) => isActionColumn(column)),
 );
+
+/** Mirror the table's `rowClassName` on phone cards and add the keyboard
+ * affordance only when the card is actually clickable. */
+function cardClass(row: Record<string, unknown>, index: number) {
+  const custom =
+    typeof props.rowClassName === "function"
+      ? props.rowClassName({ row, rowIndex: index })
+      : props.rowClassName;
+  return [custom, { "data-table__card--clickable": hasRowClick.value }];
+}
 </script>
 
 <template>
@@ -107,8 +128,12 @@ const actionColumns = computed(() =>
       <article
         v-for="(row, index) in rows"
         :key="rowKey ? String(row[rowKey]) : index"
-        class="data-table__card"
+        :class="['data-table__card', cardClass(row, index)]"
+        :role="hasRowClick ? 'button' : undefined"
+        :tabindex="hasRowClick ? 0 : undefined"
         @click="onRowClick(row)"
+        @keydown.enter.self.prevent="onRowClick(row)"
+        @keydown.space.self.prevent="onRowClick(row)"
       >
         <div v-if="titleColumn" class="data-table__card-title">
           <span class="data-table__card-title-label">{{ titleColumn.label }}</span>
@@ -260,6 +285,15 @@ const actionColumns = computed(() =>
   padding: 12px 14px;
   border: 1px solid var(--line);
   background: var(--surface);
+}
+
+.data-table__card--clickable {
+  cursor: pointer;
+}
+
+.data-table__card--clickable:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .data-table__card-title {

@@ -18,16 +18,21 @@ vi.mock("vue-router", () => ({
 }));
 
 import { i18n } from "../i18n";
+import { useAuthStore } from "../stores/auth";
 import AppLayout from "./AppLayout.vue";
 
 const route = reactive({ path: "/projects/p1", fullPath: "/projects/p1", params: { id: "p1" }, query: {} });
 mocks.route = route;
 
-function mount() {
+interface TestUser { id: string; email: string; name: string; roles: string[] }
+
+function mount(user?: TestUser) {
   const el = document.createElement("div");
   document.body.appendChild(el);
+  const pinia = createPinia();
   const app = createApp(AppLayout as Component);
-  app.use(createPinia()); app.use(i18n); app.use(ElementPlus);
+  app.use(pinia); app.use(i18n); app.use(ElementPlus);
+  if (user) useAuthStore(pinia).user = user;
   app.component("router-view", { template: "<div />" });
   app.mount(el);
   return { app, el };
@@ -71,7 +76,8 @@ describe("AppLayout responsive shell", () => {
     const { app } = mount();
     await nextTick();
     const toggle = document.querySelector<HTMLElement>(".nav-toggle")!;
-    toggle.focus();
+    // Deliberately do not pre-focus: this is the real touch path where the
+    // previously focused element is <body>, not the hamburger.
     toggle.click();
     await nextTick();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -86,7 +92,29 @@ describe("AppLayout responsive shell", () => {
     await vi.waitFor(() => {
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
     });
-    expect(document.activeElement).toBe(toggle);
+    await vi.waitFor(() => {
+      expect(document.activeElement).toBe(toggle);
+    });
+    app.unmount();
+  });
+
+  it("keeps the current-user identity and logout in the drawer", async () => {
+    mockViewport(768);
+    const { app } = mount({
+      id: "u1",
+      email: "ada@example.com",
+      name: "Ada",
+      roles: ["rater"],
+    });
+    await nextTick();
+    document.querySelector<HTMLElement>(".nav-toggle")!.click();
+    await nextTick();
+
+    const identity = document.querySelector<HTMLElement>(".nav-drawer-user");
+    expect(identity, "drawer identity block should render").not.toBeNull();
+    expect(identity!.textContent).toContain("Ada");
+    expect(identity!.textContent).toContain("ada@example.com");
+    expect(document.querySelector(".nav-drawer-logout")?.textContent).toContain("退出");
     app.unmount();
   });
 
@@ -105,5 +133,22 @@ describe("AppLayout responsive shell", () => {
     expect(source).toContain("--shell-aside-compact");
     expect(source).toMatch(/@media \(max-width: 959px\)[\s\S]*?\.app-aside\s*\{[^}]*display:\s*none/s);
     expect(source).toMatch(/@media \(max-width: 639px\)[\s\S]*?grid-template-areas/s);
+    // Square avatar menu keeps the 0-radius principle.
+    expect(source).not.toContain("border-radius: 50%");
+  });
+
+  it("scopes header identity hiding so the drawer footer stays visible", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
+    // The drawer content is teleported but keeps this component's scope id,
+    // so an unscoped `.app-user` / `.app-user-email` hide rule kills it too.
+    expect(source).toContain(".header-user .app-user,");
+    expect(source).toContain(".header-user .app-user-email {");
+    expect(source).not.toMatch(/\n\s*\.app-user-email\s*\{\s*display:\s*none/s);
+    expect(source).toMatch(/\.nav-drawer-user\s*\{[^}]*text-align:\s*left/s);
+    const compact = source.slice(
+      source.indexOf("@media (max-width: 959px)"),
+      source.indexOf("@media (max-width: 639px)"),
+    );
+    expect(compact).not.toMatch(/(^|\n)\s*\.app-user\s*[,{]/);
   });
 });

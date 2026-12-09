@@ -11,11 +11,12 @@ describe("invalidation and drilldown responsive", () => {
     expect(queue).toContain("@media (max-width: 639px)");
     expect(queue).toContain("InvalidationCompare");
   });
-  it("uses AppDialog with a header slot for the drilldown", () => {
+  it("uses AppDialog with a title-bound header slot for the drilldown", () => {
     const drill = read("src/components/JudgmentDrilldown.vue");
     expect(drill).toContain("<AppDialog");
     expect(drill).not.toContain("<el-dialog");
-    expect(drill).toContain('<template #header>');
+    expect(drill).toContain('<template #header="{ titleId }">');
+    expect(drill).toContain(':id="titleId"');
     expect(drill).toMatch(/@media \(max-width: 639px\)[\s\S]*?overflow-x:\s*auto/s);
   });
 });

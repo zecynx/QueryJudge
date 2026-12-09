@@ -22,9 +22,6 @@ const router = useRouter();
 </template>
 
 <style scoped>
-.forbidden-page {
-  padding-top: 12vh;
-}
 .forbidden-hint {
   margin: 0;
   font-size: 14px;

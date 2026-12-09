@@ -90,6 +90,26 @@ describe("AppDialog responsive", () => {
     expect(update).toHaveBeenCalledWith(false);
     app.unmount();
   });
+
+  it("forwards before-close attrs to ElDialog", async () => {
+    mockViewport(1440);
+    const update = vi.fn();
+    const beforeClose = vi.fn((done: () => void) => done());
+    const el = document.createElement("div"); document.body.appendChild(el);
+    const app = createApp({ render: () => h(AppDialog, {
+      modelValue: true,
+      title: "T",
+      "onUpdate:modelValue": update,
+      beforeClose,
+    }) });
+    app.use(ElementPlus); app.mount(el);
+    await nextTick();
+
+    document.querySelector<HTMLElement>(".el-dialog__headerbtn")!.click();
+    await vi.waitFor(() => expect(beforeClose).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(false);
+    app.unmount();
+  });
 });
 
 describe("AppDialog teleported styles", () => {

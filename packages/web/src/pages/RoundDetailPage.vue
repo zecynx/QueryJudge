@@ -1015,9 +1015,6 @@ onUnmounted(stopPolling);
   }
 }
 @media (max-width: 639px) {
-  .hero__head {
-    flex-wrap: wrap;
-  }
   .status-counts {
     gap: var(--space-4);
   }

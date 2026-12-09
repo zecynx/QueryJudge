@@ -30,5 +30,22 @@
 }
 
 @media (pointer: coarse) {
+  /* Primary actions inside a page. */
   .qj-page .el-button--primary { min-height: var(--tap-primary); }
+  /* Controls that live outside .qj-page or inside teleported layers: dialogs,
+     mobile card action rows, the invalidation card disclosure, the drawer
+     logout, and the auth theme toggle. --tap-primary (40px) is the action /
+     icon target; --tap-min (36px) is reserved for dense secondary controls
+     such as the expand/collapse disclosure. */
+  .app-dialog .el-dialog__footer .el-button,
+  .data-table__card-actions .el-button,
+  .data-table__card-actions .app-button,
+  .nav-drawer-logout { min-height: var(--tap-primary); }
+  .queue-card .queue-card-expand { min-height: var(--tap-min); }
+  /* The theme glyph stays 15px; the tap box grows to 40×40 on touch, which
+     wins over the component's fixed width/height. */
+  .auth-theme-toggle {
+    min-width: var(--tap-primary);
+    min-height: var(--tap-primary);
+  }
 }

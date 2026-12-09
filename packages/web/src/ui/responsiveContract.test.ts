@@ -82,6 +82,22 @@ describe("responsive tokens", () => {
     expect(layout).toContain(".qj-page .el-button--primary");
   });
 
+  it("raises touch targets outside .qj-page on coarse pointers", () => {
+    const layout = read("src/ui/layout.css");
+    const coarse = layout.slice(layout.indexOf("@media (pointer: coarse)"));
+    for (const selector of [
+      ".app-dialog .el-dialog__footer .el-button",
+      ".data-table__card-actions .el-button",
+      ".queue-card .queue-card-expand",
+      ".nav-drawer-logout",
+      ".auth-theme-toggle",
+    ]) {
+      expect(coarse).toContain(selector);
+    }
+    expect(coarse).toContain("var(--tap-primary)");
+    expect(coarse).toContain("var(--tap-min)");
+  });
+
   it("imports layout.css between tokens and theme", () => {
     const main = read("src/main.ts");
     expect(main.indexOf("./ui/tokens.css")).toBeLessThan(main.indexOf("./ui/layout.css"));

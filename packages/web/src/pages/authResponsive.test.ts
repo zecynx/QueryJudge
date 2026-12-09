@@ -27,6 +27,8 @@ describe("auth and misc responsive", () => {
     for (const file of ["ForbiddenPage.vue", "ProjectEmptyPage.vue"]) {
       expect(read(`src/pages/${file}`)).toContain("qj-page qj-page--narrow");
     }
+    // Desktop result pages keep their pre-redesign vertical position.
+    expect(read("src/pages/ForbiddenPage.vue")).not.toContain("padding-top: 12vh");
   });
   it("keeps the auth theme toggle clear on phones", () => {
     const theme = read("src/ui/theme.css");
