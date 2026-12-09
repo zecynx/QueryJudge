@@ -79,4 +79,21 @@ describe("buildRuntime", () => {
     await runtime.services.sessions.delete("injected-key");
     expect(await runtime.services.sessions.get("injected-key")).toBeNull();
   });
+
+  it("uses PBKDF2 hashes in demo mode and argon2 otherwise", async () => {
+    const demo = buildRuntime(
+      loadConfig({ DEMO_MODE: "true" }),
+      db,
+      createSessionStore(raw),
+    );
+    const demoHash = await demo.services.passwords.hash("demo2026");
+    expect(demoHash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+    await expect(
+      demo.services.passwords.verify(demoHash, "demo2026"),
+    ).resolves.toBe(true);
+
+    const prod = buildRuntime(loadConfig({}), db, createSessionStore(raw));
+    const argonHash = await prod.services.passwords.hash("demo2026");
+    expect(argonHash.startsWith("$argon2id$")).toBe(true);
+  });
 });

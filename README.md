@@ -14,6 +14,7 @@
 - 演示项目含 5 个轮次：第 4 轮 AI 级联基线（已完结）与第 5 轮 AI 级联回归（待仲裁，运行台焦点）；两个 AI 评分员均已完成校准（κ / ECE / 置信度门禁）
 - 成员管理与销毁性操作（删项目、改配置等）被角色与写守卫拦截；演示数据每日 03:17 (UTC) 自动重置，访客产生的数据随之清除
 - 只有官方 demo 环境启用演示逻辑：Cloudflare 侧的 `DEMO_MODE` 只写在 `wrangler.toml` 的 `[env.demo]` 块，默认 `wrangler deploy` 的实例，以及 Node 自部署（`DEMO_MODE` 默认 `false`），都没有演示端点、定时重置与写守卫
+- demo 模式的密码哈希使用 PBKDF2-SHA256（1,000 次）以适配 Workers Free 的 10ms CPU 限制；仅适用于公开共享的 demo 账号，禁止用于真实租户
 
 ## 特性矩阵
 
@@ -77,7 +78,7 @@ docker run -d --name queryjudge -p 3000:3000 \
 | `STATIC_DIR` | `../web/dist` | 前端静态资源目录（`pnpm --filter web build` 的产物） |
 | `CREDENTIAL_KEY` | 无 | 搜索源/LLM 凭证加密主密钥；**未设置时带凭证的写入 503 `encryption_not_configured`（fail-closed）** |
 | `MASTER_KEY` | 空 | 预留（后续版本敏感凭证），当前无消费方 |
-| `DEMO_MODE` | `false` | 演示数据播种与每日重置；自部署保持关闭 |
+| `DEMO_MODE` | `false` | 演示数据播种、每日重置与轻量 demo 密码哈希；仅限公开演示实例，禁止用于真实租户 |
 | `DEMO_RESET_TOKEN` | 无 | 演示重置端点令牌 |
 | `SCORING_CONCURRENCY` | `2` | 进程内抓取 + LLM 两个队列**共享**的任务并发上限（正整数，同一时刻两个队列在跑的任务数合计不超过它） |
 | `COOKIE_SECURE` | `true` | 会话 cookie 是否带 `Secure`；仅当值**字面为** `false` 时关闭（仅供可信内网的纯 HTTP 部署） |

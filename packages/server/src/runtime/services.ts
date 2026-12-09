@@ -1,6 +1,7 @@
 import {
   handleFetchBatch,
   handleLlmBatch,
+  selectPasswordHasher,
   type Database,
   type FetchBatch,
   type FetchMessageBody,
@@ -63,7 +64,7 @@ export function buildRuntime(
   services = {
     db,
     sessions,
-    passwords,
+    passwords: selectPasswordHasher(config.demoMode, passwords),
     config: {
       masterKey: config.masterKey,
       credentialKey: config.credentialKey,
