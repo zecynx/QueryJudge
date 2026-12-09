@@ -1,5 +1,6 @@
 import { createDb } from "../../db/client";
 import type { Env } from "../../env";
+import { selectPasswordHasher } from "@queryjudge/core";
 import type {
   FetchMessageBody,
   JobQueue,
@@ -17,16 +18,18 @@ function asJobQueue<T>(queue: Queue<T> | undefined): JobQueue<T> | undefined {
 }
 
 export function buildServices(env: Env): Services {
+  const config = {
+    masterKey: env.MASTER_KEY,
+    credentialKey: env.CREDENTIAL_KEY,
+    demoMode: env.DEMO_MODE === "true",
+    demoResetToken: env.DEMO_RESET_TOKEN,
+  };
+
   return {
     db: createDb(env),
     sessions: env.SESSIONS,
-    passwords: argon2PasswordHasher,
-    config: {
-      masterKey: env.MASTER_KEY,
-      credentialKey: env.CREDENTIAL_KEY,
-      demoMode: env.DEMO_MODE === "true",
-      demoResetToken: env.DEMO_RESET_TOKEN,
-    },
+    passwords: selectPasswordHasher(config.demoMode, argon2PasswordHasher),
+    config,
     queues: {
       searchFetch: asJobQueue<FetchMessageBody>(env.SEARCH_FETCH),
       llmAnnotate: asJobQueue<LlmMessageBody>(env.LLM_ANNOTATE),

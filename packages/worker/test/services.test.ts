@@ -51,6 +51,24 @@ describe("buildServices", () => {
     expect(await passwords.verify(hash, "correct horse battery staple")).toBe(true);
     expect(await passwords.verify(hash, "wrong")).toBe(false);
   });
+
+  it("uses PBKDF2 in demo mode", async () => {
+    const services = buildServices({ ...env, DEMO_MODE: "true" } as unknown as Env);
+    const hash = await services.passwords.hash("demo2026");
+    expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+    await expect(services.passwords.verify(hash, "demo2026")).resolves.toBe(true);
+    await expect(services.passwords.verify(hash, "wrong")).resolves.toBe(false);
+  });
+
+  it("accepts legacy argon2 hashes in demo mode", async () => {
+    const strong = buildServices(env as unknown as Env).passwords;
+    const legacy = await strong.hash("demo2026");
+    const demo = buildServices({
+      ...env,
+      DEMO_MODE: "true",
+    } as unknown as Env).passwords;
+    await expect(demo.verify(legacy, "demo2026")).resolves.toBe(true);
+  });
 });
 
 it("createApp wires injected services into handlers", async () => {

@@ -64,6 +64,13 @@ describe("POST /api/demo/reset", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
 
+    const [rater] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, DEMO_RATER_USER_ID));
+    expect(rater).toBeDefined();
+    expect(rater.passwordHash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+
     const visitors = await db.select().from(projects).where(eq(projects.id, "visitor-project-1"));
     expect(visitors).toHaveLength(0);
     const demoProject = await db.select().from(projects).where(eq(projects.id, DEMO_PROJECT_ID));
