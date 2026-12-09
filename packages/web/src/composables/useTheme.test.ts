@@ -16,14 +16,13 @@ beforeEach(() => {
 
 describe("theme resolution", () => {
   it("uses the stored preference first", () => {
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
+    expect(resolveTheme("light")).toBe("light");
+    expect(resolveTheme("dark")).toBe("dark");
   });
 
-  it("falls back to the system value for missing/invalid storage", () => {
-    expect(resolveTheme(null, true)).toBe("dark");
-    expect(resolveTheme(null, false)).toBe("light");
-    expect(resolveTheme("bogus", true)).toBe("dark");
+  it("defaults to dark for missing/invalid storage", () => {
+    expect(resolveTheme(null)).toBe("dark");
+    expect(resolveTheme("bogus")).toBe("dark");
   });
 });
 
@@ -45,21 +44,24 @@ describe("theme application", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
-  it("follows system preference when nothing is stored", () => {
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn() }),
-    });
+  it("defaults to dark when nothing is stored", () => {
     initTheme();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
-  it("lets a stored choice win over the system", () => {
-    localStorage.setItem("qj-theme", "light");
+  it("does not consult or follow the OS theme", () => {
+    const matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn() });
     Object.defineProperty(window, "matchMedia", {
       writable: true,
-      value: vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn() }),
+      value: matchMedia,
     });
+    initTheme();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(matchMedia).not.toHaveBeenCalled();
+  });
+
+  it("lets a stored choice win over the dark default", () => {
+    localStorage.setItem("qj-theme", "light");
     initTheme();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });

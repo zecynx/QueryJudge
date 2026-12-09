@@ -14,13 +14,9 @@
         try {
           stored = localStorage.getItem("qj-theme");
         } catch {
-          /* storage unavailable: follow the OS preference */
+          /* storage unavailable: keep the default dark theme */
         }
-        const systemDark =
-          typeof window.matchMedia === "function" &&
-          window.matchMedia("(prefers-color-scheme: dark)").matches;
-        const dark = stored === "light" || stored === "dark" ? stored === "dark" : systemDark;
-        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.classList.toggle("dark", stored !== "light");
       })();
     </script>
     <title>QueryJudge · AI 驱动的搜索相关性评估</title>

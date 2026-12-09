@@ -9,14 +9,6 @@ function runBoot(): void {
   new Function(script)();
 }
 
-function setSystemDark(matches: boolean): void {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    configurable: true,
-    value: vi.fn().mockReturnValue({ matches, addEventListener: vi.fn() }),
-  });
-}
-
 beforeEach(() => {
   localStorage.clear();
   document.documentElement.classList.remove("dark");
@@ -29,40 +21,42 @@ afterEach(() => {
 });
 
 describe("boot theme script", () => {
-  it("follows the OS theme when nothing is stored", () => {
-    setSystemDark(true);
+  it("defaults to dark when nothing is stored, regardless of the OS theme", () => {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn() }),
+    });
     runBoot();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
-
-    document.documentElement.classList.remove("dark");
-    setSystemDark(false);
-    runBoot();
-    expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
   it("treats invalid stored values like no preference", () => {
     localStorage.setItem("qj-theme", "bogus");
-    setSystemDark(true);
     runBoot();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
-  it("still follows the OS when storage is blocked", () => {
+  it("defaults to dark when storage is blocked", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {
         throw new Error("blocked");
       },
     });
     expect(() => localStorage.getItem("qj-theme")).toThrow("blocked");
-    setSystemDark(true);
     runBoot();
     expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
-  it("lets a valid stored choice win over the system", () => {
+  it("lets a valid stored light choice win over the default", () => {
     localStorage.setItem("qj-theme", "light");
-    setSystemDark(true);
     runBoot();
     expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("keeps a stored dark choice", () => {
+    localStorage.setItem("qj-theme", "dark");
+    runBoot();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 });

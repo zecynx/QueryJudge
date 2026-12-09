@@ -41,10 +41,10 @@ describe("global theme scope", () => {
     expect(layout).toMatch(/<BrandLockup[^>]*:width="102"[^>]*:height="16"/);
   });
 
-  it("boots the stored theme before first paint", () => {
+  it("boots the stored theme before first paint without asking the OS", () => {
     expect(index).toContain("qj-theme");
-    expect(index).toContain('matchMedia("(prefers-color-scheme: dark)")');
     expect(index).toContain('classList.toggle("dark"');
+    expect(index).not.toContain("prefers-color-scheme");
   });
 
   it("keeps the auth toggle out of content flow", () => {

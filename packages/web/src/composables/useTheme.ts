@@ -4,7 +4,8 @@ export type Theme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "qj-theme";
 
-const currentTheme = ref<Theme>("light");
+/** Dark is the product default; the OS preference is deliberately ignored. */
+const currentTheme = ref<Theme>("dark");
 let initialized = false;
 
 function readStoredTheme(): Theme | null {
@@ -16,13 +17,8 @@ function readStoredTheme(): Theme | null {
   }
 }
 
-function systemPrefersDark(): boolean {
-  return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false;
-}
-
-export function resolveTheme(stored: string | null, systemDark: boolean): Theme {
-  if (stored === "light" || stored === "dark") return stored;
-  return systemDark ? "dark" : "light";
+export function resolveTheme(stored: string | null): Theme {
+  return stored === "light" ? "light" : "dark";
 }
 
 export function applyTheme(theme: Theme): void {
@@ -40,20 +36,10 @@ export function setTheme(theme: Theme): void {
 }
 
 export function initTheme(): void {
-  const theme = resolveTheme(readStoredTheme(), systemPrefersDark());
+  const theme = resolveTheme(readStoredTheme());
   currentTheme.value = theme;
   applyTheme(theme);
-  if (initialized) return;
   initialized = true;
-
-  const query = window.matchMedia?.("(prefers-color-scheme: dark)");
-  if (!query?.addEventListener) return;
-  query.addEventListener("change", (event) => {
-    if (readStoredTheme()) return;
-    const next: Theme = event.matches ? "dark" : "light";
-    currentTheme.value = next;
-    applyTheme(next);
-  });
 }
 
 export function toggleTheme(): void {
