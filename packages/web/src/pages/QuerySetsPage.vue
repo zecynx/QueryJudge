@@ -83,15 +83,32 @@ const setColumns = computed(() => [
     label: t("page.querySets.colName"),
     minWidth: 200,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "method", label: t("page.querySets.colMethod"), width: 120 },
-  { key: "member_count", label: t("page.querySets.colMembers"), width: 100 },
+  {
+    key: "method",
+    label: t("page.querySets.colMethod"),
+    width: 120,
+    mobile: { order: 10 },
+  },
+  {
+    key: "member_count",
+    label: t("page.querySets.colMembers"),
+    width: 100,
+    mobile: { order: 20 },
+  },
   {
     key: "referenced_rounds",
     label: t("page.querySets.colReferencedRounds"),
     width: 130,
+    mobile: { order: 30 },
   },
-  { key: "created_at", label: t("page.querySets.colCreatedAt"), width: 180 },
+  {
+    key: "created_at",
+    label: t("page.querySets.colCreatedAt"),
+    width: 180,
+    mobile: { order: 40 },
+  },
   {
     key: "actions",
     label: t("page.querySets.colActions"),
@@ -111,12 +128,19 @@ const memberColumns = computed(() => [
     label: t("page.querySets.detail.colQuery"),
     minWidth: 280,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "stratum", label: t("page.querySets.detail.colStratum"), width: 140 },
+  {
+    key: "stratum",
+    label: t("page.querySets.detail.colStratum"),
+    width: 140,
+    mobile: { order: 10 },
+  },
   {
     key: "inclusion_prob",
     label: t("page.querySets.detail.colInclusionProb"),
     width: 120,
+    mobile: { order: 20 },
   },
 ]);
 
@@ -296,7 +320,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="query-sets-page">
+  <div class="query-sets-page qj-page">
     <!-- List view -->
     <template v-if="!detailId">
       <PageHeader :title="t('page.querySets.title')" :subtitle="t('page.querySets.subtitle')">
@@ -421,12 +445,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.query-sets-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -485,7 +503,7 @@ onMounted(load);
   cursor: pointer;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 959px) {
   .spec-grid {
     grid-template-columns: minmax(0, 1fr);
   }
