@@ -1,5 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { ElTable, ElTableColumn } from "element-plus";
+import { useIsCompact, useIsPhone } from "../../composables/useMediaQuery";
+
+interface DataColumnMobile {
+  /** Card title column; defaults to the first visible column. */
+  primary?: boolean;
+  /** Card field order, lowest first; unset columns keep declaration order. */
+  order?: number;
+  /** Hide this column from phone cards (redundant information only). */
+  hidden?: boolean;
+  /** Render this column in the card action row; defaults to `fixed === "right"`. */
+  action?: boolean;
+}
 
 interface DataColumn {
   key: string;
@@ -10,13 +23,14 @@ interface DataColumn {
   mono?: boolean;
   overflowTooltip?: boolean;
   fixed?: boolean | "left" | "right";
+  mobile?: DataColumnMobile;
 }
 
 type RowClassName =
   | string
   | ((data: { row: Record<string, unknown>; rowIndex: number }) => string);
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     columns: DataColumn[];
     rows: Record<string, unknown>[];
@@ -37,6 +51,9 @@ const emit = defineEmits<{
   rowClick: [row: Record<string, unknown>];
 }>();
 
+const isPhone = useIsPhone();
+const isCompact = useIsCompact();
+
 function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object") return JSON.stringify(value);
@@ -46,11 +63,131 @@ function formatCell(value: unknown): string {
 function onRowClick(row: Record<string, unknown>): void {
   emit("rowClick", row);
 }
+
+function isActionColumn(column: DataColumn): boolean {
+  return column.mobile?.action ?? column.fixed === "right";
+}
+
+const visibleColumns = computed(() =>
+  props.columns.filter((column) => !column.mobile?.hidden),
+);
+
+const titleColumn = computed<DataColumn | undefined>(
+  () =>
+    visibleColumns.value.find((column) => column.mobile?.primary) ??
+    visibleColumns.value[0],
+);
+
+const bodyColumns = computed<DataColumn[]>(() => {
+  const title = titleColumn.value;
+  return visibleColumns.value
+    .filter((column) => column !== title && !isActionColumn(column))
+    .map((column, index) => ({ column, index }))
+    .sort((a, b) => {
+      const orderA = a.column.mobile?.order ?? Number.POSITIVE_INFINITY;
+      const orderB = b.column.mobile?.order ?? Number.POSITIVE_INFINITY;
+      if (orderA !== orderB) return orderA < orderB ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.column);
+});
+
+const actionColumns = computed(() =>
+  visibleColumns.value.filter((column) => isActionColumn(column)),
+);
 </script>
 
 <template>
-  <div class="data-table" :class="{ 'data-table--loading': loading }" :aria-busy="loading">
+  <div
+    class="data-table"
+    :class="{ 'data-table--loading': loading, 'data-table--cards': isPhone }"
+    :aria-busy="loading"
+  >
+    <div v-if="isPhone" class="data-table__cards">
+      <article
+        v-for="(row, index) in rows"
+        :key="rowKey ? String(row[rowKey]) : index"
+        class="data-table__card"
+        @click="onRowClick(row)"
+      >
+        <div v-if="titleColumn" class="data-table__card-title">
+          <span class="data-table__card-title-label">{{ titleColumn.label }}</span>
+          <span class="data-table__card-title-value">
+            <slot
+              :name="`cell-${titleColumn.key}`"
+              :row="row"
+              :value="row[titleColumn.key]"
+              :column="titleColumn"
+              :index="index"
+            >
+              {{ formatCell(row[titleColumn.key]) }}
+            </slot>
+          </span>
+        </div>
+
+        <dl v-if="bodyColumns.length" class="data-table__card-fields">
+          <div
+            v-for="column in bodyColumns"
+            :key="column.key"
+            class="data-table__card-field"
+          >
+            <dt>{{ column.label }}</dt>
+            <dd>
+              <slot
+                :name="`cell-${column.key}`"
+                :row="row"
+                :value="row[column.key]"
+                :column="column"
+                :index="index"
+              >
+                <span
+                  class="data-table__cell"
+                  :class="[
+                    { 'data-table__cell--mono': column.mono },
+                    column.mono ? 'font-mono' : null,
+                  ]"
+                >
+                  {{ formatCell(row[column.key]) }}
+                </span>
+              </slot>
+            </dd>
+          </div>
+        </dl>
+
+        <div
+          v-if="actionColumns.length"
+          class="data-table__card-actions"
+          @click.stop
+        >
+          <template v-for="column in actionColumns" :key="column.key">
+            <slot
+              :name="`cell-${column.key}`"
+              :row="row"
+              :value="row[column.key]"
+              :column="column"
+              :index="index"
+            >
+              <span
+                class="data-table__cell"
+                :class="[
+                  { 'data-table__cell--mono': column.mono },
+                  column.mono ? 'font-mono' : null,
+                ]"
+              >
+                {{ formatCell(row[column.key]) }}
+              </span>
+            </slot>
+          </template>
+        </div>
+      </article>
+
+      <div v-if="rows.length === 0" class="data-table__empty">
+        {{ emptyText }}
+      </div>
+    </div>
+
     <el-table
+      v-else
       :data="rows"
       :empty-text="emptyText"
       :row-class-name="rowClassName"
@@ -68,7 +205,7 @@ function onRowClick(row: Record<string, unknown>): void {
         :align="column.align ?? 'left'"
         :header-align="column.align ?? 'left'"
         :show-overflow-tooltip="column.overflowTooltip ?? false"
-        :fixed="column.fixed"
+        :fixed="isCompact ? false : column.fixed"
       >
         <template #default="{ row, $index }">
           <slot
@@ -103,6 +240,92 @@ function onRowClick(row: Record<string, unknown>): void {
   border: 1px solid var(--line);
   border-radius: 0;
   background: var(--surface);
+}
+
+.data-table--cards {
+  border: 0;
+  background: transparent;
+}
+
+.data-table__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.data-table__card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.data-table__card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.data-table__card-title-label {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.data-table__card-title-value {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.data-table__card-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.data-table__card-field {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.data-table__card-field dt {
+  flex: 0 0 88px;
+  color: var(--text-faint);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.data-table__card-field dd {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.data-table__card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.data-table__empty {
+  padding: 32px 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
 }
 
 .data-table__table {
