@@ -1,4 +1,8 @@
 export { createApp } from "./runtime/app";
+export {
+  createDemoPasswordHasher,
+  selectPasswordHasher,
+} from "./auth/password-hasher";
 export { services, dbFor, withServices } from "./runtime/context";
 export type { AppEnv } from "./runtime/context";
 export type {
