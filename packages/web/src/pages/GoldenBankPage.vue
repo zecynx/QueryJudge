@@ -405,9 +405,6 @@ onMounted(async () => {
           }}
         </AppTag>
       </template>
-      <template #cell-rationale="{ row }">
-        <span class="rationale-text">{{ row.rationale }}</span>
-      </template>
       <template #cell-created_at="{ row }">
         {{ formatDate(String(row.created_at)) }}
       </template>
@@ -584,9 +581,5 @@ onMounted(async () => {
 
 .product-missing {
   color: var(--text-muted);
-}
-
-.rationale-text {
-  overflow-wrap: anywhere;
 }
 </style>

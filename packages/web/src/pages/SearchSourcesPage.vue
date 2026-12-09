@@ -465,9 +465,6 @@ onMounted(() => {
         <AppTag tone="neutral">{{ typeLabel(row.type as SourceType) }}</AppTag>
       </template>
       <template #cell-auth="{ row }">{{ row.auth }}</template>
-      <template #cell-endpoint="{ row }">
-        <span class="endpoint-text">{{ row.endpoint }}</span>
-      </template>
       <template #cell-updated_at="{ row }">
         {{ formatDate(String(row.updated_at)) }}
       </template>
@@ -752,12 +749,8 @@ onMounted(() => {
     flex-basis: 100%;
   }
 
-  .endpoint-text,
   .test-sample code {
     overflow-wrap: anywhere;
-  }
-
-  .test-sample code {
     overflow: visible;
     text-overflow: clip;
     white-space: normal;

@@ -8,6 +8,10 @@ describe("asset pages responsive", () => {
     const page = read("src/pages/GoldenBankPage.vue");
     expect(page).toContain("golden-bank-page qj-page");
     expect(page).toMatch(/key:\s*"query_text"[\s\S]*?mobile:\s*\{\s*primary:\s*true/);
+    // The rationale column relies on DataTable's default cell renderer
+    // (overflowTooltip on desktop, wrapping dd on cards), so formatCell still
+    // supplies the "—" fallback for blank rationales.
+    expect(page).not.toContain("cell-rationale");
     expect(page).not.toContain("<el-dialog");
     expect(page).toContain("<AppDialog");
   });
@@ -19,5 +23,10 @@ describe("asset pages responsive", () => {
     expect(page).not.toContain("<el-dialog");
     expect(page).toContain("<AppDialog");
     expect(page).toMatch(/overflow-wrap:\s*anywhere/);
+    // The endpoint keeps DataTable's default renderer so `mono: true` keeps
+    // its monospace/tabular typography on desktop and in phone cards.
+    expect(page).toMatch(/key:\s*"endpoint"[\s\S]*?mono:\s*true/);
+    expect(page).not.toContain("cell-endpoint");
+    expect(page).not.toContain("endpoint-text");
   });
 });
