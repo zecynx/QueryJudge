@@ -200,7 +200,7 @@ onMounted(() => {
 }
 .routing-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: var(--space-3);
 }
 .routing-triggers {
@@ -256,5 +256,10 @@ onMounted(() => {
 }
 .routing-note {
   margin-top: var(--space-1);
+}
+@media (max-width: 639px) {
+  .routing-vote-list {
+    flex-wrap: wrap;
+  }
 }
 </style>

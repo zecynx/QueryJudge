@@ -325,7 +325,7 @@ onMounted(() => {
 }
 .qc-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: var(--space-3);
 }
 .qc-breaker {
@@ -391,5 +391,10 @@ onMounted(() => {
   margin: 0;
   color: var(--danger);
   font-size: 12px;
+}
+@media (max-width: 639px) {
+  .qc-entry {
+    flex-wrap: wrap;
+  }
 }
 </style>

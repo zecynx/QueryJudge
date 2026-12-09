@@ -366,7 +366,7 @@ onMounted(() => {
 }
 .report-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: var(--space-3);
 }
 .report-section-title {
@@ -443,5 +443,18 @@ onMounted(() => {
   margin: 0;
   color: var(--text-faint);
   font-size: 13px;
+}
+@media (max-width: 639px) {
+  .report-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .report-control {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .report-select {
+    width: 100%;
+  }
 }
 </style>
