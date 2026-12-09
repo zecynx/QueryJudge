@@ -1,0 +1,51 @@
+/* QueryJudge layout primitives. Structure only; colors live in tokens/theme. */
+.qj-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+  max-width: var(--content-default);
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.qj-page--narrow { max-width: var(--content-narrow); }
+.qj-page--wide   { max-width: var(--content-wide); }
+.qj-page--form   { max-width: var(--content-form); }
+
+.qj-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.qj-scroll-x {
+  overflow-x: auto;
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .qj-page { gap: var(--space-4); }
+}
+
+@media (pointer: coarse) {
+  /* Primary actions inside a page. */
+  .qj-page .el-button--primary { min-height: var(--tap-primary); }
+  /* Controls that live outside .qj-page or inside teleported layers: dialogs,
+     mobile card action rows, the invalidation card disclosure, the drawer
+     logout, and the auth theme toggle. --tap-primary (40px) is the action /
+     icon target; --tap-min (36px) is reserved for dense secondary controls
+     such as the expand/collapse disclosure. */
+  .app-dialog .el-dialog__footer .el-button,
+  .data-table__card-actions .el-button,
+  .data-table__card-actions .app-button,
+  .nav-drawer-logout { min-height: var(--tap-primary); }
+  .queue-card .queue-card-expand { min-height: var(--tap-min); }
+  /* The theme glyph stays 15px; the tap box grows to 40×40 on touch, which
+     wins over the component's fixed width/height. */
+  .auth-theme-toggle {
+    min-width: var(--tap-primary);
+    min-height: var(--tap-primary);
+  }
+}

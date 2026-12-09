@@ -98,7 +98,12 @@ const compareColumns = computed(() => [
   { key: "a", label: `A · ${compare.value?.a.name ?? ""}`, width: 120 },
   { key: "b", label: `B · ${compare.value?.b.name ?? ""}`, width: 120 },
   { key: "delta", label: t("page.roundDetail.compare.colDelta"), width: 130 },
-  { key: "actions", label: t("page.roundDetail.compare.colActions"), width: 200 },
+  {
+    key: "actions",
+    label: t("page.roundDetail.compare.colActions"),
+    width: 200,
+    mobile: { action: true },
+  },
 ]);
 
 const compareRows = computed(
@@ -352,7 +357,7 @@ onMounted(() => {
 }
 .compare-overall {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: var(--space-3);
 }
 .compare-shared {
@@ -376,5 +381,10 @@ onMounted(() => {
   color: var(--text-faint);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+@media (max-width: 639px) {
+  .compare-select {
+    width: 100%;
+  }
 }
 </style>

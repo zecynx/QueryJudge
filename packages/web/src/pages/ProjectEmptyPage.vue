@@ -15,7 +15,7 @@ const canManage = computed(() =>
 </script>
 
 <template>
-  <div class="project-empty-page">
+  <div class="project-empty-page qj-page qj-page--narrow">
     <el-empty :description="t('page.projectEmpty.description')">
       <el-button v-if="canManage" type="primary" @click="router.push('/settings/projects')">
         {{ t("page.projectEmpty.create") }}
@@ -27,13 +27,23 @@ const canManage = computed(() =>
 
 <style scoped>
 .project-empty-page {
-  display: flex;
-  justify-content: center;
   padding-top: 12vh;
 }
 .empty-hint {
   margin: 0;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+@media (max-width: 639px) {
+  .project-empty-page {
+    padding-top: var(--space-6);
+  }
+  .project-empty-page :deep(.el-empty__image) {
+    width: 100px;
+  }
+  .project-empty-page :deep(.el-button) {
+    width: 100%;
+  }
 }
 </style>

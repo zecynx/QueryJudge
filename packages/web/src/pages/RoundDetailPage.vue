@@ -12,6 +12,7 @@ import RoutingReportCard from "../components/RoutingReportCard.vue";
 import { useAuthStore } from "../stores/auth";
 import {
   AppButton,
+  AppDialog,
   AppProgress,
   AppSkeleton,
   AppTabs,
@@ -574,7 +575,7 @@ onUnmounted(stopPolling);
 </script>
 
 <template>
-  <div class="round-detail-page">
+  <div class="round-detail-page qj-page qj-page--wide">
     <PageHeader :title="t('page.roundDetail.title')">
       <template #meta>
         <StatusBadge
@@ -809,7 +810,7 @@ onUnmounted(stopPolling);
     </template>
 
     <!-- Fallback confirm: spells out the consequence before demoting. -->
-    <el-dialog
+    <AppDialog
       v-model="fallbackDialogVisible"
       :title="t('page.roundDetail.llm.fallbackDialogTitle')"
       width="480px"
@@ -825,18 +826,11 @@ onUnmounted(stopPolling);
           {{ fallingBack ? t("page.roundDetail.llm.fallingBack") : t("page.roundDetail.llm.fallbackConfirm") }}
         </el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.round-detail-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  max-width: 1280px;
-  margin: 0 auto;
-}
 .hero {
   display: flex;
   flex-direction: column;
@@ -911,7 +905,7 @@ onUnmounted(stopPolling);
 }
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: var(--space-3);
 }
 .coverage-block {
@@ -975,6 +969,7 @@ onUnmounted(stopPolling);
 }
 .fetch-meta {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   font-size: 13px;
   color: var(--text-muted);
@@ -1014,9 +1009,14 @@ onUnmounted(stopPolling);
   color: var(--text-muted);
   line-height: 1.6;
 }
-@media (max-width: 960px) {
+@media (max-width: 959px) {
   .hero__head {
     flex-direction: column;
+  }
+}
+@media (max-width: 639px) {
+  .status-counts {
+    gap: var(--space-4);
   }
 }
 </style>

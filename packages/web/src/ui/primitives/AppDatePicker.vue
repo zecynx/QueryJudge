@@ -44,6 +44,14 @@ function onUpdate(value: unknown): void {
   />
 </template>
 
+<style>
+/* The class lands on Element Plus's root element, which does not receive
+ * AppDatePicker's scoped style attribute; keep this rule unscoped. */
+.app-date-picker {
+  box-sizing: border-box;
+}
+</style>
+
 <style scoped>
 .app-date-picker {
   --el-input-border-radius: 0;

@@ -52,4 +52,22 @@ defineProps<{
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+
+@media (max-width: 639px) {
+  .empty-state {
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .empty-state__description {
+    max-width: 100%;
+  }
+
+  .empty-state__actions {
+    width: 100%;
+  }
+
+  .empty-state__actions :slotted(*) {
+    flex: 1 1 100%;
+  }
+}
 </style>

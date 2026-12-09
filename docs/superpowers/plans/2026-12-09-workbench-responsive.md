@@ -1565,7 +1565,7 @@ git commit -m "feat(web): make round creation wizard mobile-ready"
 
 **Interfaces:**
 - Consumes: `.qj-page--narrow` / `.qj-page--form` 或 auth 自有容器。
-- Produces：Login 在 959 收双栏；Setup 639 padding 20；结果/空态图缩小；主题按钮不遮挡。
+- Produces：Login 在 959 收双栏；Setup 639 padding 24（`var(--space-6)`）；结果/空态图缩小；主题按钮不遮挡。
 
 - [ ] **Step 1: 写失败测试**
 

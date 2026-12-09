@@ -95,4 +95,19 @@ const progressLabel = computed(() => {
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
+
+@media (max-width: 639px) {
+  .task-shell__header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .task-shell__status {
+    flex-wrap: wrap;
+  }
+
+  .task-shell__header-extra {
+    width: 100%;
+  }
+}
 </style>

@@ -162,6 +162,7 @@ const raterColumns = computed(() => [
     minWidth: 140,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "completed",
@@ -169,36 +170,42 @@ const raterColumns = computed(() => [
     width: 100,
     align: "right" as const,
     mono: true,
+    mobile: { order: 10 },
   },
   {
     key: "daily_avg",
     label: t("page.performance.raters.colDailyAvg"),
     width: 110,
     align: "right" as const,
+    mobile: { order: 20 },
   },
   {
     key: "agreement_rate",
     label: t("page.performance.raters.colAgreement"),
     width: 120,
     align: "right" as const,
+    mobile: { order: 30 },
   },
   {
     key: "overturned_rate",
     label: t("page.performance.raters.colOverturned"),
     width: 130,
     align: "right" as const,
+    mobile: { order: 40 },
   },
   {
     key: "resample_overturned_rate",
     label: t("page.performance.raters.colResampleOverturned"),
     width: 120,
     align: "right" as const,
+    mobile: { order: 50 },
   },
   {
     key: "golden_accuracy",
     label: t("page.performance.raters.colGolden"),
     width: 130,
     align: "right" as const,
+    mobile: { order: 60 },
   },
 ]);
 
@@ -209,6 +216,7 @@ const arbitratorColumns = computed(() => [
     minWidth: 140,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "arbitrated",
@@ -216,12 +224,14 @@ const arbitratorColumns = computed(() => [
     width: 100,
     align: "right" as const,
     mono: true,
+    mobile: { order: 10 },
   },
   {
     key: "upheld_rate",
     label: t("page.performance.arbitrators.colUpheld"),
     width: 120,
     align: "right" as const,
+    mobile: { order: 20 },
   },
 ]);
 
@@ -232,12 +242,14 @@ const llmJudgeColumns = computed(() => [
     minWidth: 140,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "model",
     label: t("page.performance.llmJudges.colModel"),
     minWidth: 160,
     overflowTooltip: true,
+    mobile: { order: 10 },
   },
   {
     key: "judged",
@@ -245,18 +257,21 @@ const llmJudgeColumns = computed(() => [
     width: 100,
     align: "right" as const,
     mono: true,
+    mobile: { order: 20 },
   },
   {
     key: "overturned_rate",
     label: t("page.performance.llmJudges.colOverturned"),
     width: 120,
     align: "right" as const,
+    mobile: { order: 30 },
   },
   {
     key: "final_agreement_rate",
     label: t("page.performance.llmJudges.colFinalAgreement"),
     width: 130,
     align: "right" as const,
+    mobile: { order: 40 },
   },
 ]);
 
@@ -301,18 +316,25 @@ const judgmentsLoading = ref(true);
 const judgmentsError = ref("");
 
 const judgmentColumns = computed(() => [
-  { key: "created_at", label: t("page.performance.judgments.colTime"), width: 170 },
+  {
+    key: "created_at",
+    label: t("page.performance.judgments.colTime"),
+    width: 170,
+    mobile: { order: 50 },
+  },
   {
     key: "judge_name",
     label: t("page.performance.judgments.colJudge"),
     minWidth: 140,
     overflowTooltip: true,
+    mobile: { order: 60 },
   },
   {
     key: "round_name",
     label: t("page.performance.judgments.colRound"),
     minWidth: 140,
     overflowTooltip: true,
+    mobile: { order: 70 },
   },
   {
     key: "query_text",
@@ -320,29 +342,34 @@ const judgmentColumns = computed(() => [
     minWidth: 200,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "product_title",
     label: t("page.performance.judgments.colProduct"),
     minWidth: 180,
     overflowTooltip: true,
+    mobile: { order: 10 },
   },
   {
     key: "grade",
     label: t("page.performance.judgments.colGrade"),
     width: 70,
     align: "center" as const,
+    mobile: { order: 20 },
   },
   {
     key: "source",
     label: t("page.performance.judgments.colSource"),
     width: 100,
+    mobile: { order: 30 },
   },
   {
     key: "reason",
     label: t("page.performance.judgments.colReason"),
     minWidth: 180,
     overflowTooltip: true,
+    mobile: { order: 40 },
   },
 ]);
 
@@ -404,7 +431,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="performance-page">
+  <div class="performance-page qj-page">
     <PageHeader
       :title="t('page.performance.title')"
       :subtitle="t('page.performance.subtitle')"
@@ -576,14 +603,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.performance-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .date-range {
   max-width: 280px;
 }
@@ -629,5 +648,19 @@ onMounted(() => {
 .numeric {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 639px) {
+  .date-range {
+    max-width: 100%;
+  }
+
+  .round-select {
+    width: 100%;
+  }
+
+  .judgments-filter {
+    width: 100%;
+  }
 }
 </style>

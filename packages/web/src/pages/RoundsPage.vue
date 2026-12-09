@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import { api } from "../api/client";
 import RoundCreateWizard from "../components/RoundCreateWizard.vue";
-import { AppButton, PageHeader } from "../ui";
+import {
+  AppButton,
+  AppProgress,
+  DataTable,
+  ErrorState,
+  PageHeader,
+  StatusBadge,
+} from "../ui";
 import { roundProgress } from "../utils/roundProgress";
 
 const { t } = useI18n();
@@ -26,6 +33,41 @@ const roundsLoading = ref(false);
 const roundsError = ref("");
 const wizardVisible = ref(false);
 
+const columns = computed(() => [
+  {
+    key: "name",
+    label: t("page.projectDetail.rounds.colName"),
+    minWidth: 220,
+    mobile: { primary: true },
+  },
+  {
+    key: "status",
+    label: t("page.projectDetail.rounds.colStatus"),
+    width: 110,
+    mobile: { order: 10 },
+  },
+  {
+    key: "progress",
+    label: t("page.projectDetail.rounds.colProgress"),
+    minWidth: 220,
+    mobile: { order: 20 },
+  },
+  {
+    key: "createdAt",
+    label: t("page.projectDetail.rounds.colCreatedAt"),
+    width: 180,
+    mobile: { order: 30 },
+  },
+]);
+
+const rows = computed<Record<string, unknown>[]>(() =>
+  rounds.value.map((round) => ({
+    ...round,
+    // Derived once per row per load; the cell slot renders both values.
+    progress: roundProgress(round),
+  })),
+);
+
 function formatDate(value: string): string {
   return new Date(value).toLocaleString("zh-CN");
 }
@@ -43,10 +85,10 @@ async function loadRounds(): Promise<void> {
   }
 }
 
-function statusType(status: string): "info" | "warning" | "success" {
+function statusTone(status: string): "neutral" | "success" | "warning" {
   if (status === "rating" || status === "arbitrating") return "warning";
   if (status === "done") return "success";
-  return "info";
+  return "neutral";
 }
 
 function statusLabel(status: string): string {
@@ -57,8 +99,16 @@ function statusLabel(status: string): string {
   return t("page.projectDetail.rounds.statusDraft");
 }
 
+function progressOf(row: Record<string, unknown>): { percent: number; total: number } {
+  return row.progress as { percent: number; total: number };
+}
+
 function openRound(round: Round): void {
   router.push(`/projects/${projectId}/rounds/${round.id}`);
+}
+
+function onRowClick(row: Record<string, unknown>): void {
+  openRound(row as unknown as Round);
 }
 
 watch(
@@ -72,7 +122,7 @@ onMounted(loadRounds);
 </script>
 
 <template>
-  <div class="rounds-page">
+  <div class="rounds-page qj-page">
     <PageHeader :title="t('page.rounds.title')" :subtitle="t('page.rounds.subtitle')">
       <template #actions>
         <AppButton variant="primary" size="sm" @click="wizardVisible = true">
@@ -81,47 +131,44 @@ onMounted(loadRounds);
       </template>
     </PageHeader>
 
-    <el-card>
-      <el-alert v-if="roundsError" type="error" :title="roundsError" class="tab-error" />
-      <el-table v-loading="roundsLoading" :data="rounds" @row-click="openRound">
-        <el-table-column prop="name" :label="t('page.projectDetail.rounds.colName')" min-width="220" class-name="clickable-cell" />
-        <el-table-column :label="t('page.projectDetail.rounds.colStatus')" width="110">
-          <template #default="{ row }">
-            <el-tag :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.projectDetail.rounds.colProgress')" min-width="220">
-          <template #default="{ row }">
-            <el-progress
-              :percentage="roundProgress(row).percent"
-              :stroke-width="10"
-            />
-            <span class="pairs-text">
-              {{ t("page.projectDetail.rounds.pairsTotal", { count: roundProgress(row).total }) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('page.projectDetail.rounds.colCreatedAt')" width="180">
-          <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <template #empty>{{ t("page.projectDetail.rounds.empty") }}</template>
-      </el-table>
-    </el-card>
+    <ErrorState v-if="roundsError" :title="roundsError" @retry="loadRounds" />
+    <DataTable
+      v-else
+      :columns="columns"
+      :rows="rows"
+      :loading="roundsLoading"
+      :empty-text="t('page.projectDetail.rounds.empty')"
+      row-key="id"
+      @row-click="onRowClick"
+    >
+      <template #cell-name="{ row }">
+        <span class="round-link">{{ row.name }}</span>
+      </template>
+      <template #cell-status="{ row }">
+        <StatusBadge :label="statusLabel(String(row.status))" :tone="statusTone(String(row.status))" />
+      </template>
+      <template #cell-progress="{ row }">
+        <AppProgress :value="progressOf(row).percent" />
+        <span class="pairs-text">
+          {{ t("page.projectDetail.rounds.pairsTotal", { count: progressOf(row).total }) }}
+        </span>
+      </template>
+      <template #cell-createdAt="{ row }">
+        {{ formatDate(String(row.createdAt)) }}
+      </template>
+    </DataTable>
 
     <RoundCreateWizard v-model="wizardVisible" :project-id="projectId" @created="loadRounds" />
   </div>
 </template>
 
 <style scoped>
-.tab-error {
-  margin-bottom: 12px;
+.round-link {
+  cursor: pointer;
+  color: var(--el-color-primary);
 }
 .pairs-text {
   font-size: 12px;
   color: var(--text-muted);
-}
-:deep(.clickable-cell) {
-  cursor: pointer;
-  color: var(--el-color-primary);
 }
 </style>

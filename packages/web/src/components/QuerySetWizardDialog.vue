@@ -896,6 +896,11 @@ function goSets(): void {
   color: var(--text-muted);
 }
 
+.wizard-step__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .wizard-step__index {
   display: inline-flex;
   align-items: center;
@@ -1119,7 +1124,7 @@ function goSets(): void {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 320px;
+  width: min(320px, calc(100vw - 48px));
   padding: var(--space-3);
   border: 1px solid var(--line-strong);
   background: var(--surface-raised);
@@ -1169,7 +1174,15 @@ function goSets(): void {
   margin-top: var(--space-4);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 639px) {
+  .wizard-steps {
+    margin-bottom: var(--space-4);
+  }
+
+  .wizard-step {
+    flex: 1 1 40%;
+  }
+
   .meta-grid {
     grid-template-columns: minmax(0, 1fr);
   }

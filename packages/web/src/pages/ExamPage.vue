@@ -224,7 +224,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="exam-page">
+  <div class="exam-page qj-page qj-page--narrow">
     <PageHeader :title="t('page.exam.title')">
       <template #meta>
         <AppTag v-if="phase === 'question'" tone="neutral">
@@ -337,14 +337,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.exam-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 860px;
-  margin: 0 auto;
-}
-
 .exam-panel {
   padding: var(--space-6);
   border: 1px solid var(--line);
@@ -449,9 +441,18 @@ onMounted(() => {
   margin-top: var(--space-4);
 }
 
-@media (max-width: 599px) {
+@media (max-width: 639px) {
   .exam-panel {
     padding: var(--space-4);
+  }
+
+  .intro-start {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .result-score-value {
+    font-size: 32px;
   }
 }
 </style>

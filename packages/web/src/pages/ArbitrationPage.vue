@@ -144,7 +144,7 @@ watch(projectId, (id) => {
 </script>
 
 <template>
-  <div class="arbitration-page">
+  <div class="arbitration-page qj-page qj-page--narrow">
     <TaskShell kind="arbitration" :completed="sessionCount">
       <template #header>
         <span v-if="justSubmitted" class="task-toast" role="status">
@@ -250,11 +250,6 @@ watch(projectId, (id) => {
 </template>
 
 <style scoped>
-.arbitration-page {
-  max-width: 860px;
-  margin: 0 auto;
-}
-
 .task-toast {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line-strong);
@@ -355,9 +350,24 @@ watch(projectId, (id) => {
   min-width: 160px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 639px) {
   .judgments-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .submit-row {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+    padding: var(--space-3) 0 max(var(--space-2), env(safe-area-inset-bottom));
+    margin-top: var(--space-4);
+  }
+
+  .submit-button {
+    width: 100%;
+    min-width: 0;
   }
 }
 </style>

@@ -74,11 +74,32 @@ const queryColumns = computed(() => [
     label: t("page.projectDetail.queries.colText"),
     minWidth: 280,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "category", label: t("page.projectDetail.queries.colCategory"), width: 140 },
-  { key: "queryType", label: t("page.projectDetail.queries.colQueryType"), width: 140 },
-  { key: "frequency", label: t("page.projectDetail.queries.colFrequency"), width: 100 },
-  { key: "createdAt", label: t("page.projectDetail.queries.colCreatedAt"), width: 180 },
+  {
+    key: "category",
+    label: t("page.projectDetail.queries.colCategory"),
+    width: 140,
+    mobile: { order: 10 },
+  },
+  {
+    key: "queryType",
+    label: t("page.projectDetail.queries.colQueryType"),
+    width: 140,
+    mobile: { order: 20 },
+  },
+  {
+    key: "frequency",
+    label: t("page.projectDetail.queries.colFrequency"),
+    width: 100,
+    mobile: { order: 30 },
+  },
+  {
+    key: "createdAt",
+    label: t("page.projectDetail.queries.colCreatedAt"),
+    width: 180,
+    mobile: { order: 40 },
+  },
 ]);
 
 const queryRows = computed<Record<string, unknown>[]>(() =>
@@ -152,7 +173,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="queries-page">
+  <div class="queries-page qj-page">
     <PageHeader :title="t('page.queries.title')" :subtitle="t('page.queries.subtitle')">
       <template #actions>
         <AppButton v-if="canManage" variant="secondary" size="sm" @click="goQuerySets">
@@ -223,12 +244,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.queries-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .total-text {
   color: var(--text-muted);
   font-size: 12px;

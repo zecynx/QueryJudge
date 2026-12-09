@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
 import { ApiError, api } from "../api/client";
+import { useIsPhone } from "../composables/useMediaQuery";
 import {
   computePreviewStats,
   normalizeQueryText,
@@ -20,10 +21,11 @@ import {
   modeMeta,
   type JudgingMode,
 } from "../utils/judgingModes";
-import { ModeCard } from "../ui";
+import { AppDialog, ModeCard } from "../ui";
 
 const { t } = useI18n();
 const router = useRouter();
+const isPhone = useIsPhone();
 
 const props = defineProps<{
   modelValue: boolean;
@@ -764,7 +766,7 @@ async function copySample(text: string, index: number): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
     v-model="visible"
     :title="t('page.projectDetail.roundWizard.title')"
     width="640px"
@@ -1211,7 +1213,7 @@ async function copySample(text: string, index: number): Promise<void> {
       </template>
       <template v-else-if="phase === 'form' && preview">
         <el-alert type="info" :title="t('page.projectDetail.roundWizard.previewNote')" class="wizard-note" />
-        <el-descriptions :column="2" border>
+        <el-descriptions :column="isPhone ? 1 : 2" border>
           <el-descriptions-item :label="t('page.projectDetail.roundWizard.parsedRows')">
             {{ preview.parsedRows }}
           </el-descriptions-item>
@@ -1241,7 +1243,7 @@ async function copySample(text: string, index: number): Promise<void> {
           :type="started ? 'success' : 'success'"
           :title="started ? t('page.projectDetail.roundWizard.started') : t('page.projectDetail.roundWizard.resultTitle')"
         />
-        <el-descriptions :column="2" border class="result-desc">
+        <el-descriptions :column="isPhone ? 1 : 2" border class="result-desc">
           <el-descriptions-item :label="t('page.projectDetail.roundWizard.pairsCreated')">
             {{ result.pairs_created }}
           </el-descriptions-item>
@@ -1364,7 +1366,7 @@ async function copySample(text: string, index: number): Promise<void> {
         <el-button v-else type="primary" @click="onClose">{{ t("page.projectDetail.queryImport.done") }}</el-button>
       </template>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>
@@ -1458,5 +1460,26 @@ async function copySample(text: string, index: number): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (max-width: 639px) {
+  .mode-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .file-row,
+  .sample-row {
+    flex-wrap: wrap;
+  }
+  .wizard-steps {
+    overflow-x: auto;
+  }
+  .wizard-steps :deep(.el-step__title) {
+    font-size: 12px;
+  }
+  .wizard-note {
+    white-space: normal;
+  }
+  :deep(.el-radio-group) {
+    flex-wrap: wrap;
+  }
 }
 </style>

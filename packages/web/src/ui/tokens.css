@@ -60,6 +60,23 @@
   --radius: 0px;
   --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
 
+  /* content containers */
+  --content-narrow: 860px;
+  --content-default: 1120px;
+  --content-wide: 1280px;
+  --content-form: 440px;
+
+  /* app shell */
+  --shell-aside: 220px;
+  --shell-aside-compact: 184px;
+  --shell-header: 56px;
+  --shell-header-phone: 48px;
+  --page-pad: 24px;
+
+  /* touch */
+  --tap-min: 36px;
+  --tap-primary: 40px;
+
   --paper: var(--bg);
   --ink: var(--text);
   --ink-soft: var(--text-muted);
@@ -127,4 +144,16 @@ body {
 
 body {
   font-family: var(--font-sans);
+}
+
+@media (max-width: 959px) {
+  :root {
+    --page-pad: 16px;
+  }
+}
+
+@media (max-width: 639px) {
+  :root {
+    --page-pad: 12px;
+  }
 }

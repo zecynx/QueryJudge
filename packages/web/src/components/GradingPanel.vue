@@ -203,4 +203,21 @@ onBeforeUnmount(() => {
 .submit-button {
   min-width: 160px;
 }
+
+@media (max-width: 639px) {
+  .submit-row {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background: var(--bg);
+    border-top: 1px solid var(--line);
+    padding: var(--space-3) 0 max(var(--space-2), env(safe-area-inset-bottom));
+    margin-top: var(--space-4);
+  }
+
+  .submit-button {
+    width: 100%;
+    min-width: 0;
+  }
+}
 </style>

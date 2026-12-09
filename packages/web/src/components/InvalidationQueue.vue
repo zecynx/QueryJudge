@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { ApiError, api } from "../api/client";
+import { useIsPhone } from "../composables/useMediaQuery";
 import { useAuthStore } from "../stores/auth";
 import {
   AppAlert,
   AppButton,
+  AppCheckbox,
   AppDialog,
   AppTag,
   AppTextarea,
@@ -14,9 +16,12 @@ import {
   ErrorState,
   SectionHeader,
 } from "../ui";
+import InvalidationCompare from "./InvalidationCompare.vue";
+import { fieldLabelKey, type InvalidationItem } from "./invalidation";
 
 const { t, te } = useI18n();
 const auth = useAuthStore();
+const isPhone = useIsPhone();
 
 const props = defineProps<{
   roundId: string;
@@ -27,24 +32,6 @@ const emit = defineEmits<{
    * reloads the round progress / reuse stats. */
   resolved: [];
 }>();
-
-interface Snapshot {
-  title: string;
-  category: string | null;
-  image_url: string | null;
-  price: string | null;
-  attrs: unknown;
-}
-
-interface InvalidationItem {
-  pair_id: string;
-  query_text: string;
-  product_id: string;
-  prev_grade: number | null;
-  current_snapshot: Snapshot;
-  previous_snapshot: Snapshot | null;
-  changed_fields: string[];
-}
 
 // Queue visibility mirrors the API's requireRole gate; the backend still
 // enforces 403 regardless. Raters/arbitrators never see this section.
@@ -58,39 +45,32 @@ const loadError = ref("");
 const resolving = ref(false);
 const resolveError = ref("");
 const selected = ref<InvalidationItem[]>([]);
+const expanded = ref<string[]>([]);
 const tableRef = ref<{ clearSelection: () => void }>();
 
 const reasonDialogVisible = ref(false);
 const reason = ref("");
 const reasonError = ref("");
 
-const COMPARE_FIELDS = ["title", "category", "price", "image_url"] as const;
-type CompareField = (typeof COMPARE_FIELDS)[number];
-
-const FIELD_LABEL_KEYS: Record<string, string> = {
-  title: "fieldTitle",
-  category: "fieldCategory",
-  price: "fieldPrice",
-  image_url: "fieldImage",
-  attrs: "fieldAttrs",
-  product_id: "fieldProductId",
-};
-
 function fieldLabel(field: string): string {
-  const key = FIELD_LABEL_KEYS[field];
+  const key = fieldLabelKey(field);
   return key ? t(`page.roundDetail.invalidations.${key}`) : field;
 }
 
-function isChanged(item: InvalidationItem, field: CompareField): boolean {
-  return item.changed_fields.includes(field);
+function isSelected(item: InvalidationItem): boolean {
+  return selected.value.some((row) => row.pair_id === item.pair_id);
 }
 
-function snapshotValue(snapshot: Snapshot | null, field: CompareField): string {
-  const value = snapshot?.[field];
-  if (value === null || value === undefined || value === "") {
-    return t("page.roundDetail.invalidations.noValue");
-  }
-  return field === "price" ? `¥${value}` : value;
+function toggleItem(item: InvalidationItem, checked: boolean): void {
+  selected.value = checked
+    ? [...selected.value.filter((row) => row.pair_id !== item.pair_id), item]
+    : selected.value.filter((row) => row.pair_id !== item.pair_id);
+}
+
+function toggleExpanded(pairId: string): void {
+  expanded.value = expanded.value.includes(pairId)
+    ? expanded.value.filter((id) => id !== pairId)
+    : [...expanded.value, pairId];
 }
 
 /** Reuses the rating grade copy (page.rating.grade*) for the staged label. */
@@ -108,6 +88,11 @@ async function load(): Promise<void> {
       `/api/rounds/${props.roundId}/invalidations`,
     );
     items.value = res.items;
+    // The bulk actions post pair_ids. A selection or expansion that points
+    // at a row removed by this refresh must never survive it.
+    selected.value = [];
+    expanded.value = [];
+    tableRef.value?.clearSelection();
   } catch {
     loadError.value = t("page.roundDetail.invalidations.loadError");
   } finally {
@@ -133,6 +118,7 @@ async function resolve(action: "rejudge" | "reuse", reasonText?: string): Promis
       }),
     });
     tableRef.value?.clearSelection();
+    selected.value = [];
     await load();
     emit("resolved");
     return true;
@@ -178,6 +164,14 @@ async function confirmReuse(): Promise<void> {
   }
 }
 
+// The desktop table and the phone cards are separate selection surfaces; a
+// breakpoint flip unmounts one of them, so start the new surface clean.
+watch(isPhone, () => {
+  selected.value = [];
+  expanded.value = [];
+  tableRef.value?.clearSelection();
+});
+
 onMounted(() => {
   if (canManage.value) void load();
 });
@@ -202,106 +196,120 @@ onMounted(() => {
       :closable="false"
     />
 
-    <el-table
-      v-if="!loadError"
-      ref="tableRef"
-      v-loading="loading"
-      :data="items"
-      row-key="pair_id"
-      class="queue-table"
-      @selection-change="onSelectionChange"
-    >
-      <el-table-column type="selection" width="45" />
-      <el-table-column type="expand">
-        <template #default="{ row }: { row: InvalidationItem }">
-          <!-- Side-by-side field comparison; changed fields highlighted. -->
-          <div v-if="row.previous_snapshot" class="compare-grid compare-grid-3">
-            <span class="compare-corner" />
-            <span class="compare-head">{{ t("page.roundDetail.invalidations.currentSnapshot") }}</span>
-            <span class="compare-head">{{ t("page.roundDetail.invalidations.previousSnapshot") }}</span>
-            <template v-for="field in COMPARE_FIELDS" :key="field">
-              <span class="compare-label" :class="{ changed: isChanged(row, field) }">
-                {{ fieldLabel(field) }}
-              </span>
-              <span class="compare-value" :class="{ changed: isChanged(row, field) }">
-                <img
-                  v-if="field === 'image_url' && row.current_snapshot.image_url"
-                  class="compare-image"
-                  :src="row.current_snapshot.image_url"
-                  :alt="fieldLabel(field)"
-                />
-                <template v-else>{{ snapshotValue(row.current_snapshot, field) }}</template>
-              </span>
-              <span class="compare-value" :class="{ changed: isChanged(row, field) }">
-                <img
-                  v-if="field === 'image_url' && row.previous_snapshot?.image_url"
-                  class="compare-image"
-                  :src="row.previous_snapshot?.image_url ?? ''"
-                  :alt="fieldLabel(field)"
-                />
-                <template v-else>{{ snapshotValue(row.previous_snapshot, field) }}</template>
-              </span>
-            </template>
+    <template v-if="!loadError">
+      <div v-if="isPhone" v-loading="loading" class="queue-cards">
+        <article v-for="item in items" :key="item.pair_id" class="queue-card">
+          <div class="queue-card-head">
+            <AppCheckbox
+              :model-value="isSelected(item)"
+              :aria-label="item.query_text"
+              @update:model-value="(checked: boolean) => toggleItem(item, checked)"
+            />
+            <div class="queue-card-heading">
+              <span class="query-text">{{ item.query_text }}</span>
+              <span class="product-id">{{ item.product_id }}</span>
+            </div>
           </div>
-          <div v-else class="compare-grid compare-grid-2">
-            <span class="compare-corner" />
-            <span class="compare-head">{{ t("page.roundDetail.invalidations.currentSnapshot") }}</span>
-            <template v-for="field in COMPARE_FIELDS" :key="field">
-              <span class="compare-label" :class="{ changed: isChanged(row, field) }">
-                {{ fieldLabel(field) }}
-              </span>
-              <span class="compare-value" :class="{ changed: isChanged(row, field) }">
-                <img
-                  v-if="field === 'image_url' && row.current_snapshot.image_url"
-                  class="compare-image"
-                  :src="row.current_snapshot.image_url"
-                  :alt="fieldLabel(field)"
-                />
-                <template v-else>{{ snapshotValue(row.current_snapshot, field) }}</template>
-              </span>
-            </template>
-            <span class="compare-label">{{ t("page.roundDetail.invalidations.previousSnapshot") }}</span>
-            <span class="compare-value compare-nohistory">
-              {{ t("page.roundDetail.invalidations.noHistory") }}
+
+          <div class="queue-card-field">
+            <span class="queue-card-label">
+              {{ t("page.roundDetail.invalidations.colPrevGrade") }}
             </span>
+            <span>{{ gradeLabel(item.prev_grade) }}</span>
           </div>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('page.roundDetail.invalidations.colQuery')" min-width="220">
-        <template #default="{ row }: { row: InvalidationItem }">
-          <span class="query-text">{{ row.query_text }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('page.roundDetail.invalidations.colProductId')" min-width="140">
-        <template #default="{ row }: { row: InvalidationItem }">
-          <span class="product-id">{{ row.product_id }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('page.roundDetail.invalidations.colPrevGrade')" width="120">
-        <template #default="{ row }: { row: InvalidationItem }">
-          {{ gradeLabel(row.prev_grade) }}
-        </template>
-      </el-table-column>
-      <el-table-column :label="t('page.roundDetail.invalidations.colChangedFields')" min-width="160">
-        <template #default="{ row }: { row: InvalidationItem }">
-          <template v-if="row.changed_fields.length > 0">
-            <AppTag
-              v-for="field in row.changed_fields"
-              :key="field"
-              tone="warning"
-              size="sm"
-              class="changed-tag"
-            >
-              {{ fieldLabel(field) }}
-            </AppTag>
+
+          <div class="queue-card-field">
+            <span class="queue-card-label">
+              {{ t("page.roundDetail.invalidations.colChangedFields") }}
+            </span>
+            <div class="queue-card-tags">
+              <template v-if="item.changed_fields.length > 0">
+                <AppTag
+                  v-for="field in item.changed_fields"
+                  :key="field"
+                  tone="warning"
+                  size="sm"
+                  class="changed-tag"
+                >
+                  {{ fieldLabel(field) }}
+                </AppTag>
+              </template>
+              <span v-else>{{ t("page.roundDetail.invalidations.noValue") }}</span>
+            </div>
+          </div>
+
+          <AppButton
+            variant="ghost"
+            size="sm"
+            class="queue-card-expand"
+            :aria-expanded="expanded.includes(item.pair_id)"
+            @click="toggleExpanded(item.pair_id)"
+          >
+            {{
+              expanded.includes(item.pair_id)
+                ? t("page.roundDetail.invalidations.collapseCompare")
+                : t("page.roundDetail.invalidations.expandCompare")
+            }}
+          </AppButton>
+          <InvalidationCompare
+            v-if="expanded.includes(item.pair_id)"
+            :item="item"
+          />
+        </article>
+        <EmptyState v-if="items.length === 0" :title="t('page.roundDetail.invalidations.empty')" />
+      </div>
+
+      <el-table
+        v-else
+        ref="tableRef"
+        v-loading="loading"
+        :data="items"
+        row-key="pair_id"
+        class="queue-table"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="45" />
+        <el-table-column type="expand">
+          <template #default="{ row }: { row: InvalidationItem }">
+            <InvalidationCompare :item="row" />
           </template>
-          <span v-else>{{ t("page.roundDetail.invalidations.noValue") }}</span>
+        </el-table-column>
+        <el-table-column :label="t('page.roundDetail.invalidations.colQuery')" min-width="220">
+          <template #default="{ row }: { row: InvalidationItem }">
+            <span class="query-text">{{ row.query_text }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('page.roundDetail.invalidations.colProductId')" min-width="140">
+          <template #default="{ row }: { row: InvalidationItem }">
+            <span class="product-id">{{ row.product_id }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('page.roundDetail.invalidations.colPrevGrade')" width="120">
+          <template #default="{ row }: { row: InvalidationItem }">
+            {{ gradeLabel(row.prev_grade) }}
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('page.roundDetail.invalidations.colChangedFields')" min-width="160">
+          <template #default="{ row }: { row: InvalidationItem }">
+            <template v-if="row.changed_fields.length > 0">
+              <AppTag
+                v-for="field in row.changed_fields"
+                :key="field"
+                tone="warning"
+                size="sm"
+                class="changed-tag"
+              >
+                {{ fieldLabel(field) }}
+              </AppTag>
+            </template>
+            <span v-else>{{ t("page.roundDetail.invalidations.noValue") }}</span>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <EmptyState :title="t('page.roundDetail.invalidations.empty')" />
         </template>
-      </el-table-column>
-      <template #empty>
-        <EmptyState :title="t('page.roundDetail.invalidations.empty')" />
-      </template>
-    </el-table>
+      </el-table>
+    </template>
 
     <div v-if="!loadError && items.length > 0" class="queue-actions">
       <span class="selected-count">
@@ -395,47 +403,62 @@ onMounted(() => {
   --el-button-active-text-color: var(--warning);
   --el-button-active-border-color: var(--warning);
 }
-.compare-grid {
-  display: grid;
-  gap: 8px 16px;
-  padding: 12px 16px;
-  align-items: start;
+.queue-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.compare-grid-3 {
-  grid-template-columns: 64px 1fr 1fr;
-}
-.compare-grid-2 {
-  grid-template-columns: 64px 1fr;
-}
-.compare-head {
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-.compare-label {
-  color: var(--text-faint);
-  font-size: 13px;
-}
-.compare-value {
-  font-size: 13px;
-  word-break: break-all;
-}
-.compare-label.changed,
-.compare-value.changed {
-  padding: 2px 6px;
-  margin: -2px -6px;
-  background: var(--surface-raised);
-  color: var(--warning);
-}
-.compare-image {
-  width: 72px;
-  height: 72px;
+.queue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   background: var(--surface);
-  object-fit: contain;
 }
-.compare-nohistory {
+.queue-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.queue-card-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.queue-card-heading .query-text {
+  font-size: 14px;
+  font-weight: 600;
+}
+.queue-card-field {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.queue-card-label {
+  flex: 0 0 64px;
   color: var(--text-faint);
+  font-size: 12px;
+}
+.queue-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.queue-card-tags .changed-tag {
+  margin: 0;
+}
+.queue-card-expand {
+  align-self: flex-start;
+}
+.queue-card .compare-grid {
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
 }
 .reason-hint {
   margin: 0 0 var(--space-3);
@@ -452,5 +475,18 @@ onMounted(() => {
   margin: var(--space-1) 0 0;
   color: var(--danger);
   font-size: 12px;
+}
+
+@media (max-width: 639px) {
+  .queue-actions {
+    align-items: stretch;
+  }
+  .selected-count {
+    flex: 1 0 100%;
+    margin-right: 0;
+  }
+  .queue-actions .app-button {
+    width: 100%;
+  }
 }
 </style>

@@ -30,10 +30,25 @@
   min-width: 0;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 959px) {
   .filter-bar {
     align-items: stretch;
     flex-direction: column;
+  }
+}
+
+@media (max-width: 639px) {
+  .filter-bar__fields {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-bar__fields :deep(.el-select),
+  .filter-bar__fields :deep(.el-input),
+  .filter-bar__fields :deep(.el-date-editor),
+  .filter-bar__fields :deep(.el-date-editor--daterange) {
+    width: 100%;
+    max-width: none;
   }
 }
 </style>

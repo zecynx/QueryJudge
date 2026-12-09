@@ -196,14 +196,28 @@ function onImageError(): void {
   text-align: center;
 }
 
-@media (max-width: 599px) {
+@media (max-width: 639px) {
   .query-product-card__product {
     flex-direction: column;
   }
 
   .query-product-card__image-wrap {
-    flex-basis: auto;
+    flex: 0 0 auto;
     width: 100%;
+    height: auto;
+    max-height: 240px;
+  }
+
+  .query-product-card__image {
+    width: 100%;
+    height: auto;
+    max-height: 240px;
+    object-fit: contain;
+  }
+
+  .query-product-card__image-fallback {
+    width: 100%;
+    height: 180px;
   }
 }
 </style>

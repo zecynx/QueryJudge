@@ -285,6 +285,7 @@ function onClose(): void {
 }
 
 .file-name {
+  min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
@@ -295,5 +296,15 @@ function onClose(): void {
 
 .file-input {
   display: none;
+}
+
+@media (max-width: 639px) {
+  .result-desc {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .file-row {
+    flex-wrap: wrap;
+  }
 }
 </style>

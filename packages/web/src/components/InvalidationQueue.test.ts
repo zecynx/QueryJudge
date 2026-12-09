@@ -1,7 +1,8 @@
-import { createApp, type Component } from "vue";
+import { createApp, nextTick, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import ElementPlus from "element-plus";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockViewport, restoreViewport } from "../test/viewport";
 
 vi.mock("../api/client", () => ({
   api: vi.fn(),
@@ -66,6 +67,11 @@ async function mountQueue(): Promise<HTMLElement> {
 
 beforeEach(() => {
   apiMock.mockReset();
+  document.body.innerHTML = "";
+});
+
+afterEach(() => {
+  restoreViewport();
   document.body.innerHTML = "";
 });
 
@@ -167,6 +173,49 @@ describe("invalidation queue", () => {
       action: "reuse",
       reason: "历史商品快照仍有效",
     });
+  });
+
+  it("drops a selection that the refreshed queue no longer contains", async () => {
+    const other = {
+      ...ITEM,
+      pair_id: "pair-2",
+      query_text: "吸尘器",
+      product_id: "sku-2",
+    };
+    let listCalls = 0;
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/rounds/r1/invalidations") {
+        listCalls += 1;
+        return Promise.resolve({ items: listCalls === 1 ? [ITEM] : [other] });
+      }
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    const el = await mountQueue();
+
+    await vi.waitFor(() => expect(el.textContent).toContain("咖啡机"));
+    selectFirstRow(el);
+    await vi.waitFor(() => expect(el.textContent).toContain("已选 1 条"));
+
+    findButton(el, "刷新")!.click();
+    await vi.waitFor(() => expect(el.textContent).toContain("吸尘器"));
+
+    expect(el.textContent).toContain("已选 0 条");
+    expect(findButton(el, "重新判分")!.disabled).toBe(true);
+  });
+
+  it("starts the new surface clean when the breakpoint flips", async () => {
+    const viewport = mockViewport(1440);
+    apiMock.mockResolvedValue({ items: [ITEM] });
+    const el = await mountQueue();
+
+    await vi.waitFor(() => expect(el.querySelector(".el-table")).not.toBeNull());
+    selectFirstRow(el);
+    await vi.waitFor(() => expect(el.textContent).toContain("已选 1 条"));
+
+    viewport.set(375);
+    await nextTick();
+    await vi.waitFor(() => expect(el.querySelector(".queue-cards")).not.toBeNull());
+    expect(el.textContent).toContain("已选 0 条");
   });
 });
 

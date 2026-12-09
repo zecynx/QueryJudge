@@ -5,6 +5,9 @@ export default {
   },
   layout: {
     brand: "QueryJudge",
+    openNav: "打开导航",
+    closeNav: "关闭导航",
+    userMenu: "用户菜单",
     navWork: "运行",
     navData: "资产",
     navAdmin: "管理",
@@ -555,6 +558,8 @@ export default {
         colProductId: "商品 ID",
         colPrevGrade: "旧标签",
         colChangedFields: "变更字段",
+        expandCompare: "展开对比",
+        collapseCompare: "收起对比",
         currentSnapshot: "当前快照",
         previousSnapshot: "历史快照",
         noHistory: "无历史快照",
