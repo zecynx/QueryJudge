@@ -68,7 +68,9 @@ function handleClose() {
   </el-dialog>
 </template>
 
-<style scoped>
+<!-- el-dialog renders its panel through a Teleport root, so the panel does not
+     inherit this component's scope id. These rules must stay global. -->
+<style>
 .app-dialog {
   --el-dialog-bg-color: var(--surface-raised);
   --el-dialog-border-radius: 0;
@@ -80,29 +82,29 @@ function handleClose() {
   --el-dialog-margin-top: 8px;
 }
 
-.app-dialog--phone :deep(.el-dialog__body) {
+.app-dialog--phone .el-dialog__body {
   max-height: calc(100dvh - 160px);
   overflow-y: auto;
 }
 
-.app-dialog :deep(.el-dialog__header) {
+.app-dialog .el-dialog__header {
   margin-right: 0;
   padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--line);
 }
 
-.app-dialog :deep(.el-dialog__title) {
+.app-dialog .el-dialog__title {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
 }
 
-.app-dialog :deep(.el-dialog__body) {
+.app-dialog .el-dialog__body {
   padding: var(--space-4) 0;
   color: var(--text-muted);
 }
 
-.app-dialog :deep(.el-dialog__footer) {
+.app-dialog .el-dialog__footer {
   padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }

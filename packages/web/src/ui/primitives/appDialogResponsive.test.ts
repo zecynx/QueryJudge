@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createApp, h, nextTick } from "vue";
 import ElementPlus from "element-plus";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -87,5 +89,19 @@ describe("AppDialog responsive", () => {
     await nextTick();
     expect(update).toHaveBeenCalledWith(false);
     app.unmount();
+  });
+});
+
+describe("AppDialog teleported styles", () => {
+  it("keeps the dialog panel rules in a non-scoped style block", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/ui/primitives/AppDialog.vue"), "utf8");
+    // el-dialog teleports its panel, so the parent scope id never lands on it.
+    expect(source).toMatch(/<style>\s*\.app-dialog/m);
+    expect(source).not.toContain("<style scoped");
+    expect(source).not.toContain(":deep(");
+    expect(source).toContain(".app-dialog--phone .el-dialog__body");
+    expect(source).toContain(".app-dialog .el-dialog__header");
+    expect(source).toContain(".app-dialog .el-dialog__body");
+    expect(source).toContain(".app-dialog .el-dialog__footer");
   });
 });
