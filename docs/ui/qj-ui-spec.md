@@ -440,9 +440,9 @@ interface AppDialogProps {
 
 | 测试 | 断言 |
 |---|---|
-| `src/ui/responsiveContract.test.ts` | 递归扫描 `src/**/*.vue`、`src/**/*.css`（排除 `LandingPage.vue` 与 `components/landing/**`），所有 `@media (max-width: Npx)` 的 `N ∈ {639, 959, 1279}`；`--content-*`、`--page-pad`、`--tap-*` 存在；`.qj-page` 三档存在；`layout.css` 在 `tokens.css` 与 `theme.css` 之间导入 |
-| `src/ui/dialogUsage.test.ts` | `src/pages`、`src/components` 下除 `AppDialog.vue` 外无 `<el-dialog` |
-| `src/ui/pageShellUsage.test.ts` | 除 Landing/Login/Setup/RoundRedirect 外，每个 `src/pages/*.vue` 都含 `qj-page` |
+| `src/ui/responsiveContract.test.ts` | 递归扫描 `src/**/*.{vue,css,scss,less,sass}`（排除 `LandingPage.vue` 与 `components/landing/**`），由 `breakpointViolations()` 检查每个 `@media` 前导：仅允许 `max-width` + `px` + 值 `∈ {639, 959, 1279}`；`min-width`、`em/rem`、小数、CSS range 语法（`width <= 800px` / `800px <= width`）均为违规；`prefers-*` / `pointer:` / `hover:` 等功能性查询放行。另断言 `--content-*`、`--page-pad`、`--tap-*` 存在、`.qj-page` 三档存在、`layout.css` 在 `tokens.css` 与 `theme.css` 之间导入；自测表覆盖上述违规/放行写法 |
+| `src/ui/dialogUsage.test.ts` | 递归扫描整个 `src`，仅豁免精确相对路径 `src/ui/primitives/AppDialog.vue`；其他 `.vue` 不得包含 `<el-dialog>`/`<ElDialog>`（标签名大小写不敏感）；自测证明 `AppDialog.vue` 豁免、`<ElDialog>` 被抓 |
+| `src/ui/pageShellUsage.test.ts` | 递归扫描 `src/pages`，除 Landing/Login/Setup/RoundRedirect 外，每个页面必须有独立的 `qj-page` **class token**（按 `class`/`:class` 属性值按空白分词匹配）；`qj-page--narrow`、仅 modifier、注释/正文中的字符串不算；自测覆盖 token 与非 token 情形 |
 | `src/composables/useMediaQuery.test.ts` | mock `matchMedia`，断言初始值、change 事件、监听清理 |
 | `src/components/AppLayout.responsive.test.ts` | 窄屏汉堡开抽屉、菜单/路由关闭、`aria-expanded`、切桌面关闭 |
 | `src/ui/patterns/dataTableResponsive.test.ts` | 手机卡片结构、标题列、字段顺序、隐藏列、操作 slot、rowClick；桌面仍 `el-table` |
@@ -482,6 +482,15 @@ interface AppDialogProps {
 视觉走查页面：登录、Setup、Dashboard、Rounds、RoundDetail（4 Tab）、Rating、Arbitration、
 Exam、MyRecords、Queries、QuerySets、GoldenBank、Performance、SearchSources、
 LlmConfigs（含校准弹窗）、Members、Projects、ApiTokens、Forbidden、ProjectEmpty。
+
+契约测试的已知边界（复制后必须知晓）：
+
+- **`.ts` 中的媒体查询字符串不在扫描范围。** JS 断点只能靠约定从
+  `src/ui/breakpoints.ts` 的 `BREAKPOINT` / `MEDIA_QUERY` 取用；契约测试不强制，
+  代码评审需检查是否手写了媒体查询字符串。
+- **`hasPageShell` 只理解静态 `class="..."` / `:class="'...'"`。** `:class` 的数组/对象
+  动态绑定（如 `:class="[cond && 'qj-page']"`）不会被识别；当前所有工作台页面均使用静态
+  `class`，新增页面请沿用静态写法，否则需人工确认。
 
 ---
 

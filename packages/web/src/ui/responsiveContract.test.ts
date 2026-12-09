@@ -21,11 +21,16 @@ function walk(dir: string): string[] {
  *  `@media`, newlines, and px/em/rem units. Any min-width is outside this
  *  desktop-first contract. Functional queries have no width clause and pass. */
 const WIDTH_QUERY = /\(\s*(min|max)-width\s*:\s*([\d.]+)(px|em|rem)\s*\)/gi;
+/** CSS media range syntax (`width <= 800px`, `800px <= width`, chained forms)
+ *  cannot be expressed as the exact `(max-width: 639/959/1279px)` contract. */
+const RANGE_QUERY =
+  /\bwidth\s*[<>]=?\s*[\d.]+(?:px|em|rem)\b|\b[\d.]+(?:px|em|rem)\s*[<>]=?\s*width\b/i;
 
 export function breakpointViolations(source: string): string[] {
-  const violations: string[] = [];
+  const violations = new Set<string>();
   for (const block of source.matchAll(/@media([^{]*)\{/gi)) {
     const prelude = (block[1] ?? "").trim();
+    if (RANGE_QUERY.test(prelude)) violations.add(`@media ${prelude}`);
     for (const width of prelude.matchAll(WIDTH_QUERY)) {
       const [, kind, value, unit] = width;
       const px = Number(value);
@@ -33,10 +38,10 @@ export function breakpointViolations(source: string): string[] {
         kind?.toLowerCase() === "max" &&
         unit?.toLowerCase() === "px" &&
         ALLOWED.has(px);
-      if (!allowed) violations.push(`@media ${prelude}`);
+      if (!allowed) violations.add(`@media ${prelude}`);
     }
   }
-  return violations;
+  return [...violations];
 }
 
 function workbenchFiles(): string[] {
@@ -104,6 +109,10 @@ describe("breakpoint gate self-tests", () => {
     "@media (max-width: 79.98em) { .a { color: red; } }",
     "@media (min-width: 800px) { .a { color: red; } }",
     "@media (max-width: 639.5px) { .a { color: red; } }",
+    "@media (width <= 800px) { .a { color: red; } }",
+    "@media (800px <= width) { .a { color: red; } }",
+    "@media (400px < width < 800px) { .a { color: red; } }",
+    "@media (width <= 79.98em) { .a { color: red; } }",
   ])("rejects %s", (source) => {
     expect(breakpointViolations(source).length).toBeGreaterThan(0);
   });
