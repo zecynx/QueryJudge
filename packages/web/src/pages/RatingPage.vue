@@ -77,7 +77,7 @@ function goExam(): void {
 </script>
 
 <template>
-  <div class="rating-page">
+  <div class="rating-page qj-page qj-page--narrow">
     <TaskShell kind="rating" :completed="sessionCount">
       <template #header>
         <span v-if="justSubmitted" class="task-toast" role="status">
@@ -138,11 +138,6 @@ function goExam(): void {
 </template>
 
 <style scoped>
-.rating-page {
-  max-width: 860px;
-  margin: 0 auto;
-}
-
 .task-toast {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line-strong);

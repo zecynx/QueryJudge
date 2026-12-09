@@ -173,7 +173,7 @@ function select(grade: number): void {
   }
 }
 
-@media (max-width: 599px) {
+@media (max-width: 639px) {
   .grade-scale {
     grid-template-columns: minmax(0, 1fr);
   }
