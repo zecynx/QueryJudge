@@ -195,6 +195,7 @@ async function onSubmit(): Promise<void> {
 }
 
 .setup-card {
+  box-sizing: border-box;
   padding: var(--space-8);
   border: 1px solid var(--line);
   background: var(--surface);

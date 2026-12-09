@@ -15,6 +15,14 @@ describe("auth and misc responsive", () => {
     expect(setup).not.toContain("@media (max-width: 520px)");
     expect(setup).toMatch(/padding:\s*var\(--space-6\)/);
   });
+  it("sizes auth panels with border-box", () => {
+    expect(read("src/pages/LoginPage.vue")).toMatch(
+      /\.login-panel\s*\{[^}]*box-sizing:\s*border-box/s,
+    );
+    expect(read("src/pages/SetupPage.vue")).toMatch(
+      /\.setup-card\s*\{[^}]*box-sizing:\s*border-box/s,
+    );
+  });
   it("uses the narrow shell for result pages", () => {
     for (const file of ["ForbiddenPage.vue", "ProjectEmptyPage.vue"]) {
       expect(read(`src/pages/${file}`)).toContain("qj-page qj-page--narrow");

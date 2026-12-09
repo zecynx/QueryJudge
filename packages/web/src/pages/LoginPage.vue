@@ -245,6 +245,7 @@ async function onSubmit(): Promise<void> {
 }
 
 .login-panel {
+  box-sizing: border-box;
   width: 100%;
   padding: var(--space-8);
   border: 1px solid var(--line);

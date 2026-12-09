@@ -10,6 +10,13 @@ describe("Performance responsive", () => {
     expect(source).toMatch(/@media \(max-width: 639px\)[\s\S]*?\.date-range[\s\S]*?max-width:\s*100%/s);
     expect(source).toMatch(/@media \(max-width: 639px\)[\s\S]*?\.round-select[\s\S]*?width:\s*100%/s);
   });
+  it("includes date picker padding in its width", () => {
+    const datePicker = readFileSync(
+      resolve(process.cwd(), "src/ui/primitives/AppDatePicker.vue"),
+      "utf8",
+    );
+    expect(datePicker).toMatch(/\.app-date-picker\s*\{[^}]*box-sizing:\s*border-box/s);
+  });
   it("orders the judgment card fields with query first", () => {
     expect(source).toMatch(/key:\s*"query_text"[\s\S]*?mobile:\s*\{\s*primary:\s*true/);
     expect(source).toMatch(/key:\s*"product_title"[\s\S]*?mobile:\s*\{\s*order:\s*10/);
