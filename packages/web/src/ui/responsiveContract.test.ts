@@ -1,9 +1,27 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 const ALLOWED = new Set([639, 959, 1279]);
+
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = resolve(dir, name);
+    return statSync(full).isDirectory()
+      ? walk(full)
+      : full.endsWith(".vue") || full.endsWith(".css")
+        ? [full]
+        : [];
+  });
+}
+
+function workbenchFiles(): string[] {
+  return walk(resolve(process.cwd(), "src"))
+    .map((file) => relative(process.cwd(), file).split(sep).join("/"))
+    .filter((file) => file !== "src/pages/LandingPage.vue")
+    .filter((file) => !file.startsWith("src/components/landing/"));
+}
 
 describe("responsive tokens", () => {
   it("defines the container, shell, padding and tap tokens", () => {
@@ -44,6 +62,15 @@ describe("responsive tokens", () => {
 
   it("uses only the allowed breakpoints in the foundation files", () => {
     for (const file of ["src/ui/tokens.css", "src/ui/layout.css"]) {
+      const source = read(file);
+      for (const match of source.matchAll(/@media \(max-width:\s*(\d+)px\)/g)) {
+        expect(ALLOWED.has(Number(match[1])), `${file}: ${match[1]}px`).toBe(true);
+      }
+    }
+  });
+
+  it("uses only the allowed breakpoints across every workbench file", () => {
+    for (const file of workbenchFiles()) {
       const source = read(file);
       for (const match of source.matchAll(/@media \(max-width:\s*(\d+)px\)/g)) {
         expect(ALLOWED.has(Number(match[1])), `${file}: ${match[1]}px`).toBe(true);
