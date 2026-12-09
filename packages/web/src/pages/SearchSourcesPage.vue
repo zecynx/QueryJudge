@@ -95,17 +95,24 @@ const columns = computed(() => [
     label: t("page.searchSources.colName"),
     minWidth: 160,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
-  { key: "type", label: t("page.searchSources.colType"), width: 140 },
+  { key: "type", label: t("page.searchSources.colType"), width: 140, mobile: { order: 10 } },
   {
     key: "endpoint",
     label: t("page.searchSources.colEndpoint"),
     minWidth: 240,
     overflowTooltip: true,
     mono: true,
+    mobile: { order: 20 },
   },
-  { key: "auth", label: t("page.searchSources.colAuth"), width: 110 },
-  { key: "updated_at", label: t("page.searchSources.colUpdatedAt"), width: 180 },
+  { key: "auth", label: t("page.searchSources.colAuth"), width: 110, mobile: { order: 30 } },
+  {
+    key: "updated_at",
+    label: t("page.searchSources.colUpdatedAt"),
+    width: 180,
+    mobile: { order: 40 },
+  },
   {
     key: "actions",
     label: t("page.searchSources.colActions"),
@@ -430,7 +437,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="search-sources-page">
+  <div class="search-sources-page qj-page">
     <PageHeader :title="t('page.searchSources.title')" :subtitle="t('page.searchSources.subtitle')">
       <template #actions>
         <AppButton variant="primary" size="sm" @click="openCreate">
@@ -458,6 +465,9 @@ onMounted(() => {
         <AppTag tone="neutral">{{ typeLabel(row.type as SourceType) }}</AppTag>
       </template>
       <template #cell-auth="{ row }">{{ row.auth }}</template>
+      <template #cell-endpoint="{ row }">
+        <span class="endpoint-text">{{ row.endpoint }}</span>
+      </template>
       <template #cell-updated_at="{ row }">
         {{ formatDate(String(row.updated_at)) }}
       </template>
@@ -649,14 +659,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.search-sources-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -735,9 +737,30 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 959px) {
   .auth-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .test-row {
+    flex-wrap: wrap;
+  }
+
+  .test-query {
+    flex-basis: 100%;
+  }
+
+  .endpoint-text,
+  .test-sample code {
+    overflow-wrap: anywhere;
+  }
+
+  .test-sample code {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
   }
 }
 </style>

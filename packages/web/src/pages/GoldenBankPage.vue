@@ -75,23 +75,36 @@ const columns = computed(() => [
     minWidth: 200,
     fixed: "left" as const,
     overflowTooltip: true,
+    mobile: { primary: true },
   },
   {
     key: "productTitle",
     label: t("page.goldenBank.colProduct"),
     minWidth: 220,
     overflowTooltip: true,
+    mobile: { order: 10 },
   },
-  { key: "grade", label: t("page.goldenBank.colGrade"), width: 130 },
+  { key: "grade", label: t("page.goldenBank.colGrade"), width: 130, mobile: { order: 20 } },
   {
     key: "rationale",
     label: t("page.goldenBank.colRationale"),
     minWidth: 220,
     overflowTooltip: true,
+    mobile: { order: 30 },
   },
-  { key: "use_count", label: t("page.goldenBank.colUseCount"), width: 100 },
-  { key: "status", label: t("page.goldenBank.colStatus"), width: 100 },
-  { key: "created_at", label: t("page.goldenBank.colCreatedAt"), width: 170 },
+  {
+    key: "use_count",
+    label: t("page.goldenBank.colUseCount"),
+    width: 100,
+    mobile: { order: 40 },
+  },
+  { key: "status", label: t("page.goldenBank.colStatus"), width: 100, mobile: { order: 50 } },
+  {
+    key: "created_at",
+    label: t("page.goldenBank.colCreatedAt"),
+    width: 170,
+    mobile: { order: 60 },
+  },
   {
     key: "actions",
     label: t("page.goldenBank.colActions"),
@@ -347,7 +360,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="golden-bank-page">
+  <div class="golden-bank-page qj-page">
     <PageHeader :title="t('page.goldenBank.title')" :subtitle="t('page.goldenBank.subtitle')">
       <template #actions>
         <AppButton variant="secondary" size="sm" @click="goCalibrate">
@@ -391,6 +404,9 @@ onMounted(async () => {
               : t("page.goldenBank.statusInactive")
           }}
         </AppTag>
+      </template>
+      <template #cell-rationale="{ row }">
+        <span class="rationale-text">{{ row.rationale }}</span>
       </template>
       <template #cell-created_at="{ row }">
         {{ formatDate(String(row.created_at)) }}
@@ -535,12 +551,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.golden-bank-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -574,5 +584,9 @@ onMounted(async () => {
 
 .product-missing {
   color: var(--text-muted);
+}
+
+.rationale-text {
+  overflow-wrap: anywhere;
 }
 </style>
