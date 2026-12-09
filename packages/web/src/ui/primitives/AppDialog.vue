@@ -1,14 +1,20 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { ElDialog } from "element-plus";
+import { useIsPhone } from "../../composables/useMediaQuery";
 
-withDefaults(
+defineOptions({ inheritAttrs: false });
+
+const props = withDefaults(
   defineProps<{
     modelValue: boolean;
-    title: string;
+    title?: string;
     width?: string;
     closeOnClickModal?: boolean;
+    top?: string;
   }>(),
   {
+    title: "",
     width: "560px",
     closeOnClickModal: true,
   },
@@ -16,18 +22,38 @@ withDefaults(
 
 const emit = defineEmits<{
   "update:modelValue": [value: boolean];
+  close: [];
 }>();
+
+const isPhone = useIsPhone();
+
+const dialogWidth = computed(() =>
+  isPhone.value ? "calc(100vw - 16px)" : `min(${props.width}, calc(100vw - 32px))`,
+);
+const dialogTop = computed(() => (isPhone.value ? "8px" : (props.top ?? "15vh")));
+
+function handleClose() {
+  emit("update:modelValue", false);
+  emit("close");
+}
 </script>
 
 <template>
   <el-dialog
+    v-bind="$attrs"
     class="app-dialog"
+    :class="{ 'app-dialog--phone': isPhone }"
     :model-value="modelValue"
-    :title="title"
-    :width="width"
+    :width="dialogWidth"
+    :top="dialogTop"
     :close-on-click-modal="closeOnClickModal"
-    @close="emit('update:modelValue', false)"
+    @close="handleClose"
   >
+    <template #header>
+      <slot name="header">
+        <span class="el-dialog__title">{{ title }}</span>
+      </slot>
+    </template>
     <slot />
     <template v-if="$slots.footer" #footer>
       <slot name="footer" />
@@ -41,6 +67,15 @@ const emit = defineEmits<{
   --el-dialog-border-radius: 0;
   --el-dialog-padding-primary: var(--space-6);
   border: 1px solid var(--line);
+}
+
+.app-dialog--phone {
+  --el-dialog-margin-top: 8px;
+}
+
+.app-dialog--phone :deep(.el-dialog__body) {
+  max-height: calc(100dvh - 160px);
+  overflow-y: auto;
 }
 
 .app-dialog :deep(.el-dialog__header) {
