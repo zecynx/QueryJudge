@@ -4,6 +4,15 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 演示数据
+
+- Demo 重做为 Landing 的耳机案例：10 条查询 × Top 10 = 100 对/轮，六轮共用「耳机类目 · 核心查询集」，覆盖人工双盲基线 → AI + 人 → AI 双评 → AI 级联 → 级联回归 → 下一版召回草稿
+- 复用与级联口径全部由真实数据计算：R2 70 / R3 80 / R4 30 / R5 40 / R6 95 对自动复用；R4 49 单票 / 21 升级（49% Token 节省），R5 42 单票 / 18 升级（42% Token 节省）
+- 质量证据：2 个已校准 AI 评分员、20 题黄金库、30 次任务内黄金题（29 对）、R4 审计重评含 1 次翻案并仲裁为 v2、R5 4 个待提交审计重评任务
+- R6 以 `draft` 收尾，5 条失效快照带逐字段 diff 与 R5 上一版标签，可 `reuse` / `rejudge` 后启动
+
 ## [2.6.0] - 2026-12-06
 
 ### Postgres（可选）

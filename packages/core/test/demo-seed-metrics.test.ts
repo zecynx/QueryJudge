@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../src/auth/session";
 import {
   DEMO_ADMIN_USER_ID,
+  DEMO_PROJECT_ID,
   DEMO_ROUND_1_ID,
   DEMO_ROUND_2_ID,
   DEMO_ROUND_3_ID,
@@ -100,5 +101,54 @@ describe("demo seed metrics", () => {
     expect(r5.overall.mrr["10"]!).toBeGreaterThan(r4.overall.mrr["10"]!);
     expect(r4.coverage.resample_overturns).toBe(1);
     expect(r5.coverage.resample_overturns).toBe(0);
+  });
+
+  it("exposes routing economics, query-set references and performance", async () => {
+    for (const [roundId, single, escalated, savings, triggers] of [
+      [DEMO_ROUND_4_ID, 49, 21, 0.49, { slice: 10, confidence: 4, audit: 7 }],
+      [DEMO_ROUND_5_ID, 42, 18, 0.42, { slice: 10, confidence: 2, audit: 6 }],
+    ] as const) {
+      const res = await SELF.fetch(`${BASE}/api/rounds/${roundId}/routing-report`, {
+        headers: { cookie },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        total_pairs: number;
+        single_vote: number;
+        escalated: number;
+        triggers: Record<string, number>;
+        token_savings: number;
+        second_vote_agreement_rate: number | null;
+      };
+      expect(body.total_pairs).toBe(100);
+      expect(body.single_vote).toBe(single);
+      expect(body.escalated).toBe(escalated);
+      expect(body.triggers).toEqual(triggers);
+      expect(body.token_savings).toBeCloseTo(savings);
+      expect(body.second_vote_agreement_rate).not.toBeNull();
+    }
+
+    const setsRes = await SELF.fetch(`${BASE}/api/projects/${DEMO_PROJECT_ID}/query-sets`, {
+      headers: { cookie },
+    });
+    const setsBody = (await setsRes.json()) as {
+      sets: Array<{ id: string; referenced_rounds: number }>;
+    };
+    expect(setsBody.sets).toHaveLength(1);
+    expect(setsBody.sets[0].referenced_rounds).toBe(6);
+
+    const perfRes = await SELF.fetch(
+      `${BASE}/api/projects/${DEMO_PROJECT_ID}/performance`,
+      { headers: { cookie } },
+    );
+    expect(perfRes.status).toBe(200);
+    const perf = (await perfRes.json()) as {
+      raters: unknown[];
+      arbitrators: unknown[];
+      llm_judges: unknown[];
+    };
+    expect(perf.raters.length).toBeGreaterThan(0);
+    expect(perf.arbitrators.length).toBeGreaterThan(0);
+    expect(perf.llm_judges.length).toBeGreaterThan(0);
   });
 });

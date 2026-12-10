@@ -29,9 +29,10 @@ interface FocusCandidate {
   createdAt: unknown;
 }
 
-/** Same rule as the web dashboard: newest in-progress round, else the newest
- *  round overall. Timestamps are compared as values so SQLite dates and ISO
- *  strings both work. */
+/** Active rounds win, then the newest draft, then the newest round overall.
+ *  A latest draft must never steal the focus from a running evaluation.
+ *  Timestamps are compared as values so SQLite dates and ISO strings both
+ *  work. */
 export function pickDashboardFocus<T extends FocusCandidate>(
   rounds: readonly T[],
 ): T | null {
@@ -41,8 +42,12 @@ export function pickDashboardFocus<T extends FocusCandidate>(
     return Number.isFinite(value) ? value : 0;
   };
   const newestFirst = (a: T, b: T) => time(b) - time(a) || (a.id < b.id ? 1 : -1);
-  const inProgress = rounds.filter((round) => round.status !== "done").sort(newestFirst);
-  if (inProgress.length > 0) return inProgress[0] ?? null;
+  const active = rounds
+    .filter((round) => ["rating", "arbitrating", "collecting"].includes(round.status))
+    .sort(newestFirst);
+  if (active.length > 0) return active[0] ?? null;
+  const drafts = rounds.filter((round) => round.status === "draft").sort(newestFirst);
+  if (drafts.length > 0) return drafts[0] ?? null;
   return [...rounds].sort(newestFirst)[0] ?? null;
 }
 

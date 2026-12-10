@@ -36,12 +36,14 @@ import {
   DEMO_ROUND_3_ID,
   DEMO_ROUND_4_ID,
   DEMO_ROUND_5_ID,
+  DEMO_ROUND_6_ID,
 } from "./constants";
 import {
   DEMO_PRODUCTS,
   DEMO_QUERIES,
   DEMO_ROUND_PLANS,
   DEMO_SLICE_CATEGORY,
+  type DemoGrade,
   type DemoProduct,
   type DemoRankItem,
   type DemoRoundKey,
@@ -141,12 +143,25 @@ async function persistRound(
   }
 }
 
+/** Snapshot capture times follow the round's createdAt so the invalidation
+ *  queue's "previous snapshot" lookup deterministically picks the latest
+ *  earlier round (R5 for the R6 draft). */
+async function stampSnapshots(
+  db: Database,
+  roundId: string,
+  capturedAt: Date,
+): Promise<void> {
+  await db
+    .update(productSnapshots)
+    .set({ capturedAt })
+    .where(eq(productSnapshots.roundId, roundId));
+}
+
 /** Snapshot fingerprints for a round, keyed by snapshot id. */
 async function snapshotFingerprints(
   db: Database,
   roundId: string,
-): Promise<Map<string, string>> {
-  const rows = await db
+): Promise<Map<string, string>> {  const rows = await db
     .select({ id: productSnapshots.id, fingerprint: productSnapshots.fingerprint })
     .from(productSnapshots)
     .where(eq(productSnapshots.roundId, roundId));
@@ -325,6 +340,7 @@ async function seedRound1(db: Database): Promise<void> {
     daysAgo(14),
   );
   await persistRound(db, DEMO_ROUND_1_ID, "r1", 2);
+  await stampSnapshots(db, DEMO_ROUND_1_ID, daysAgo(14));
 
   const plan = DEMO_ROUND_PLANS.r1;
   const roundPairs = await db
@@ -646,6 +662,7 @@ async function seedRound2(db: Database): Promise<void> {
     "demo-ss-es",
   );
   await persistRound(db, DEMO_ROUND_2_ID, "r2", 1);
+  await stampSnapshots(db, DEMO_ROUND_2_ID, daysAgo(8));
   await detectReuse(db, DEMO_ROUND_2_ID);
 
   const freshPairs = await db
@@ -756,6 +773,7 @@ async function seedRound3(db: Database): Promise<void> {
     "demo-ss-es",
   );
   await persistRound(db, DEMO_ROUND_3_ID, "r3", 0);
+  await stampSnapshots(db, DEMO_ROUND_3_ID, daysAgo(6));
   await detectReuse(db, DEMO_ROUND_3_ID);
 
   const freshPairs = await db
@@ -879,6 +897,7 @@ async function seedCascadeRound(db: Database, spec: CascadeSpec): Promise<void> 
     "demo-ss-es",
   );
   await persistRound(db, spec.id, planKey, 0);
+  await stampSnapshots(db, spec.id, spec.createdAt);
   await detectReuse(db, spec.id);
 
   const freshPairs = await db
@@ -1310,6 +1329,100 @@ async function seedQualityEvidence(db: Database): Promise<void> {
   ]);
 }
 
+/** Round 6: the final recall refresh, deliberately left in draft. Its 100
+ *  pairs are the R5 ranking with five snapshot changes: 95 pairs reuse R5
+ *  labels and 5 enter the invalidation queue. R5's one pending-arbitration
+ *  key is swapped for an older active-label key so the draft has no pending
+ *  pairs (the reuse/rejudge queue is the only work left). */
+async function seedRound6(db: Database): Promise<void> {
+  const createdAt = new Date();
+  const config = {
+    top_n: 10,
+    judging: {
+      mode: "llm_cascade",
+      llm_config_ids: [DEMO_LLM_CONFIG_ID, DEMO_LLM_CONFIG_PRO_ID],
+      routing: {
+        confidence_threshold: 0.8,
+        audit_ratio: 0.1,
+        confidence_trigger: true,
+        new_category_ratio: 0,
+        slice_categories: [DEMO_SLICE_CATEGORY],
+      },
+    },
+  };
+  await insertRound(
+    db,
+    DEMO_ROUND_6_ID,
+    "第 6 轮 · 下一版召回",
+    config,
+    createdAt,
+    "demo-ss-es",
+  );
+
+  const pending = (
+    await db
+      .select()
+      .from(pairs)
+      .where(
+        and(
+          eq(pairs.roundId, DEMO_ROUND_5_ID),
+          eq(pairs.status, "arbitration"),
+        ),
+      )
+      .limit(1)
+  )[0];
+
+  let replacement: { queryId: string; productId: string; grade: DemoGrade } | null = null;
+  if (pending) {
+    const used = new Set(
+      DEMO_ROUND_PLANS.r6.rankings[pending.queryId].map((item) => item.productId),
+    );
+    const label = (
+      await db
+        .select()
+        .from(goldLabels)
+        .where(
+          and(
+            eq(goldLabels.projectId, DEMO_PROJECT_ID),
+            eq(goldLabels.queryId, pending.queryId),
+            eq(goldLabels.active, 1),
+          ),
+        )
+        .orderBy(asc(goldLabels.productId))
+    ).find((row) => !used.has(row.productId));
+    if (!label) {
+      throw new Error(`no R6 fallback label for ${pending.queryId}`);
+    }
+    replacement = {
+      queryId: pending.queryId,
+      productId: label.productId,
+      grade: label.grade as DemoGrade,
+    };
+  }
+
+  for (const query of DEMO_QUERIES) {
+    let items = DEMO_ROUND_PLANS.r6.rankings[query.id];
+    if (replacement && replacement.queryId === query.id) {
+      items = items.map((item) =>
+        item.productId === pending.productId
+          ? { productId: replacement!.productId, grade: replacement!.grade }
+          : item,
+      );
+    }
+    await persistQueryResults(
+      db,
+      { id: DEMO_ROUND_6_ID, projectId: DEMO_PROJECT_ID },
+      { id: query.id },
+      items.map((item, index) => persistItem(item, index + 1)),
+      FINGERPRINT_FIELDS,
+      0,
+    );
+  }
+  await stampSnapshots(db, DEMO_ROUND_6_ID, createdAt);
+  await detectReuse(db, DEMO_ROUND_6_ID);
+  await seedFetchJobs(db, DEMO_ROUND_6_ID);
+}
+
 export async function seedDemoRounds(db: Database): Promise<void> {
   await seedRound1(db);
   await seedGoldenAndLlm(db);
@@ -1338,4 +1451,5 @@ export async function seedDemoRounds(db: Database): Promise<void> {
     pendingDisagreements: 1,
   });
   await seedQualityEvidence(db);
+  await seedRound6(db);
 }

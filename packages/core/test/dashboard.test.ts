@@ -9,7 +9,7 @@ import {
   DEMO_ADMIN_USER_ID,
   DEMO_PROJECT_ID,
   DEMO_RATER_USER_ID,
-  DEMO_ROUND_3_ID,
+  DEMO_ROUND_1_ID,
   DEMO_ROUND_5_ID,
   DEMO_TENANT_ID,
 } from "../src/demo/constants";
@@ -64,39 +64,36 @@ describe("dashboard aggregate API", () => {
       llm_configs: Array<{ id: string; name: string; enabled: boolean }>;
     };
 
-    expect(body.rounds).toHaveLength(5);
+    expect(body.rounds).toHaveLength(6);
     expect(body.rounds[0]).toHaveProperty("judging");
     expect(body.focus_round_id).toBe(DEMO_ROUND_5_ID);
     expect(body.llm_configs).toHaveLength(2);
 
     expect(body.health.agreement.judged).toBeGreaterThanOrEqual(0);
     expect(body.health.agreement.rate === null || body.health.agreement.rate >= 0).toBe(true);
-    expect(body.health.golden.served).toBeGreaterThanOrEqual(0);
-    expect(
-      body.health.golden.accuracy === null || body.health.golden.accuracy >= 0,
-    ).toBe(true);
+    expect(body.health.golden).toEqual({ served: 6, correct: 6, accuracy: 1 });
     expect(body.health.routing).not.toBeNull();
-    expect(body.health.routing!.total).toBe(39);
-    expect(body.health.routing!.escalated).toBe(12);
-    expect(body.health.routing!.rate).toBeCloseTo(12 / 39);
-    expect(body.health.routing!.token_savings).toBeCloseTo(27 / 39);
+    expect(body.health.routing!.total).toBe(100);
+    expect(body.health.routing!.escalated).toBe(18);
+    expect(body.health.routing!.rate).toBeCloseTo(0.18);
+    expect(body.health.routing!.token_savings).toBeCloseTo(0.42);
   });
 
-  it("computes agreement and golden accuracy from a double-judged round", async () => {
+  it("computes agreement and golden accuracy from a double-judged human round", async () => {
     const db = createDb(env as Env);
     const round = (
       await db
         .select()
         .from(evalRounds)
-        .where(eq(evalRounds.id, DEMO_ROUND_3_ID))
+        .where(eq(evalRounds.id, DEMO_ROUND_1_ID))
         .limit(1)
     )[0]!;
     const health = await computeDashboardHealth(db, round);
 
-    expect(health.agreement.judged).toBeGreaterThan(0);
-    expect(health.agreement.agreed).toBeGreaterThanOrEqual(0);
-    expect(health.agreement.rate).not.toBeNull();
-    expect(health.golden.served).toBeGreaterThanOrEqual(0);
+    expect(health.agreement.judged).toBe(100);
+    expect(health.agreement.agreed).toBe(80);
+    expect(health.agreement.rate).toBeCloseTo(0.8);
+    expect(health.golden).toEqual({ served: 10, correct: 9, accuracy: 0.9 });
     expect(health.routing).toBeNull();
   });
 

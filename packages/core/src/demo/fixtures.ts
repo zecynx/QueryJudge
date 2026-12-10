@@ -479,21 +479,20 @@ for (const query of DEMO_QUERIES) {
 
 /** Five snapshot changes in R6: title/price shifts that invalidate the R5
  * fingerprint. Every other R6 pair is a clean reuse candidate. */
-const R6_SNAPSHOTS: Record<string, Record<number, NonNullable<DemoRankItem["snapshot"]>>> = {
-  "demo-q-1": { 0: { title: "声屿 H1 头戴式主动降噪耳机 蓝牙5.4 40h（2026 新版）" } },
-  "demo-q-2": { 0: { price: "459.00" } },
-  "demo-q-4": { 0: { title: "极昼 Max 头戴式降噪耳机 空间音频（新包装）" } },
-  "demo-q-7": { 0: { price: "649.00" } },
-  "demo-q-10": { 0: { title: "微声 硅胶耳塞套 小耳道（3 对装）" } },
+const R6_SNAPSHOTS: Record<string, Record<string, NonNullable<DemoRankItem["snapshot"]>>> = {
+  "demo-q-1": { "P-T02": { title: "微声 Air 真无线蓝牙耳机 半入耳（2026 款）" } },
+  "demo-q-2": { "P-H04": { price: "459.00" } },
+  "demo-q-4": { "P-H16": { title: "声屿 H7 头戴式耳机 有线无线双模（新包装）" } },
+  "demo-q-7": { "P-G16": { price: "649.00" } },
+  "demo-q-10": { "P-A07": { title: "声屿 耳机收纳包 硬壳（加大款）" } },
 };
 
 for (const [queryId, overrides] of Object.entries(R6_SNAPSHOTS)) {
   const items = DEMO_ROUND_PLANS.r6.rankings[queryId];
   if (!items) throw new Error(`missing R6 ranking for ${queryId}`);
-  for (const [index, snapshot] of Object.entries(overrides)) {
-    const item = items[Number(index)];
-    if (!item) throw new Error(`missing R6 item ${queryId}[${index}]`);
-    item.snapshot = snapshot;
+  for (const item of items) {
+    const snapshot = overrides[item.productId];
+    if (snapshot) item.snapshot = snapshot;
   }
 }
 
