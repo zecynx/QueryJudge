@@ -238,11 +238,11 @@ export async function seedDemoBase(
     (tx: DrizzleDb) => tx.insert(projects).values({
       id: DEMO_PROJECT_ID,
       tenantId: DEMO_TENANT_ID,
-      name: "电商搜索相关性测评（演示）",
+      name: "耳机类目排序改版（演示）",
     }),
-    ...DEMO_QUERIES.map((q, i) =>
+    ...DEMO_QUERIES.map((q) =>
       (tx: DrizzleDb) => tx.insert(queries).values({
-        id: `demo-q-${i + 1}`,
+        id: q.id,
         projectId: DEMO_PROJECT_ID,
         text: q.text,
         category: q.category,
@@ -270,7 +270,7 @@ export async function seedDemoBase(
   const presetByType = new Map(SEARCH_SOURCE_PRESETS.map((p) => [p.type, p]));
   const searchSourceRows = (
     [
-      { id: "demo-ss-es", name: "演示 ES 集群", type: "elasticsearch", endpoint: "https://es-mock.queryjudge.dev" },
+      { id: "demo-ss-es", name: "耳机搜索 · Elasticsearch", type: "elasticsearch", endpoint: "https://es-mock.queryjudge.dev" },
       { id: "demo-ss-rest", name: "演示通用 REST 源", type: "generic", endpoint: "https://search-mock.queryjudge.dev/api/search" },
     ] as const
   ).map((s) => {
@@ -287,12 +287,13 @@ export async function seedDemoBase(
     };
   });
 
-  // Demo query sets: drawn with the real sampling core so stratum and
+  // Demo query set: drawn with the real sampling core so stratum and
   // inclusion_prob are honest, and the stored spec mirrors the API's shape
-  // (request spec + server stamps + effective boundaries). Fixed seeds keep
-  // the daily reseed's draws stable.
-  const library: LibraryQuery[] = DEMO_QUERIES.map((q, i) => ({
-    id: `demo-q-${i + 1}`,
+  // (request spec + server stamps + effective boundaries). The library has
+  // exactly the ten benchmark queries, and the 2/4/4 quota covers all of
+  // them (inclusion_prob = 1). Fixed seed keeps daily reseeds stable.
+  const library: LibraryQuery[] = DEMO_QUERIES.map((q) => ({
+    id: q.id,
     frequency: q.frequency,
     category: q.category,
     queryType: q.queryType,
@@ -300,19 +301,17 @@ export async function seedDemoBase(
   const demoSetSpecs: { id: string; name: string; description: string; spec: SamplingSpec }[] = [
     {
       id: DEMO_QUERY_SET_BENCHMARK_ID,
-      name: "核心基准集（分层）",
-      description: "头/腰/尾分层配额抽样，用于跨轮次的版本对比",
+      name: "耳机类目 · 核心查询集",
+      description: "耳机类目头/腰/尾分层配额抽样，六轮评测共用同一查询集",
       spec: {
         method: "stratified",
         seed: 20261101,
-        strata: { mode: "auto_quantile", quota: { head: 3, mid: 4, tail: 6 } },
+        strata: {
+          mode: "auto_quantile",
+          tiers: { head: 0.2, mid: 0.4, tail: 0.4 },
+          quota: { head: 2, mid: 4, tail: 4 },
+        },
       },
-    },
-    {
-      id: "demo-qs-traffic",
-      name: "流量样本（PPS）",
-      description: "按频次成比例抽样，近似流量加权视角",
-      spec: { method: "pps", size: 8, seed: 20261201 },
     },
   ];
   const demoSetRows: {

@@ -17,6 +17,7 @@ export const DEMO_ROUND_2_ID = "demo-round-2";
 export const DEMO_ROUND_3_ID = "demo-round-3";
 export const DEMO_ROUND_4_ID = "demo-round-4";
 export const DEMO_ROUND_5_ID = "demo-round-5";
+export const DEMO_ROUND_6_ID = "demo-round-6";
 
 export const DEMO_QUERY_SET_BENCHMARK_ID = "demo-qs-benchmark";
 
