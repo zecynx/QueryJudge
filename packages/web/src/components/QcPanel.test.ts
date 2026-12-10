@@ -23,7 +23,11 @@ import QcPanel from "./QcPanel.vue";
 
 const apiMock = vi.mocked(api);
 
-function mountPanel(onResampled?: () => void, status = "rating"): HTMLElement {
+function mountPanel(
+  onResampled?: () => void,
+  status = "rating",
+  mode: string | null = "human",
+): HTMLElement {
   const pinia = createPinia();
   setActivePinia(pinia);
   const auth = useAuthStore();
@@ -38,6 +42,7 @@ function mountPanel(onResampled?: () => void, status = "rating"): HTMLElement {
   const app = createApp(QcPanel as Component, {
     roundId: "round-1",
     status,
+    mode,
     onResampled,
   });
   app.use(pinia);
@@ -108,6 +113,7 @@ const QC = {
   kappa: 0.62,
   kappaThresholdBreached: false,
   golden: { served: 4, correct: 3, accuracy: 0.75 },
+  llm: { pairs: 18, agreed: 17, agreementRate: 17 / 18, kappa: 0.81 },
   suspendedRaters: [],
   alerts: [],
   llmBreakerEvents: [],
@@ -130,7 +136,7 @@ describe("QcPanel load and resample actions", () => {
     retry!.click();
 
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(el.textContent).toContain("双评一致率"));
+    await vi.waitFor(() => expect(el.textContent).toContain("人工双评一致率"));
     expect(el.textContent).toContain("75.0%");
     expect(el.textContent).not.toContain("质量数据加载失败");
   });
@@ -170,5 +176,37 @@ describe("QcPanel load and resample actions", () => {
       expect(el.textContent).toContain("抽样重评已发起：抽取 3 对，跳过 1 对"),
     );
     expect(onResampled).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows human agreement and kappa for human mode", async () => {
+    apiMock.mockResolvedValue(QC);
+    const el = mountPanel(undefined, "rating", "human");
+    await vi.waitFor(() => expect(el.textContent).toContain("人工双评一致率"));
+    expect(el.textContent).toContain("75.0%");
+    expect(el.textContent).toContain("人工双评 Kappa");
+    expect(el.textContent).toContain("0.62");
+  });
+
+  it("shows second-vote agreement and kappa for cascade mode", async () => {
+    apiMock.mockResolvedValue(QC);
+    const el = mountPanel(undefined, "rating", "llm_cascade");
+    await vi.waitFor(() => expect(el.textContent).toContain("第二票一致率"));
+    expect(el.textContent).toContain("94.4%");
+    expect(el.textContent).toContain("双票 17 / 18 对一致");
+    expect(el.textContent).toContain("第二票 Kappa");
+    expect(el.textContent).toContain("0.81");
+    expect(el.textContent).toContain("基于 18 对双票样本");
+  });
+
+  it("shows AI double agreement for panel mode and sample-insufficient when missing", async () => {
+    apiMock.mockResolvedValue({
+      ...QC,
+      llm: { pairs: 20, agreed: 16, agreementRate: 0.8, kappa: null },
+    });
+    const el = mountPanel(undefined, "rating", "llm_panel");
+    await vi.waitFor(() => expect(el.textContent).toContain("AI 双评一致率"));
+    expect(el.textContent).toContain("80.0%");
+    expect(el.textContent).toContain("AI 双评 Kappa");
+    expect(el.textContent).toContain("样本不足");
   });
 });

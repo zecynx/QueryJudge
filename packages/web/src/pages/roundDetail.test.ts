@@ -16,8 +16,12 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+const routeState = vi.hoisted(() => ({
+  query: {} as Record<string, string>,
+}));
+
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ params: { id: "p1", roundId: "r1" }, query: {} }),
+  useRoute: () => ({ params: { id: "p1", roundId: "r1" }, query: routeState.query }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
@@ -89,6 +93,7 @@ const QC = {
   kappa: 0.62,
   kappaThresholdBreached: false,
   golden: { served: 4, correct: 3, accuracy: 0.75 },
+  llm: { pairs: 18, agreed: 17, agreementRate: 17 / 18, kappa: 0.81 },
   suspendedRaters: [],
   alerts: [],
   llmBreakerEvents: [],
@@ -184,6 +189,7 @@ function pollTick(spy: { mock: { calls: unknown[][] } }): () => void {
 
 beforeEach(() => {
   apiMock.mockReset();
+  routeState.query = {};
   document.body.innerHTML = "";
 });
 
@@ -341,5 +347,38 @@ describe("round detail workbench", () => {
       app.unmount();
       intervalSpy.mockRestore();
     }
+  });
+
+  it("honors ?tab=quality for a manager and shows the cascade QC", async () => {
+    routeState.query = { tab: "quality" };
+    mockApi();
+    await mountPage(["project_manager"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第二票一致率"));
+    expect(document.querySelector(".el-tabs__item.is-active")?.textContent?.trim()).toBe("质量");
+    expect(apiMock).toHaveBeenCalledWith("/api/rounds/r1/qc");
+    expect(document.body.textContent).toContain("94.4%");
+  });
+
+  it("falls back to overview for an invalid tab query", async () => {
+    routeState.query = { tab: "bogus" };
+    mockApi();
+    await mountPage(["project_manager"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    expect(document.querySelector(".el-tabs__item.is-active")?.textContent?.trim()).toBe("概览");
+  });
+
+  it("does not let a rater open the quality tab from the URL", async () => {
+    routeState.query = { tab: "quality" };
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/rounds/r1/progress") return Promise.resolve(PROGRESS);
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+    await mountPage(["rater"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("评定中"));
+    expect(document.querySelector(".el-tabs__item.is-active")?.textContent?.trim()).toBe("概览");
+    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/qc");
   });
 });

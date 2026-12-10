@@ -23,6 +23,8 @@ const props = defineProps<{
   /** Round status — the resample trigger only shows for done rounds. The
    * parent only mounts this panel for non-draft rounds. */
   status: string;
+  /** Judging mode; selects the agreement/kappa source shown on the panel. */
+  mode?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -38,6 +40,12 @@ interface QcReport {
   kappa: number | null;
   kappaThresholdBreached: boolean;
   golden: { served: number; correct: number; accuracy: number | null };
+  llm: {
+    pairs: number;
+    agreed: number;
+    agreementRate: number | null;
+    kappa: number | null;
+  } | null;
   suspendedRaters: Array<{ user_id: string; name: string; reason: string | null }>;
   alerts: Array<{ user_id: string; reason: string; at: string | null }>;
   llmBreakerEvents: Array<{
@@ -76,6 +84,69 @@ const alertsOnly = computed(() => {
   const suspended = new Set(report.value.suspendedRaters.map((r) => r.user_id));
   return report.value.alerts.filter((a) => !suspended.has(a.user_id));
 });
+
+const isLlmMode = computed(
+  () => props.mode === "llm_cascade" || props.mode === "llm_panel",
+);
+
+const agreementLabel = computed(() => {
+  if (props.mode === "llm_cascade") return t("page.roundDetail.qc.secondVoteAgreement");
+  if (props.mode === "llm_panel") return t("page.roundDetail.qc.agreementLlm");
+  return t("page.roundDetail.qc.agreementHuman");
+});
+
+const effectiveAgreement = computed<number | null>(() =>
+  isLlmMode.value
+    ? (report.value?.llm?.agreementRate ?? null)
+    : (report.value?.agreementRate ?? null),
+);
+
+const effectiveAgreementDetail = computed(() => {
+  const current = report.value;
+  if (!current) return "";
+  if (isLlmMode.value) {
+    const llm = current.llm;
+    if (!llm || llm.agreementRate === null) return "";
+    return t(
+      props.mode === "llm_cascade"
+        ? "page.roundDetail.qc.secondVoteDetail"
+        : "page.roundDetail.qc.agreementLlmDetail",
+      { agreed: llm.agreed, total: llm.pairs },
+    );
+  }
+  if (current.agreementRate === null) return "";
+  return t("page.roundDetail.qc.agreementHumanDetail", {
+    agreed: current.agreed,
+    total: current.totalJudged,
+  });
+});
+
+const effectiveKappa = computed<number | null>(() =>
+  isLlmMode.value ? (report.value?.llm?.kappa ?? null) : (report.value?.kappa ?? null),
+);
+
+const kappaLabel = computed(() => {
+  if (props.mode === "llm_cascade") return t("page.roundDetail.qc.secondVoteKappa");
+  if (props.mode === "llm_panel") return t("page.roundDetail.qc.kappaLlm");
+  return t("page.roundDetail.qc.kappaHuman");
+});
+
+const kappaHint = computed(() => {
+  const current = report.value;
+  if (!current) return undefined;
+  if (isLlmMode.value) {
+    const llm = current.llm;
+    if (!llm || llm.kappa === null) return undefined;
+    return t("page.roundDetail.qc.kappaLlmHint", { pairs: llm.pairs });
+  }
+  return current.kappaThresholdBreached
+    ? t("page.roundDetail.qc.kappaBreached")
+    : undefined;
+});
+
+const kappaTone = computed<"danger" | "default">(() =>
+  !isLlmMode.value && report.value?.kappaThresholdBreached ? "danger" : "default",
+);
 
 function formatPercent(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
@@ -164,30 +235,23 @@ onMounted(() => {
     <template v-else-if="report">
       <div class="qc-metrics">
         <MetricTile
-          :label="t('page.roundDetail.qc.agreement')"
+          :label="agreementLabel"
           :value="
-            report.agreementRate === null
-              ? t('page.roundDetail.qc.noData')
-              : formatPercent(report.agreementRate)
+            effectiveAgreement === null
+              ? t('page.roundDetail.qc.kappaInsufficient')
+              : formatPercent(effectiveAgreement)
           "
-          :hint="
-            report.agreementRate !== null
-              ? t('page.roundDetail.qc.agreementDetail', {
-                  agreed: report.agreed,
-                  total: report.totalJudged,
-                })
-              : undefined
-          "
+          :hint="effectiveAgreementDetail || undefined"
         />
         <MetricTile
-          :label="t('page.roundDetail.qc.kappa')"
+          :label="kappaLabel"
           :value="
-            report.kappa === null
+            effectiveKappa === null
               ? t('page.roundDetail.qc.kappaInsufficient')
-              : report.kappa.toFixed(2)
+              : effectiveKappa.toFixed(2)
           "
-          :hint="report.kappaThresholdBreached ? t('page.roundDetail.qc.kappaBreached') : undefined"
-          :tone="report.kappaThresholdBreached ? 'danger' : 'default'"
+          :hint="kappaHint"
+          :tone="kappaTone"
         />
         <MetricTile
           :label="t('page.roundDetail.qc.golden')"

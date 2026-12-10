@@ -113,7 +113,6 @@ const routingError = ref("");
 const routingUnavailable = ref(false);
 
 const roundMode = ref<string | null>(null);
-const activeTab = ref("overview");
 const jobOpen = ref(false);
 const analysisOpen = ref(false);
 
@@ -127,6 +126,18 @@ const canArbitrate = computed(() =>
     ["arbitrator", "tenant_admin", "project_manager"].includes(role),
   ),
 );
+
+const TAB_KEYS = ["overview", "quality", "metrics", "routing"] as const;
+type TabKey = (typeof TAB_KEYS)[number];
+
+function tabFromQuery(): TabKey {
+  const raw = route.query.tab;
+  if (typeof raw !== "string" || !TAB_KEYS.includes(raw as TabKey)) return "overview";
+  if (raw !== "overview" && !canManageRound.value) return "overview";
+  return raw as TabKey;
+}
+
+const activeTab = ref<TabKey>(tabFromQuery());
 
 const tabs = computed(() => {
   const items = [{ key: "overview", label: t("page.roundDetail.tabs.overview") }];
@@ -580,6 +591,7 @@ function goArbitration(): void {
 }
 
 onMounted(() => {
+  activeTab.value = tabFromQuery();
   void loadProgress();
   loadManagementSections();
 });
@@ -874,6 +886,7 @@ onUnmounted(stopPolling);
         v-if="progress && showRatingPanels"
         :round-id="roundId"
         :status="progress.status"
+        :mode="mode"
         @resampled="onRoundDataChanged"
       />
       <InvalidationQueue :round-id="roundId" @resolved="onRoundDataChanged" />
