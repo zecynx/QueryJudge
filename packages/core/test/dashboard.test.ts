@@ -10,6 +10,7 @@ import {
   DEMO_PROJECT_ID,
   DEMO_RATER_USER_ID,
   DEMO_ROUND_1_ID,
+  DEMO_ROUND_3_ID,
   DEMO_ROUND_5_ID,
   DEMO_TENANT_ID,
 } from "../src/demo/constants";
@@ -53,12 +54,21 @@ describe("dashboard aggregate API", () => {
       focus_round_id: string | null;
       health: {
         agreement: { rate: number | null; agreed: number; judged: number };
+        llm: {
+          pairs: number;
+          agreed: number;
+          agreementRate: number | null;
+          kappa: number | null;
+        } | null;
         golden: { accuracy: number | null; correct: number; served: number };
         routing: {
           total: number;
           escalated: number;
           rate: number | null;
           token_savings: number | null;
+          two_vote: number;
+          second_vote_agreed: number;
+          second_vote_agreement_rate: number | null;
         } | null;
       };
       llm_configs: Array<{ id: string; name: string; enabled: boolean }>;
@@ -77,6 +87,15 @@ describe("dashboard aggregate API", () => {
     expect(body.health.routing!.escalated).toBe(18);
     expect(body.health.routing!.rate).toBeCloseTo(0.18);
     expect(body.health.routing!.token_savings).toBeCloseTo(0.42);
+    expect(body.health.routing!.two_vote).toBe(18);
+    expect(body.health.routing!.second_vote_agreed).toBe(17);
+    expect(body.health.routing!.second_vote_agreement_rate).toBeCloseTo(17 / 18);
+    expect(body.health.llm).toEqual({
+      pairs: 18,
+      agreed: 17,
+      agreementRate: 17 / 18,
+      kappa: expect.any(Number),
+    });
   });
 
   it("computes agreement and golden accuracy from a double-judged human round", async () => {
@@ -94,6 +113,25 @@ describe("dashboard aggregate API", () => {
     expect(health.agreement.agreed).toBe(80);
     expect(health.agreement.rate).toBeCloseTo(0.8);
     expect(health.golden).toEqual({ served: 10, correct: 9, accuracy: 0.9 });
+    expect(health.llm).toBeNull();
+    expect(health.routing).toBeNull();
+  });
+
+  it("derives LLM double-vote health for a panel round", async () => {
+    const db = createDb(env as Env);
+    const round = (
+      await db
+        .select()
+        .from(evalRounds)
+        .where(eq(evalRounds.id, DEMO_ROUND_3_ID))
+        .limit(1)
+    )[0]!;
+    const health = await computeDashboardHealth(db, round);
+
+    expect(health.agreement.judged).toBe(0);
+    expect(health.llm!.pairs).toBe(20);
+    expect(health.llm!.agreed).toBe(16);
+    expect(health.llm!.agreementRate).toBeCloseTo(0.8);
     expect(health.routing).toBeNull();
   });
 

@@ -10,7 +10,8 @@ import {
   pairs,
 } from "../db/schema";
 import { parseRoundJudging } from "../llm/enqueue";
-import { doubleJudgedGradePairs } from "../routes/qc";
+import { cohensKappa } from "../judging/kappa";
+import { doubleJudgedGradePairs, llmGradePairs } from "../routes/qc";
 
 type Db = Database;
 type Round = typeof evalRounds.$inferSelect;
@@ -21,6 +22,12 @@ export interface DashboardHealth {
     agreed: number;
     judged: number;
   };
+  llm: {
+    pairs: number;
+    agreed: number;
+    agreementRate: number | null;
+    kappa: number | null;
+  } | null;
   golden: {
     accuracy: number | null;
     correct: number;
@@ -31,6 +38,9 @@ export interface DashboardHealth {
     escalated: number;
     rate: number | null;
     token_savings: number | null;
+    two_vote: number;
+    second_vote_agreed: number;
+    second_vote_agreement_rate: number | null;
   } | null;
 }
 
@@ -61,7 +71,7 @@ export async function computeDashboardHealth(
   db: Db,
   round: Round,
 ): Promise<DashboardHealth> {
-  const [gradePairs, goldenRows, routing] = await Promise.all([
+  const [gradePairs, goldenRows] = await Promise.all([
     doubleJudgedGradePairs(db, round.id),
     db
       .select({ correct: goldenResults.correct })
@@ -75,13 +85,15 @@ export async function computeDashboardHealth(
           eq(assignments.roundId, round.id),
         ),
       ),
-    routingSummary(db, round),
   ]);
+  const llmPairs = await llmGradePairs(db, round.id);
+  const routing = await routingSummary(db, round, llmPairs);
 
   const judged = gradePairs.length;
   const agreed = gradePairs.filter(([a, b]) => a === b).length;
   const served = goldenRows.length;
   const correct = goldenRows.filter((row) => row.correct === 1).length;
+  const llmAgreed = llmPairs.filter(([a, b]) => a === b).length;
 
   return {
     agreement: {
@@ -89,6 +101,15 @@ export async function computeDashboardHealth(
       agreed,
       judged,
     },
+    llm:
+      llmPairs.length === 0
+        ? null
+        : {
+            pairs: llmPairs.length,
+            agreed: llmAgreed,
+            agreementRate: llmAgreed / llmPairs.length,
+            kappa: cohensKappa(llmPairs),
+          },
     golden: {
       accuracy: served === 0 ? null : correct / served,
       correct,
@@ -101,6 +122,7 @@ export async function computeDashboardHealth(
 async function routingSummary(
   db: Db,
   round: Round,
+  llmPairs: Array<[number, number]>,
 ): Promise<DashboardHealth["routing"]> {
   if (parseRoundJudging(round.config).mode !== "llm_cascade") return null;
 
@@ -123,11 +145,16 @@ async function routingSummary(
   }
 
   const total = pairCountRows[0]?.n ?? 0;
+  const secondVoteAgreed = llmPairs.filter(([a, b]) => a === b).length;
   return {
     total,
     escalated,
     rate: total === 0 ? null : escalated / total,
     token_savings: total === 0 ? null : singleVote / total,
+    two_vote: llmPairs.length,
+    second_vote_agreed: secondVoteAgreed,
+    second_vote_agreement_rate:
+      llmPairs.length === 0 ? null : secondVoteAgreed / llmPairs.length,
   };
 }
 

@@ -101,7 +101,7 @@ export async function doubleJudgedGradePairs(
  * Complies with the same two-vote contract as the human helper; a pair with
  * a single LLM vote (single-vote cascade finalization) never counts.
  */
-async function llmGradePairs(
+export async function llmGradePairs(
   db: Db,
   roundId: string,
 ): Promise<Array<[number, number]>> {
