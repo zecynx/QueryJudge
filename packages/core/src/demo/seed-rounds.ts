@@ -4,6 +4,7 @@ import {
   arbitrations,
   assignments,
   evalRounds,
+  fetchJobs,
   goldenResults,
   goldenTasks,
   goldLabels,
@@ -17,6 +18,7 @@ import {
   resampleRecords,
 } from "../db/schema";
 import { persistQueryResults, type PersistItem } from "../judging/persist-pairs";
+import { detectReuse } from "../judging/reuse";
 import { weightedCohensKappa } from "../judging/kappa";
 import { computeEce, CONFIDENCE_GATE_MAX_ECE } from "../llm/calibration-metrics";
 import { DEFAULT_PROMPT_TEMPLATE } from "../llm/prompt";
@@ -29,6 +31,8 @@ import {
   DEMO_RATER_IDS,
   DEMO_RATER_USER_ID,
   DEMO_ROUND_1_ID,
+  DEMO_ROUND_2_ID,
+  DEMO_ROUND_3_ID,
 } from "./constants";
 import {
   DEMO_PRODUCTS,
@@ -199,7 +203,7 @@ function accumulateAgreement(
   pair: SeedPair,
   fingerprint: string,
   grade: number,
-  source: "human" | "human_llm",
+  source: "human" | "human_llm" | "llm",
   id: string,
 ): void {
   w.labels.push({
@@ -443,7 +447,7 @@ async function seedGoldenAndLlm(db: Database): Promise<void> {
       },
       runId: "demo-cal-run-1",
       itemPrefix: "demo-cal-item-mini",
-      createdAt: daysAgo(6),
+      createdAt: daysAgo(10),
       isCorrect: (i: number) => i % 7 !== 0,
     },
     {
@@ -455,7 +459,7 @@ async function seedGoldenAndLlm(db: Database): Promise<void> {
       },
       runId: "demo-cal-run-2",
       itemPrefix: "demo-cal-item-pro",
-      createdAt: daysAgo(5),
+      createdAt: daysAgo(9),
       isCorrect: (i: number) => i !== 7,
     },
   ] as const;
@@ -599,7 +603,251 @@ async function seedGoldenAndLlm(db: Database): Promise<void> {
   });
 }
 
+function gradesForPlan(planKey: DemoRoundKey): Map<string, number> {
+  const plan = DEMO_ROUND_PLANS[planKey];
+  return new Map(
+    Object.entries(plan.rankings).flatMap(([queryId, items]) =>
+      items.map((item) => [`${queryId}|${item.productId}`, item.grade] as const),
+    ),
+  );
+}
+
+async function seedFetchJobs(db: Database, roundId: string): Promise<void> {
+  await batchInChunks(db, () =>
+    DEMO_QUERIES.map((query) => (tx: DrizzleDb) =>
+      tx.insert(fetchJobs).values({
+        id: `${roundId}-fetch-${query.id}`,
+        roundId,
+        queryId: query.id,
+        status: "success",
+        attempts: 1,
+      }),
+    ),
+  );
+}
+
+/** Round 2: human + one LLM vote on the 30 fresh pairs; 70 pairs reuse R1
+ *  labels automatically. 24 fresh pairs agree → human_llm labels; 6
+ *  disagree → arbitration. */
+async function seedRound2(db: Database): Promise<void> {
+  await insertRound(
+    db,
+    DEMO_ROUND_2_ID,
+    "第 2 轮 · AI + 人",
+    { top_n: 10, judging: { mode: "human_llm", llm_config_ids: [DEMO_LLM_CONFIG_ID] } },
+    daysAgo(8),
+    "demo-ss-es",
+  );
+  await persistRound(db, DEMO_ROUND_2_ID, "r2", 1);
+  await detectReuse(db, DEMO_ROUND_2_ID);
+
+  const freshPairs = await db
+    .select()
+    .from(pairs)
+    .where(and(eq(pairs.roundId, DEMO_ROUND_2_ID), eq(pairs.status, "pending")))
+    .orderBy(asc(pairs.queryId), asc(pairs.rank));
+  const fingerprints = await snapshotFingerprints(db, DEMO_ROUND_2_ID);
+  const grades = gradesForPlan("r2");
+
+  const w = emptyWrites();
+  for (let p = 0; p < freshPairs.length; p++) {
+    const pair = freshPairs[p];
+    const grade = grades.get(`${pair.queryId}|${pair.productId}`);
+    if (grade === undefined) throw new Error(`no R2 grade for ${pair.queryId}|${pair.productId}`);
+    const disagree = p % 5 === 4;
+    const humanGrade = disagree ? differ(grade) : grade;
+    const rater = DEMO_RATER_IDS[p % DEMO_RATER_IDS.length];
+    const assignmentId = `demo-r2-a-${p}`;
+
+    w.assignments.push({
+      id: assignmentId,
+      pairId: pair.id,
+      userId: rater,
+      kind: "initial",
+      seq: 1,
+      status: "submitted",
+      submittedAt: new Date(),
+    });
+    w.judgments.push(
+      {
+        id: `demo-r2-j-llm-${p}`,
+        pairId: pair.id,
+        assignmentId: null,
+        source: "llm",
+        grade,
+        reason: LLM_REASONS[hashInt(`llm-r2|${p}`) % LLM_REASONS.length],
+        judgeId: null,
+        llmConfigId: DEMO_LLM_CONFIG_ID,
+      },
+      {
+        id: `demo-r2-j-human-${p}`,
+        pairId: pair.id,
+        assignmentId,
+        source: "human",
+        grade: humanGrade,
+        reason: reasonFor(humanGrade),
+        judgeId: rater,
+      },
+    );
+    w.jobs.push({
+      id: `demo-r2-llmjob-${p}`,
+      roundId: DEMO_ROUND_2_ID,
+      pairId: pair.id,
+      llmConfigId: DEMO_LLM_CONFIG_ID,
+      status: "success",
+      attempts: 1,
+      promptVersion: 1,
+      model: LLM_MODEL,
+      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    });
+
+    if (disagree) {
+      accumulateArbitration(
+        w,
+        pair,
+        fingerprints.get(pair.snapshotId)!,
+        [assignmentId],
+        grade,
+        humanGrade,
+        grade,
+        `demo-r2-arb-${p}`,
+      );
+    } else {
+      accumulateAgreement(
+        w,
+        pair,
+        fingerprints.get(pair.snapshotId)!,
+        grade,
+        "human_llm",
+        `demo-r2-label-${p}`,
+      );
+    }
+  }
+  await flushRoundWrites(db, w);
+  await seedFetchJobs(db, DEMO_ROUND_2_ID);
+
+  await db
+    .update(evalRounds)
+    .set({ status: "done" })
+    .where(eq(evalRounds.id, DEMO_ROUND_2_ID));
+}
+
+/** Round 3: two LLM votes per fresh pair; 80 pairs reuse prior labels. */
+async function seedRound3(db: Database): Promise<void> {
+  await insertRound(
+    db,
+    DEMO_ROUND_3_ID,
+    "第 3 轮 · AI 双评",
+    {
+      top_n: 10,
+      judging: {
+        mode: "llm_panel",
+        llm_config_ids: [DEMO_LLM_CONFIG_ID, DEMO_LLM_CONFIG_PRO_ID],
+      },
+    },
+    daysAgo(6),
+    "demo-ss-es",
+  );
+  await persistRound(db, DEMO_ROUND_3_ID, "r3", 0);
+  await detectReuse(db, DEMO_ROUND_3_ID);
+
+  const freshPairs = await db
+    .select()
+    .from(pairs)
+    .where(and(eq(pairs.roundId, DEMO_ROUND_3_ID), eq(pairs.status, "pending")))
+    .orderBy(asc(pairs.queryId), asc(pairs.rank));
+  const fingerprints = await snapshotFingerprints(db, DEMO_ROUND_3_ID);
+  const grades = gradesForPlan("r3");
+
+  const w = emptyWrites();
+  for (let p = 0; p < freshPairs.length; p++) {
+    const pair = freshPairs[p];
+    const grade = grades.get(`${pair.queryId}|${pair.productId}`);
+    if (grade === undefined) throw new Error(`no R3 grade for ${pair.queryId}|${pair.productId}`);
+    const disagree = p % 5 === 0;
+    const secondaryGrade = disagree ? differ(grade) : grade;
+
+    w.judgments.push(
+      {
+        id: `demo-r3-j-mini-${p}`,
+        pairId: pair.id,
+        assignmentId: null,
+        source: "llm",
+        grade,
+        reason: LLM_REASONS[hashInt(`llm-r3|${p}|mini`) % LLM_REASONS.length],
+        judgeId: null,
+        llmConfigId: DEMO_LLM_CONFIG_ID,
+      },
+      {
+        id: `demo-r3-j-pro-${p}`,
+        pairId: pair.id,
+        assignmentId: null,
+        source: "llm",
+        grade: secondaryGrade,
+        reason: LLM_REASONS[hashInt(`llm-r3|${p}|pro`) % LLM_REASONS.length],
+        judgeId: null,
+        llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+      },
+    );
+    w.jobs.push(
+      {
+        id: `demo-r3-llmjob-mini-${p}`,
+        roundId: DEMO_ROUND_3_ID,
+        pairId: pair.id,
+        llmConfigId: DEMO_LLM_CONFIG_ID,
+        status: "success",
+        attempts: 1,
+        promptVersion: 1,
+        model: LLM_MODEL,
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+      },
+      {
+        id: `demo-r3-llmjob-pro-${p}`,
+        roundId: DEMO_ROUND_3_ID,
+        pairId: pair.id,
+        llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+        status: "success",
+        attempts: 1,
+        promptVersion: 1,
+        model: "demo-judge-pro",
+        promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+      },
+    );
+
+    if (disagree) {
+      accumulateArbitration(
+        w,
+        pair,
+        fingerprints.get(pair.snapshotId)!,
+        [],
+        grade,
+        secondaryGrade,
+        grade,
+        `demo-r3-arb-${p}`,
+      );
+    } else {
+      accumulateAgreement(
+        w,
+        pair,
+        fingerprints.get(pair.snapshotId)!,
+        grade,
+        "llm",
+        `demo-r3-label-${p}`,
+      );
+    }
+  }
+  await flushRoundWrites(db, w);
+  await seedFetchJobs(db, DEMO_ROUND_3_ID);
+
+  await db
+    .update(evalRounds)
+    .set({ status: "done" })
+    .where(eq(evalRounds.id, DEMO_ROUND_3_ID));
+}
+
 export async function seedDemoRounds(db: Database): Promise<void> {
   await seedRound1(db);
   await seedGoldenAndLlm(db);
+  await seedRound2(db);
+  await seedRound3(db);
 }

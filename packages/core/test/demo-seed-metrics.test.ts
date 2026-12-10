@@ -5,6 +5,8 @@ import { createSession } from "../src/auth/session";
 import {
   DEMO_ADMIN_USER_ID,
   DEMO_ROUND_1_ID,
+  DEMO_ROUND_2_ID,
+  DEMO_ROUND_3_ID,
   DEMO_TENANT_ID,
 } from "../src/demo/constants";
 import { seedDemoData } from "../src/demo/seed";
@@ -62,5 +64,21 @@ describe("demo seed metrics", () => {
     expect(body.coverage.human_agreed).toBe(80);
     expect(body.coverage.arbitration).toBe(20);
     expect(body.coverage.reused).toBe(0);
+  });
+
+  it("computes R2 human+AI and R3 AI panel metrics from real votes", async () => {
+    const r2 = await metrics(DEMO_ROUND_2_ID);
+    const r3 = await metrics(DEMO_ROUND_3_ID);
+    expect(r2.graded_pairs).toBe(100);
+    expect(r3.graded_pairs).toBe(100);
+    expect(Math.abs(r2.overall.ndcg["10"]! - 0.7197)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r2.overall.precision["10"]! - 0.8103)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r2.overall.mrr["10"]! - 0.7194)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r3.overall.ndcg["10"]! - 0.73)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r3.overall.precision["10"]! - 0.8211)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r3.overall.mrr["10"]! - 0.73)).toBeLessThanOrEqual(0.002);
+    expect(r3.overall.ndcg["10"]!).toBeGreaterThan(r2.overall.ndcg["10"]!);
+    expect(r3.overall.precision["10"]!).toBeGreaterThan(r2.overall.precision["10"]!);
+    expect(r3.overall.mrr["10"]!).toBeGreaterThan(r2.overall.mrr["10"]!);
   });
 });
