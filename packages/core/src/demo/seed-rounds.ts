@@ -11,6 +11,7 @@ import {
   judgments,
   llmCalibrationItems,
   llmCalibrationRuns,
+  llmCascadeRoutings,
   llmConfigs,
   llmJobs,
   pairs,
@@ -33,11 +34,14 @@ import {
   DEMO_ROUND_1_ID,
   DEMO_ROUND_2_ID,
   DEMO_ROUND_3_ID,
+  DEMO_ROUND_4_ID,
+  DEMO_ROUND_5_ID,
 } from "./constants";
 import {
   DEMO_PRODUCTS,
   DEMO_QUERIES,
   DEMO_ROUND_PLANS,
+  DEMO_SLICE_CATEGORY,
   type DemoProduct,
   type DemoRankItem,
   type DemoRoundKey,
@@ -156,6 +160,7 @@ interface RoundWrites {
   judgments: (typeof judgments.$inferInsert)[];
   arbitrations: (typeof arbitrations.$inferInsert)[];
   labels: (typeof goldLabels.$inferInsert)[];
+  routings: (typeof llmCascadeRoutings.$inferInsert)[];
   jobs: (typeof llmJobs.$inferInsert)[];
   resamples: (typeof resampleRecords.$inferInsert)[];
   finalizedPairIds: string[];
@@ -169,6 +174,7 @@ function emptyWrites(): RoundWrites {
     judgments: [],
     arbitrations: [],
     labels: [],
+    routings: [],
     jobs: [],
     resamples: [],
     finalizedPairIds: [],
@@ -183,6 +189,7 @@ async function flushRoundWrites(db: Database, w: RoundWrites): Promise<void> {
     ...w.judgments.map((row) => (tx: DrizzleDb) => tx.insert(judgments).values(row)),
     ...w.arbitrations.map((row) => (tx: DrizzleDb) => tx.insert(arbitrations).values(row)),
     ...w.labels.map((row) => (tx: DrizzleDb) => tx.insert(goldLabels).values(row)),
+    ...w.routings.map((row) => (tx: DrizzleDb) => tx.insert(llmCascadeRoutings).values(row)),
     ...w.jobs.map((row) => (tx: DrizzleDb) => tx.insert(llmJobs).values(row)),
     ...w.resamples.map((row) => (tx: DrizzleDb) => tx.insert(resampleRecords).values(row)),
     ...w.finalizedPairIds.map((id) => (tx: DrizzleDb) =>
@@ -845,9 +852,249 @@ async function seedRound3(db: Database): Promise<void> {
     .where(eq(evalRounds.id, DEMO_ROUND_3_ID));
 }
 
+interface CascadeSpec {
+  id: string;
+  name: string;
+  createdAt: Date;
+  finalStatus: "done" | "arbitrating";
+  singleCount: number;
+  confidenceCount: number;
+  auditCount: number;
+  disagreeCount: number;
+  pendingDisagreements: number;
+}
+
+/** One cascade round: primary vote on every fresh pair, secondary vote on
+ *  escalated pairs, one routing row per fresh pair. Trigger counts and
+ *  single/escalate splits are explicit so routing reports and health cards
+ *  agree with the plan. */
+async function seedCascadeRound(db: Database, spec: CascadeSpec): Promise<void> {
+  const planKey = spec.id === DEMO_ROUND_4_ID ? "r4" : "r5";
+  await insertRound(
+    db,
+    spec.id,
+    spec.name,
+    { top_n: 10, judging: { mode: "llm_cascade", llm_config_ids: [] } },
+    spec.createdAt,
+    "demo-ss-es",
+  );
+  await persistRound(db, spec.id, planKey, 0);
+  await detectReuse(db, spec.id);
+
+  const freshPairs = await db
+    .select()
+    .from(pairs)
+    .where(and(eq(pairs.roundId, spec.id), eq(pairs.status, "pending")))
+    .orderBy(asc(pairs.queryId), asc(pairs.rank));
+  const fingerprints = await snapshotFingerprints(db, spec.id);
+  const grades = gradesForPlan(planKey);
+
+  const slicePairs = freshPairs.filter((pair) => pair.queryId === "demo-q-9");
+  const nonSlice = freshPairs.filter((pair) => pair.queryId !== "demo-q-9");
+  const confidencePairs = nonSlice.slice(0, spec.confidenceCount);
+  const auditPairs = nonSlice.slice(
+    spec.confidenceCount,
+    spec.confidenceCount + spec.auditCount,
+  );
+  const singlePairs = nonSlice.slice(spec.confidenceCount + spec.auditCount);
+
+  if (slicePairs.length !== 10) {
+    throw new Error(`cascade slice expected 10 fresh kids pairs, got ${slicePairs.length}`);
+  }
+  if (singlePairs.length !== spec.singleCount) {
+    throw new Error(`cascade expected ${spec.singleCount} singles, got ${singlePairs.length}`);
+  }
+
+  const triggerOf = new Map<string, "slice" | "confidence" | "audit">();
+  for (const pair of slicePairs) triggerOf.set(pair.id, "slice");
+  for (const pair of confidencePairs) triggerOf.set(pair.id, "confidence");
+  for (const pair of auditPairs) triggerOf.set(pair.id, "audit");
+
+  const w = emptyWrites();
+  let disagreementIndex = 0;
+  for (let p = 0; p < freshPairs.length; p++) {
+    const pair = freshPairs[p];
+    const grade = grades.get(`${pair.queryId}|${pair.productId}`);
+    if (grade === undefined) {
+      throw new Error(`no ${planKey} grade for ${pair.queryId}|${pair.productId}`);
+    }
+    const trigger = triggerOf.get(pair.id);
+    const escalated = trigger !== undefined;
+    const primaryConfidence =
+      trigger === "confidence" ? 0.55 + (p % 10) / 100 : 0.88 + (p % 10) / 100;
+    const primaryJobId = `${spec.id}-job-${p}`;
+
+    w.jobs.push({
+      id: primaryJobId,
+      roundId: spec.id,
+      pairId: pair.id,
+      llmConfigId: DEMO_LLM_CONFIG_ID,
+      status: "success",
+      attempts: 1,
+      promptVersion: 1,
+      model: LLM_MODEL,
+      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    });
+    w.judgments.push({
+      id: `${spec.id}-j-${p}-1`,
+      pairId: pair.id,
+      assignmentId: null,
+      source: "llm",
+      grade,
+      reason: LLM_REASONS[hashInt(`cascade|${spec.id}|${p}|primary`) % LLM_REASONS.length],
+      confidence: primaryConfidence,
+      judgeId: null,
+      llmConfigId: DEMO_LLM_CONFIG_ID,
+    });
+
+    if (!escalated) {
+      w.routings.push({
+        id: `${spec.id}-route-${p}`,
+        pairId: pair.id,
+        roundId: spec.id,
+        decision: "finalize_single",
+        triggers: "[]",
+        primaryConfidence,
+        secondaryJobId: null,
+        note: null,
+      });
+      w.labels.push({
+        id: `${spec.id}-label-${p}`,
+        projectId: DEMO_PROJECT_ID,
+        queryId: pair.queryId,
+        productId: pair.productId,
+        grade,
+        fingerprint: fingerprints.get(pair.snapshotId)!,
+        version: 1,
+        source: "llm",
+        active: 1,
+      });
+      w.finalizedPairIds.push(pair.id);
+      continue;
+    }
+
+    const disagree =
+      trigger === "confidence" && disagreementIndex < spec.disagreeCount;
+    if (disagree) disagreementIndex += 1;
+    const secondaryGrade = disagree ? differ(grade) : grade;
+    const secondaryJobId = `${spec.id}-job2-${p}`;
+
+    w.jobs.push({
+      id: secondaryJobId,
+      roundId: spec.id,
+      pairId: pair.id,
+      llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+      status: "success",
+      attempts: 1,
+      promptVersion: 1,
+      model: "demo-judge-pro",
+      promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    });
+    w.judgments.push({
+      id: `${spec.id}-j-${p}-2`,
+      pairId: pair.id,
+      assignmentId: null,
+      source: "llm",
+      grade: secondaryGrade,
+      reason: LLM_REASONS[hashInt(`cascade|${spec.id}|${p}|secondary`) % LLM_REASONS.length],
+      confidence: 0.9 + (p % 5) / 100,
+      judgeId: null,
+      llmConfigId: DEMO_LLM_CONFIG_PRO_ID,
+    });
+    w.routings.push({
+      id: `${spec.id}-route-${p}`,
+      pairId: pair.id,
+      roundId: spec.id,
+      decision: "escalate",
+      triggers: JSON.stringify([trigger]),
+      primaryConfidence,
+      secondaryJobId,
+      note: null,
+    });
+
+    if (!disagree) {
+      w.labels.push({
+        id: `${spec.id}-label-${p}`,
+        projectId: DEMO_PROJECT_ID,
+        queryId: pair.queryId,
+        productId: pair.productId,
+        grade,
+        fingerprint: fingerprints.get(pair.snapshotId)!,
+        version: 1,
+        source: "llm",
+        active: 1,
+      });
+      w.finalizedPairIds.push(pair.id);
+      continue;
+    }
+
+    const pending =
+      spec.pendingDisagreements > 0 &&
+      trigger === "confidence" &&
+      disagreementIndex > spec.disagreeCount - spec.pendingDisagreements;
+    if (pending) {
+      w.arbitrationPairIds.push(pair.id);
+    } else {
+      accumulateArbitration(
+        w,
+        pair,
+        fingerprints.get(pair.snapshotId)!,
+        [],
+        grade,
+        secondaryGrade,
+        grade,
+        `${spec.id}-arb-${p}`,
+      );
+    }
+  }
+  await flushRoundWrites(db, w);
+  await seedFetchJobs(db, spec.id);
+
+  const config = {
+    top_n: 10,
+    judging: {
+      mode: "llm_cascade",
+      llm_config_ids: [DEMO_LLM_CONFIG_ID, DEMO_LLM_CONFIG_PRO_ID],
+      routing: {
+        confidence_threshold: 0.8,
+        audit_ratio: 0.1,
+        confidence_trigger: true,
+        new_category_ratio: 0,
+        slice_categories: [DEMO_SLICE_CATEGORY],
+      },
+    },
+  };
+  await db
+    .update(evalRounds)
+    .set({ config: JSON.stringify(config), status: spec.finalStatus })
+    .where(eq(evalRounds.id, spec.id));
+}
+
 export async function seedDemoRounds(db: Database): Promise<void> {
   await seedRound1(db);
   await seedGoldenAndLlm(db);
   await seedRound2(db);
   await seedRound3(db);
+  await seedCascadeRound(db, {
+    id: DEMO_ROUND_4_ID,
+    name: "第 4 轮 · AI 级联",
+    createdAt: daysAgo(4),
+    finalStatus: "done",
+    singleCount: 49,
+    confidenceCount: 4,
+    auditCount: 7,
+    disagreeCount: 3,
+    pendingDisagreements: 0,
+  });
+  await seedCascadeRound(db, {
+    id: DEMO_ROUND_5_ID,
+    name: "第 5 轮 · AI 级联回归",
+    createdAt: daysAgo(2),
+    finalStatus: "arbitrating",
+    singleCount: 42,
+    confidenceCount: 2,
+    auditCount: 6,
+    disagreeCount: 1,
+    pendingDisagreements: 1,
+  });
 }

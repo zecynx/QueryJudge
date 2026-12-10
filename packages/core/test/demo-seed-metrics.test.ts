@@ -7,6 +7,8 @@ import {
   DEMO_ROUND_1_ID,
   DEMO_ROUND_2_ID,
   DEMO_ROUND_3_ID,
+  DEMO_ROUND_4_ID,
+  DEMO_ROUND_5_ID,
   DEMO_TENANT_ID,
 } from "../src/demo/constants";
 import { seedDemoData } from "../src/demo/seed";
@@ -80,5 +82,23 @@ describe("demo seed metrics", () => {
     expect(r3.overall.ndcg["10"]!).toBeGreaterThan(r2.overall.ndcg["10"]!);
     expect(r3.overall.precision["10"]!).toBeGreaterThan(r2.overall.precision["10"]!);
     expect(r3.overall.mrr["10"]!).toBeGreaterThan(r2.overall.mrr["10"]!);
+  });
+
+  it("computes R4 and R5 cascade metrics", async () => {
+    const r4 = await metrics(DEMO_ROUND_4_ID);
+    const r5 = await metrics(DEMO_ROUND_5_ID);
+    expect(r4.graded_pairs).toBe(100);
+    expect(r5.graded_pairs).toBe(99);
+    expect(Math.abs(r4.overall.ndcg["10"]! - 0.75)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r4.overall.precision["10"]! - 0.8294)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r4.overall.mrr["10"]! - 0.7394)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r5.overall.ndcg["10"]! - 0.803)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r5.overall.precision["10"]! - 0.8359)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r5.overall.mrr["10"]! - 0.75)).toBeLessThanOrEqual(0.002);
+    expect(r5.overall.ndcg["10"]!).toBeGreaterThan(r4.overall.ndcg["10"]!);
+    expect(r5.overall.precision["10"]!).toBeGreaterThan(r4.overall.precision["10"]!);
+    expect(r5.overall.mrr["10"]!).toBeGreaterThan(r4.overall.mrr["10"]!);
+    expect(r4.coverage.resample_overturns).toBe(0);
+    expect(r5.coverage.resample_overturns).toBe(0);
   });
 });
