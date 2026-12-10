@@ -1,138 +1,455 @@
 /**
- * Demo corpus: realistic Chinese e-commerce queries and products (fictional
- * brands). Queries span 4 categories; products carry the same category so a
- * query's recall list can be drawn from matching products.
+ * Demo fixture corpus for the headphone case study.
+ *
+ * The demo tells one story: the same ten headphone queries evaluated over
+ * six rounds. Rounds 1–5 are progressively cheaper judging modes; round 6
+ * is a draft recall refresh with a handful of invalidated pairs.
+ *
+ * Categories here are *product form* categories (head-mounted, TWS, wired,
+ * gaming, bone-conduction, kids, accessories). The query category in
+ * `DEMO_QUERIES` is the search taxonomy bucket used for metric rollups.
+ * The cascade slice rule matches the product snapshot category, which is
+ * why `DEMO_SLICE_CATEGORY` is "儿童耳机".
  */
+
 export interface DemoQuery {
+  id: string;
   text: string;
   category: string;
   queryType: string;
   frequency: number;
 }
 
+export type DemoProductCategory =
+  | "头戴式耳机"
+  | "真无线耳机"
+  | "有线耳机"
+  | "游戏耳机"
+  | "骨传导耳机"
+  | "儿童耳机"
+  | "耳机配件";
+
 export interface DemoProduct {
   productId: string;
   title: string;
-  category: string;
+  category: DemoProductCategory;
   price: string;
   attrs: Record<string, string>;
 }
 
+export type DemoGrade = 0 | 1 | 2 | 3;
+
+export interface DemoRankItem {
+  productId: string;
+  grade: DemoGrade;
+  snapshot?: { title?: string; price?: string; attrs?: Record<string, string> };
+}
+
+export interface DemoRoundPlan {
+  rankings: Record<string, DemoRankItem[]>;
+}
+
+export type DemoRoundKey = "r1" | "r2" | "r3" | "r4" | "r5" | "r6";
+
+export const DEMO_SLICE_CATEGORY = "儿童耳机" as const;
+
 export const DEMO_QUERIES: DemoQuery[] = [
-  // 数码
-  { text: "无线蓝牙耳机", category: "数码", queryType: "product_seek", frequency: 5200 },
-  { text: "头戴式降噪耳机", category: "数码", queryType: "product_seek", frequency: 3100 },
-  { text: "机械键盘 87键", category: "数码", queryType: "product_seek", frequency: 1800 },
-  { text: "轻量化游戏鼠标", category: "数码", queryType: "product_seek", frequency: 1400 },
-  { text: "移动电源 20000毫安", category: "数码", queryType: "product_seek", frequency: 2600 },
-  { text: "智能手表 心率监测", category: "数码", queryType: "product_seek", frequency: 2200 },
-  { text: "USB-C 扩展坞", category: "数码", queryType: "category_browse", frequency: 900 },
-  // 家电
-  { text: "空气炸锅 5升", category: "家电", queryType: "product_seek", frequency: 4100 },
-  { text: "扫地机器人 自动集尘", category: "家电", queryType: "product_seek", frequency: 3300 },
-  { text: "恒温电热水壶", category: "家电", queryType: "product_seek", frequency: 1700 },
-  { text: "加湿器 家用静音", category: "家电", queryType: "product_seek", frequency: 2400 },
-  { text: "IH电饭煲 4升", category: "家电", queryType: "product_seek", frequency: 1500 },
-  { text: "直流变频落地扇", category: "家电", queryType: "product_seek", frequency: 1200 },
-  { text: "紫外线除螨仪", category: "家电", queryType: "product_seek", frequency: 800 },
-  // 服饰
-  { text: "男士鹅绒羽绒服", category: "服饰", queryType: "product_seek", frequency: 3800 },
-  { text: "女士双面羊绒大衣", category: "服饰", queryType: "product_seek", frequency: 2900 },
-  { text: "缓震跑步鞋", category: "服饰", queryType: "product_seek", frequency: 3400 },
-  { text: "男士直筒牛仔裤", category: "服饰", queryType: "product_seek", frequency: 2100 },
-  { text: "加绒连帽卫衣", category: "服饰", queryType: "product_seek", frequency: 1900 },
-  { text: "纯羊毛围巾 女", category: "服饰", queryType: "product_seek", frequency: 1100 },
-  // 美妆
-  { text: "高保湿面霜 干皮", category: "美妆", queryType: "product_seek", frequency: 3600 },
-  { text: "视黄醇抗老精华", category: "美妆", queryType: "product_seek", frequency: 2800 },
-  { text: "哑光口红 正红色", category: "美妆", queryType: "product_seek", frequency: 2500 },
-  { text: "持妆遮瑕粉底液", category: "美妆", queryType: "product_seek", frequency: 2300 },
-  { text: "防晒霜 SPF50+", category: "美妆", queryType: "product_seek", frequency: 3900 },
-  { text: "玻尿酸补水面膜", category: "美妆", queryType: "product_seek", frequency: 2700 },
+  { id: "demo-q-1", text: "无线降噪耳机", category: "头戴耳机", queryType: "product_seek", frequency: 5200 },
+  { id: "demo-q-2", text: "入耳式降噪耳机", category: "真无线耳机", queryType: "product_seek", frequency: 4800 },
+  { id: "demo-q-3", text: "适合小耳道的无线耳机", category: "真无线耳机", queryType: "long_tail", frequency: 900 },
+  { id: "demo-q-4", text: "头戴式蓝牙耳机", category: "头戴耳机", queryType: "product_seek", frequency: 2600 },
+  { id: "demo-q-5", text: "运动防水蓝牙耳机", category: "真无线耳机", queryType: "product_seek", frequency: 2100 },
+  { id: "demo-q-6", text: "有线降噪耳机", category: "有线耳机", queryType: "product_seek", frequency: 1500 },
+  { id: "demo-q-7", text: "游戏耳机 低延迟", category: "游戏耳机", queryType: "product_seek", frequency: 1800 },
+  { id: "demo-q-8", text: "骨传导耳机 跑步", category: "骨传导耳机", queryType: "long_tail", frequency: 700 },
+  { id: "demo-q-9", text: "儿童耳机 护耳", category: "儿童耳机", queryType: "long_tail", frequency: 500 },
+  { id: "demo-q-10", text: "耳机替换耳罩", category: "耳机配件", queryType: "category_browse", frequency: 300 },
 ];
+
+const p = (
+  productId: string,
+  title: string,
+  category: DemoProductCategory,
+  price: string,
+  attrs: Record<string, string>,
+): DemoProduct => ({ productId, title, category, price, attrs });
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
-  // 数码
-  { productId: "P1001", title: "音珀 A3 真无线蓝牙耳机 主动降噪 蓝牙5.4", category: "数码", price: "199.00", attrs: { 品牌: "音珀", 型号: "A3", 颜色: "曜石黑" } },
-  { productId: "P1002", title: "音珀 H9 头戴式主动降噪耳机 40mm动圈", category: "数码", price: "399.00", attrs: { 品牌: "音珀", 型号: "H9", 佩戴方式: "头戴式" } },
-  { productId: "P1003", title: "键界 K87 三模机械键盘 Gasket结构 热插拔", category: "数码", price: "349.00", attrs: { 品牌: "键界", 型号: "K87", 轴体: "线性轴" } },
-  { productId: "P1004", title: "迅甲 V8 轻量化游戏鼠标 58g 无线三模", category: "数码", price: "129.00", attrs: { 品牌: "迅甲", 型号: "V8", 重量: "58g" } },
-  { productId: "P1005", title: "瓦特 20000mAh 移动电源 22.5W 双向快充", category: "数码", price: "139.00", attrs: { 品牌: "瓦特", 容量: "20000mAh", 快充: "22.5W" } },
-  { productId: "P1006", title: "智腕 S9 智能手表 血氧心率监测 14天续航", category: "数码", price: "599.00", attrs: { 品牌: "智腕", 型号: "S9", 续航: "14天" } },
-  { productId: "P1007", title: "联拓 USB-C 八合一扩展坞 4K60Hz 投屏", category: "数码", price: "89.00", attrs: { 品牌: "联拓", 接口: "8合1", 材质: "铝合金" } },
-  { productId: "P1008", title: "音珀 Air2 半入耳蓝牙耳机 通话降噪", category: "数码", price: "129.00", attrs: { 品牌: "音珀", 型号: "Air2", 颜色: "珍珠白" } },
-  { productId: "P1009", title: "键界 M98 客制化机械键盘 98配列 RGB", category: "数码", price: "499.00", attrs: { 品牌: "键界", 型号: "M98", 轴体: "段落轴" } },
-  { productId: "P1010", title: "迅甲 G502 有线电竞鼠标 16000DPI", category: "数码", price: "89.00", attrs: { 品牌: "迅甲", 型号: "G502", 连接: "有线" } },
-  { productId: "P1011", title: "瓦特 磁吸无线充电宝 10000mAh 15W", category: "数码", price: "99.00", attrs: { 品牌: "瓦特", 容量: "10000mAh", 充电: "磁吸无线" } },
-  { productId: "P1012", title: "智腕 B2 运动手环 50米防水 睡眠监测", category: "数码", price: "249.00", attrs: { 品牌: "智腕", 型号: "B2", 防水: "50米" } },
-  // 家电
-  { productId: "P2001", title: "厨语 AF-50 空气炸锅 5L 可视窗 免翻面", category: "家电", price: "269.00", attrs: { 品牌: "厨语", 容量: "5L", 操控: "触控" } },
-  { productId: "P2002", title: "净界 S10 扫地机器人 自动集尘 激光导航", category: "家电", price: "1599.00", attrs: { 品牌: "净界", 型号: "S10", 吸力: "5000Pa" } },
-  { productId: "P2003", title: "沐阳 恒温电热水壶 316不锈钢 1.5L", category: "家电", price: "129.00", attrs: { 品牌: "沐阳", 容量: "1.5L", 内胆: "316不锈钢" } },
-  { productId: "P2004", title: "润屋 静音加湿器 4L 上加水 母婴适用", category: "家电", price: "159.00", attrs: { 品牌: "润屋", 容量: "4L", 噪音: "26dB" } },
-  { productId: "P2005", title: "厨语 IH 电饭煲 4L 低糖模式 柴火饭", category: "家电", price: "499.00", attrs: { 品牌: "厨语", 容量: "4L", 加热: "IH电磁" } },
-  { productId: "P2006", title: "风临 直流变频落地扇 32档风速 静音", category: "家电", price: "299.00", attrs: { 品牌: "风临", 电机: "直流变频", 档位: "32档" } },
-  { productId: "P2007", title: "净界 紫外线除螨仪 热风除湿 大吸力", category: "家电", price: "199.00", attrs: { 品牌: "净界", 功能: "除螨杀菌", 功率: "500W" } },
-  { productId: "P2008", title: "厨语 AF-35 空气炸锅 3.5L 机械旋钮款", category: "家电", price: "179.00", attrs: { 品牌: "厨语", 容量: "3.5L", 操控: "机械旋钮" } },
-  { productId: "P2009", title: "净界 V8 无线吸尘器 23000Pa 除螨刷头", category: "家电", price: "899.00", attrs: { 品牌: "净界", 型号: "V8", 吸力: "23000Pa" } },
-  { productId: "P2010", title: "沐阳 即热式饮水机 3秒速热 多段控温", category: "家电", price: "399.00", attrs: { 品牌: "沐阳", 加热: "即热式", 控温: "多段" } },
-  { productId: "P2011", title: "润屋 无雾加湿器 冷蒸发 母婴适用 6L", category: "家电", price: "299.00", attrs: { 品牌: "润屋", 类型: "冷蒸发", 容量: "6L" } },
-  { productId: "P2012", title: "风临 塔式无叶风扇 遥控款 摇头广角", category: "家电", price: "459.00", attrs: { 品牌: "风临", 类型: "塔式无叶", 控制: "遥控" } },
-  // 服饰
-  { productId: "P3001", title: "北屿 男士鹅绒羽绒服 800蓬 三防面料", category: "服饰", price: "899.00", attrs: { 品牌: "北屿", 填充: "鹅绒800蓬", 面料: "三防" } },
-  { productId: "P3002", title: "织颜 女士双面羊绒大衣 中长款", category: "服饰", price: "1299.00", attrs: { 品牌: "织颜", 材质: "双面羊绒", 长度: "中长" } },
-  { productId: "P3003", title: "跃步 缓震跑步鞋 全掌气垫 透气网面", category: "服饰", price: "399.00", attrs: { 品牌: "跃步", 缓震: "全掌气垫", 鞋面: "透气网面" } },
-  { productId: "P3004", title: "蓝调 男士直筒牛仔裤 赤耳丹宁 复古", category: "服饰", price: "259.00", attrs: { 品牌: "蓝调", 版型: "直筒", 面料: "赤耳丹宁" } },
-  { productId: "P3005", title: "屿岛 加绒连帽卫衣 400g重磅 情侣款", category: "服饰", price: "189.00", attrs: { 品牌: "屿岛", 克重: "400g", 款式: "连帽" } },
-  { productId: "P3006", title: "织颜 纯羊毛围巾 190×35cm 礼盒装", category: "服饰", price: "159.00", attrs: { 品牌: "织颜", 材质: "纯羊毛", 尺寸: "190×35cm" } },
-  { productId: "P3007", title: "北屿 三合一冲锋衣 防风防水 可拆内胆", category: "服饰", price: "699.00", attrs: { 品牌: "北屿", 结构: "三合一", 防水: "10000mm" } },
-  { productId: "P3008", title: "跃步 竞速碳板跑鞋 马拉松PB款", category: "服饰", price: "899.00", attrs: { 品牌: "跃步", 碳板: "全掌碳板", 重量: "168g" } },
-  { productId: "P3009", title: "蓝调 高腰阔腿牛仔裤 女 垂感", category: "服饰", price: "219.00", attrs: { 品牌: "蓝调", 版型: "阔腿", 腰型: "高腰" } },
-  { productId: "P3010", title: "屿岛 摇粒绒外套 情侣款 双面穿", category: "服饰", price: "169.00", attrs: { 品牌: "屿岛", 材质: "摇粒绒", 特点: "双面穿" } },
-  { productId: "P3011", title: "织颜 羊绒混纺开衫 V领 通勤", category: "服饰", price: "459.00", attrs: { 品牌: "织颜", 材质: "羊绒混纺", 领型: "V领" } },
-  { productId: "P3012", title: "北屿 轻薄羽绒服 女款 90绒 可收纳", category: "服饰", price: "499.00", attrs: { 品牌: "北屿", 填充: "90白鸭绒", 特点: "可收纳" } },
-  // 美妆
-  { productId: "P4001", title: "肌研社 高保湿面霜 50g 神经酰胺屏障修护", category: "美妆", price: "169.00", attrs: { 品牌: "肌研社", 规格: "50g", 功效: "保湿修护" } },
-  { productId: "P4002", title: "时光肌 视黄醇抗老精华 30ml 淡纹紧致", category: "美妆", price: "329.00", attrs: { 品牌: "时光肌", 规格: "30ml", 成分: "视黄醇" } },
-  { productId: "P4003", title: "绯色 哑光口红 #01 正红色 持久不脱色", category: "美妆", price: "199.00", attrs: { 品牌: "绯色", 色号: "#01正红", 质地: "哑光" } },
-  { productId: "P4004", title: "无瑕 持妆遮瑕粉底液 30ml 油皮亲妈", category: "美妆", price: "259.00", attrs: { 品牌: "无瑕", 规格: "30ml", 妆效: "持妆哑光" } },
-  { productId: "P4005", title: "屿光 水感防晒霜 SPF50+ PA++++ 清爽", category: "美妆", price: "119.00", attrs: { 品牌: "屿光", 防晒指数: "SPF50+ PA++++", 质地: "水感" } },
-  { productId: "P4006", title: "肌研社 玻尿酸补水面膜 25ml×10片", category: "美妆", price: "99.00", attrs: { 品牌: "肌研社", 规格: "25ml×10片", 成分: "玻尿酸" } },
-  { productId: "P4007", title: "时光肌 玻色因修护面霜 50g 紧致淡纹", category: "美妆", price: "459.00", attrs: { 品牌: "时光肌", 规格: "50g", 成分: "玻色因" } },
-  { productId: "P4008", title: "绯色 丝绒唇釉 #03 豆沙色 雾面", category: "美妆", price: "179.00", attrs: { 品牌: "绯色", 色号: "#03豆沙", 质地: "丝绒雾面" } },
-  { productId: "P4009", title: "无瑕 养肤气垫粉底 含替换装 自然色", category: "美妆", price: "219.00", attrs: { 品牌: "无瑕", 规格: "15g+替换装", 色号: "自然色" } },
-  { productId: "P4010", title: "屿光 清爽控油防晒乳 SPF50+ 油皮适用", category: "美妆", price: "139.00", attrs: { 品牌: "屿光", 防晒指数: "SPF50+", 肤质: "油皮" } },
-  { productId: "P4011", title: "肌研社 烟酰胺提亮精华 30ml 均匀肤色", category: "美妆", price: "189.00", attrs: { 品牌: "肌研社", 规格: "30ml", 成分: "烟酰胺" } },
-  { productId: "P4012", title: "时光肌 多肽紧致眼霜 15g 淡化黑眼圈", category: "美妆", price: "269.00", attrs: { 品牌: "时光肌", 规格: "15g", 成分: "多肽" } },
+  // Head-mounted (16)
+  p("P-H01", "声屿 H1 头戴式主动降噪耳机 蓝牙5.4 40h续航", "头戴式耳机", "899.00", { 品牌: "声屿", 佩戴: "头戴式", 降噪: "主动", 续航: "40h" }),
+  p("P-H02", "静界 Q7 头戴式降噪耳机 自适应ANC", "头戴式耳机", "1299.00", { 品牌: "静界", 佩戴: "头戴式", 降噪: "自适应", 连接: "蓝牙" }),
+  p("P-H03", "云听 Max 头戴蓝牙耳机 空间音频", "头戴式耳机", "699.00", { 品牌: "云听", 佩戴: "头戴式", 连接: "蓝牙", 特色: "空间音频" }),
+  p("P-H04", "岚音 A5 头戴式无线耳机 轻量佩戴", "头戴式耳机", "499.00", { 品牌: "岚音", 佩戴: "头戴式", 连接: "蓝牙", 重量: "220g" }),
+  p("P-H05", "极昼 Studio 头戴降噪耳机 Hi-Res", "头戴式耳机", "1599.00", { 品牌: "极昼", 佩戴: "头戴式", 降噪: "主动", 认证: "Hi-Res" }),
+  p("P-H06", "声屿 H3 头戴式蓝牙耳机 60h续航", "头戴式耳机", "599.00", { 品牌: "声屿", 佩戴: "头戴式", 连接: "蓝牙", 续航: "60h" }),
+  p("P-H07", "静界 Q5 头戴式耳机 混合降噪", "头戴式耳机", "999.00", { 品牌: "静界", 佩戴: "头戴式", 降噪: "混合", 连接: "蓝牙" }),
+  p("P-H08", "云听 Air 头戴式无线耳机 40mm动圈", "头戴式耳机", "399.00", { 品牌: "云听", 佩戴: "头戴式", 连接: "蓝牙", 单元: "40mm" }),
+  p("P-H09", "岚音 B7 头戴蓝牙耳机 低延迟", "头戴式耳机", "459.00", { 品牌: "岚音", 佩戴: "头戴式", 连接: "蓝牙", 延迟: "60ms" }),
+  p("P-H10", "极昼 Lite 头戴式降噪耳机 学生款", "头戴式耳机", "299.00", { 品牌: "极昼", 佩戴: "头戴式", 降噪: "主动", 人群: "学生" }),
+  p("P-H11", "声屿 H5 头戴式ANC耳机 通话降噪", "头戴式耳机", "759.00", { 品牌: "声屿", 佩戴: "头戴式", 降噪: "主动", 通话: "降噪" }),
+  p("P-H12", "静界 Q9 头戴式旗舰降噪耳机 LDAC", "头戴式耳机", "1899.00", { 品牌: "静界", 佩戴: "头戴式", 降噪: "旗舰", 编码: "LDAC" }),
+  p("P-H13", "云听 Pro 头戴式蓝牙耳机 佩戴检测", "头戴式耳机", "899.00", { 品牌: "云听", 佩戴: "头戴式", 连接: "蓝牙", 功能: "佩戴检测" }),
+  p("P-H14", "岚音 C3 头戴式无线耳机 复古款", "头戴式耳机", "349.00", { 品牌: "岚音", 佩戴: "头戴式", 连接: "蓝牙", 风格: "复古" }),
+  p("P-H15", "极昼 Max 头戴式降噪耳机 空间音频", "头戴式耳机", "1299.00", { 品牌: "极昼", 佩戴: "头戴式", 降噪: "主动", 特色: "空间音频" }),
+  p("P-H16", "声屿 H7 头戴式耳机 有线无线双模", "头戴式耳机", "649.00", { 品牌: "声屿", 佩戴: "头戴式", 连接: "双模", 降噪: "主动" }),
+
+  // True wireless (15)
+  p("P-T01", "声屿 Buds 3 真无线降噪耳机 入耳式", "真无线耳机", "399.00", { 品牌: "声屿", 类型: "真无线", 降噪: "主动", 佩戴: "入耳" }),
+  p("P-T02", "微声 Air 真无线蓝牙耳机 半入耳", "真无线耳机", "199.00", { 品牌: "微声", 类型: "真无线", 佩戴: "半入耳", 连接: "蓝牙" }),
+  p("P-T03", "小黑豆 TWS 入耳式耳机 迷你小耳道", "真无线耳机", "159.00", { 品牌: "小黑豆", 类型: "真无线", 佩戴: "入耳", 特点: "小耳道" }),
+  p("P-T04", "聆动 X1 真无线降噪耳机 42dB", "真无线耳机", "499.00", { 品牌: "聆动", 类型: "真无线", 降噪: "42dB", 佩戴: "入耳" }),
+  p("P-T05", "声屿 Buds Pro 入耳式降噪耳机 LDAC", "真无线耳机", "699.00", { 品牌: "声屿", 类型: "真无线", 降噪: "主动", 编码: "LDAC" }),
+  p("P-T06", "微声 Sport 运动防水蓝牙耳机 IPX7", "真无线耳机", "299.00", { 品牌: "微声", 类型: "真无线", 防水: "IPX7", 场景: "运动" }),
+  p("P-T07", "小黑豆 Mini 小耳道无线耳机 超轻", "真无线耳机", "129.00", { 品牌: "小黑豆", 类型: "真无线", 特点: "小耳道", 重量: "3.8g" }),
+  p("P-T08", "聆动 X3 真无线耳机 双设备连接", "真无线耳机", "349.00", { 品牌: "聆动", 类型: "真无线", 连接: "双设备", 佩戴: "入耳" }),
+  p("P-T09", "声屿 Buds 4 入耳式降噪耳机 自适应", "真无线耳机", "599.00", { 品牌: "声屿", 类型: "真无线", 降噪: "自适应", 佩戴: "入耳" }),
+  p("P-T10", "微声 Air2 半入耳无线耳机 通话降噪", "真无线耳机", "249.00", { 品牌: "微声", 类型: "真无线", 佩戴: "半入耳", 通话: "降噪" }),
+  p("P-T11", "小黑豆 Pro 小耳道降噪耳机 舒适佩戴", "真无线耳机", "299.00", { 品牌: "小黑豆", 类型: "真无线", 降噪: "主动", 特点: "小耳道" }),
+  p("P-T12", "聆动 Sport 运动蓝牙耳机 耳挂式", "真无线耳机", "259.00", { 品牌: "聆动", 类型: "真无线", 佩戴: "耳挂", 场景: "运动" }),
+  p("P-T13", "声屿 Buds SE 真无线耳机 长续航", "真无线耳机", "199.00", { 品牌: "声屿", 类型: "真无线", 续航: "36h", 佩戴: "入耳" }),
+  p("P-T14", "微声 Fit 入耳式运动耳机 IPX5", "真无线耳机", "189.00", { 品牌: "微声", 类型: "真无线", 防水: "IPX5", 场景: "运动" }),
+  p("P-T15", "小黑豆 Air 小耳道半入耳耳机", "真无线耳机", "99.00", { 品牌: "小黑豆", 类型: "真无线", 佩戴: "半入耳", 特点: "小耳道" }),
+
+  // Wired (10)
+  p("P-W01", "声屿 W1 有线降噪耳机 3.5mm", "有线耳机", "299.00", { 品牌: "声屿", 类型: "有线", 降噪: "主动", 接口: "3.5mm" }),
+  p("P-W02", "静界 W3 有线主动降噪耳机 USB-C", "有线耳机", "399.00", { 品牌: "静界", 类型: "有线", 降噪: "主动", 接口: "USB-C" }),
+  p("P-W03", "云听 W5 有线HiFi耳机 可换线", "有线耳机", "259.00", { 品牌: "云听", 类型: "有线", 音质: "HiFi", 换线: "支持" }),
+  p("P-W04", "岚音 W2 有线入耳式耳机 动圈", "有线耳机", "129.00", { 品牌: "岚音", 类型: "有线", 佩戴: "入耳", 单元: "动圈" }),
+  p("P-W05", "极昼 W7 有线降噪耳机 麦克风", "有线耳机", "349.00", { 品牌: "极昼", 类型: "有线", 降噪: "主动", 麦克风: "有" }),
+  p("P-W06", "声屿 W2 有线耳机 3.5mm 通用", "有线耳机", "89.00", { 品牌: "声屿", 类型: "有线", 接口: "3.5mm", 定位: "入门" }),
+  p("P-W07", "静界 W6 有线HiFi耳机 镀银线", "有线耳机", "499.00", { 品牌: "静界", 类型: "有线", 音质: "HiFi", 线材: "镀银" }),
+  p("P-W08", "云听 W8 有线降噪耳机 通话版", "有线耳机", "329.00", { 品牌: "云听", 类型: "有线", 降噪: "主动", 通话: "支持" }),
+  p("P-W09", "岚音 W4 有线入耳式耳机 重低音", "有线耳机", "149.00", { 品牌: "岚音", 类型: "有线", 佩戴: "入耳", 调音: "重低音" }),
+  p("P-W10", "极昼 W9 有线监听耳机 封闭式", "有线耳机", "599.00", { 品牌: "极昼", 类型: "有线", 用途: "监听", 结构: "封闭式" }),
+
+  // Gaming (16)
+  p("P-G01", "迅竞 G1 游戏耳机 2.4G无线 低延迟", "游戏耳机", "399.00", { 品牌: "迅竞", 类型: "游戏", 连接: "2.4G", 延迟: "低" }),
+  p("P-G02", "迅竞 G3 电竞耳机 7.1声道 带麦", "游戏耳机", "299.00", { 品牌: "迅竞", 类型: "游戏", 声道: "7.1", 麦克风: "有" }),
+  p("P-G03", "雷鸣 X1 游戏耳机 无线三模 50mm", "游戏耳机", "499.00", { 品牌: "雷鸣", 类型: "游戏", 连接: "三模", 单元: "50mm" }),
+  p("P-G04", "迅竞 G5 电竞头戴耳机 RGB", "游戏耳机", "249.00", { 品牌: "迅竞", 类型: "游戏", 灯效: "RGB", 佩戴: "头戴" }),
+  p("P-G05", "雷鸣 X3 游戏耳机 低延迟 2.4G", "游戏耳机", "359.00", { 品牌: "雷鸣", 类型: "游戏", 连接: "2.4G", 延迟: "低" }),
+  p("P-G06", "迅竞 G7 电竞耳机 7.1环绕", "游戏耳机", "329.00", { 品牌: "迅竞", 类型: "游戏", 声道: "7.1", 佩戴: "头戴" }),
+  p("P-G07", "雷鸣 X5 游戏耳机 无线版", "游戏耳机", "459.00", { 品牌: "雷鸣", 类型: "游戏", 连接: "无线", 佩戴: "头戴" }),
+  p("P-G08", "迅竞 G9 游戏耳机 有线USB", "游戏耳机", "199.00", { 品牌: "迅竞", 类型: "游戏", 连接: "USB", 佩戴: "头戴" }),
+  p("P-G09", "雷鸣 X7 电竞耳机 降噪麦", "游戏耳机", "429.00", { 品牌: "雷鸣", 类型: "游戏", 麦克风: "降噪", 声道: "7.1" }),
+  p("P-G10", "迅竞 G11 游戏耳机 轻量 240g", "游戏耳机", "299.00", { 品牌: "迅竞", 类型: "游戏", 重量: "240g", 佩戴: "头戴" }),
+  p("P-G11", "雷鸣 X9 游戏耳机 2.4G/蓝牙双模", "游戏耳机", "399.00", { 品牌: "雷鸣", 类型: "游戏", 连接: "双模", 延迟: "低" }),
+  p("P-G12", "迅竞 G13 电竞耳机 7.1 虚拟环绕", "游戏耳机", "349.00", { 品牌: "迅竞", 类型: "游戏", 声道: "7.1", 佩戴: "头戴" }),
+  p("P-G13", "雷鸣 X11 游戏耳机 低延迟 30ms", "游戏耳机", "369.00", { 品牌: "雷鸣", 类型: "游戏", 延迟: "30ms", 连接: "2.4G" }),
+  p("P-G14", "迅竞 G15 游戏耳机 可拆卸麦", "游戏耳机", "279.00", { 品牌: "迅竞", 类型: "游戏", 麦克风: "可拆卸", 佩戴: "头戴" }),
+  p("P-G15", "雷鸣 X13 电竞耳机 无线充电", "游戏耳机", "599.00", { 品牌: "雷鸣", 类型: "游戏", 充电: "无线", 声道: "7.1" }),
+  p("P-G16", "迅竞 G17 游戏耳机 赛事版", "游戏耳机", "699.00", { 品牌: "迅竞", 类型: "游戏", 定位: "赛事", 延迟: "低" }),
+
+  // Bone conduction (8)
+  p("P-B01", "聆跑 B1 骨传导耳机 跑步防水 IPX8", "骨传导耳机", "599.00", { 品牌: "聆跑", 类型: "骨传导", 防水: "IPX8", 场景: "跑步" }),
+  p("P-B02", "聆跑 B3 骨传导蓝牙耳机 32G内存", "骨传导耳机", "799.00", { 品牌: "聆跑", 类型: "骨传导", 内存: "32G", 连接: "蓝牙" }),
+  p("P-B03", "微声 BC1 骨传导运动耳机 开放双耳", "骨传导耳机", "399.00", { 品牌: "微声", 类型: "骨传导", 佩戴: "开放", 场景: "运动" }),
+  p("P-B04", "聆跑 B5 骨传导耳机 骑行跑步", "骨传导耳机", "499.00", { 品牌: "聆跑", 类型: "骨传导", 场景: "骑行", 防水: "IPX6" }),
+  p("P-B05", "微声 BC3 骨传导耳机 IP67", "骨传导耳机", "299.00", { 品牌: "微声", 类型: "骨传导", 防水: "IP67", 连接: "蓝牙" }),
+  p("P-B06", "聆跑 B7 骨传导运动耳机 轻量", "骨传导耳机", "359.00", { 品牌: "聆跑", 类型: "骨传导", 重量: "28g", 场景: "运动" }),
+  p("P-B07", "微声 BC5 骨传导耳机 通话降噪", "骨传导耳机", "459.00", { 品牌: "微声", 类型: "骨传导", 通话: "降噪", 连接: "蓝牙" }),
+  p("P-B08", "聆跑 B9 骨传导耳机 游泳版", "骨传导耳机", "899.00", { 品牌: "聆跑", 类型: "骨传导", 防水: "IPX8", 场景: "游泳" }),
+
+  // Kids (27)
+  p("P-K01", "童声 K1 儿童耳机 护耳 85dB限音", "儿童耳机", "129.00", { 品牌: "童声", 类型: "儿童", 限音: "85dB", 佩戴: "头戴" }),
+  p("P-K02", "童声 K3 儿童头戴耳机 学习网课", "儿童耳机", "159.00", { 品牌: "童声", 类型: "儿童", 场景: "网课", 佩戴: "头戴" }),
+  p("P-K03", "小耳朵 K1 儿童耳机 音量限制", "儿童耳机", "99.00", { 品牌: "小耳朵", 类型: "儿童", 限音: "85dB", 定位: "入门" }),
+  p("P-K04", "童声 K5 儿童无线耳机 蓝牙", "儿童耳机", "199.00", { 品牌: "童声", 类型: "儿童", 连接: "蓝牙", 限音: "85dB" }),
+  p("P-K05", "小耳朵 K3 儿童护耳耳机 85dB", "儿童耳机", "139.00", { 品牌: "小耳朵", 类型: "儿童", 限音: "85dB", 佩戴: "头戴" }),
+  p("P-K06", "童声 K7 儿童耳机 卡通款", "儿童耳机", "119.00", { 品牌: "童声", 类型: "儿童", 风格: "卡通", 限音: "85dB" }),
+  p("P-K07", "小耳朵 K5 儿童头戴耳机 轻量", "儿童耳机", "149.00", { 品牌: "小耳朵", 类型: "儿童", 重量: "120g", 佩戴: "头戴" }),
+  p("P-K08", "童声 K9 儿童降噪耳机 护耳", "儿童耳机", "259.00", { 品牌: "童声", 类型: "儿童", 降噪: "主动", 限音: "85dB" }),
+  p("P-K09", "小耳朵 K7 儿童耳机 网课专用", "儿童耳机", "169.00", { 品牌: "小耳朵", 类型: "儿童", 场景: "网课", 限音: "85dB" }),
+  p("P-K10", "童声 K11 儿童蓝牙耳机 限音", "儿童耳机", "189.00", { 品牌: "童声", 类型: "儿童", 连接: "蓝牙", 限音: "85dB" }),
+  p("P-K11", "小耳朵 K9 儿童护耳耳机 可折叠", "儿童耳机", "129.00", { 品牌: "小耳朵", 类型: "儿童", 折叠: "支持", 限音: "85dB" }),
+  p("P-K12", "童声 K13 儿童耳机 有线版", "儿童耳机", "89.00", { 品牌: "童声", 类型: "儿童", 连接: "有线", 限音: "85dB" }),
+  p("P-K13", "小耳朵 K11 儿童耳机 头戴式", "儿童耳机", "109.00", { 品牌: "小耳朵", 类型: "儿童", 佩戴: "头戴", 限音: "85dB" }),
+  p("P-K14", "童声 K15 儿童耳机 学习款", "儿童耳机", "139.00", { 品牌: "童声", 类型: "儿童", 场景: "学习", 限音: "85dB" }),
+  p("P-K15", "小耳朵 K13 儿童护耳耳机 85dB", "儿童耳机", "119.00", { 品牌: "小耳朵", 类型: "儿童", 限音: "85dB", 佩戴: "头戴" }),
+  p("P-K16", "童声 K17 儿童无线耳机 护耳", "儿童耳机", "229.00", { 品牌: "童声", 类型: "儿童", 连接: "蓝牙", 限音: "85dB" }),
+  p("P-K17", "小耳朵 K15 儿童耳机 轻量 可调节", "儿童耳机", "99.00", { 品牌: "小耳朵", 类型: "儿童", 重量: "110g", 调节: "支持" }),
+  p("P-K18", "童声 K19 儿童降噪耳机 护耳版", "儿童耳机", "279.00", { 品牌: "童声", 类型: "儿童", 降噪: "主动", 限音: "85dB" }),
+  p("P-K19", "小耳朵 K17 儿童耳机 蓝牙5.3", "儿童耳机", "199.00", { 品牌: "小耳朵", 类型: "儿童", 连接: "蓝牙5.3", 限音: "85dB" }),
+  p("P-K20", "童声 K21 儿童头戴耳机 网课", "儿童耳机", "149.00", { 品牌: "童声", 类型: "儿童", 场景: "网课", 佩戴: "头戴" }),
+  p("P-K21", "小耳朵 K19 儿童护耳耳机 限音", "儿童耳机", "129.00", { 品牌: "小耳朵", 类型: "儿童", 限音: "85dB", 佩戴: "头戴" }),
+  p("P-K22", "童声 K23 儿童耳机 卡通护耳", "儿童耳机", "139.00", { 品牌: "童声", 类型: "儿童", 风格: "卡通", 限音: "85dB" }),
+  p("P-K23", "小耳朵 K21 儿童无线耳机 85dB", "儿童耳机", "179.00", { 品牌: "小耳朵", 类型: "儿童", 连接: "蓝牙", 限音: "85dB" }),
+  p("P-K24", "童声 K25 儿童耳机 可折叠", "儿童耳机", "109.00", { 品牌: "童声", 类型: "儿童", 折叠: "支持", 限音: "85dB" }),
+  p("P-K25", "小耳朵 K23 儿童护耳耳机 学习版", "儿童耳机", "159.00", { 品牌: "小耳朵", 类型: "儿童", 场景: "学习", 限音: "85dB" }),
+  p("P-K26", "童声 K27 儿童耳机 入耳式", "儿童耳机", "69.00", { 品牌: "童声", 类型: "儿童", 佩戴: "入耳", 限音: "85dB" }),
+  p("P-K27", "小耳朵 K25 儿童头戴耳机 护耳", "儿童耳机", "149.00", { 品牌: "小耳朵", 类型: "儿童", 佩戴: "头戴", 限音: "85dB" }),
+
+  // Accessories (8)
+  p("P-A01", "声屿 替换耳罩 蛋白质皮 通用", "耳机配件", "49.00", { 品牌: "声屿", 类型: "耳罩", 材质: "蛋白质皮", 适配: "通用" }),
+  p("P-A02", "静界 记忆棉耳罩 适配Q系列", "耳机配件", "69.00", { 品牌: "静界", 类型: "耳罩", 材质: "记忆棉", 适配: "Q系列" }),
+  p("P-A03", "云听 替换耳罩 网布透气", "耳机配件", "39.00", { 品牌: "云听", 类型: "耳罩", 材质: "网布", 特点: "透气" }),
+  p("P-A04", "岚音 耳罩套 冰感凝胶", "耳机配件", "59.00", { 品牌: "岚音", 类型: "耳罩", 材质: "凝胶", 特点: "冰感" }),
+  p("P-A05", "微声 硅胶耳塞套 小耳道", "耳机配件", "29.00", { 品牌: "微声", 类型: "耳塞套", 材质: "硅胶", 特点: "小耳道" }),
+  p("P-A06", "聆动 记忆棉耳塞套 降噪", "耳机配件", "35.00", { 品牌: "聆动", 类型: "耳塞套", 材质: "记忆棉", 特点: "降噪" }),
+  p("P-A07", "声屿 耳机收纳包 硬壳", "耳机配件", "45.00", { 品牌: "声屿", 类型: "收纳包", 材质: "硬壳", 适配: "头戴式" }),
+  p("P-A08", "迅竞 游戏耳机替换耳罩", "耳机配件", "55.00", { 品牌: "迅竞", 类型: "耳罩", 材质: "蛋白皮", 适配: "游戏耳机" }),
 ];
 
-/**
- * Cascade-round-only products. They never enter the shared category pools
- * used by rounds 1–3, so the two cascade rounds can draw fresh
- * (query, product) pairs without colliding with active gold labels.
- *
- * Per category: index 0 is the baseline-only product (round 4); indices 1–3
- * are regression-only products (round 5).
- */
-export const DEMO_CASCADE_PRODUCTS: DemoProduct[] = [
-  // 数码
-  { productId: "P1013", title: "音珀 Max 头戴式蓝牙耳机 空间音频 60小时续航", category: "数码", price: "699.00", attrs: { 品牌: "音珀", 型号: "Max", 续航: "60小时" } },
-  { productId: "P1014", title: "键界 K68 机械键盘 68键 三模热插拔", category: "数码", price: "299.00", attrs: { 品牌: "键界", 型号: "K68", 配列: "68键" } },
-  { productId: "P1015", title: "迅甲 M3 无线办公鼠标 静音 人体工学", category: "数码", price: "79.00", attrs: { 品牌: "迅甲", 型号: "M3", 特点: "静音" } },
-  { productId: "P1016", title: "智腕 GT 智能手表 户外运动 双频GPS", category: "数码", price: "899.00", attrs: { 品牌: "智腕", 型号: "GT", 定位: "双频GPS" } },
-  // 家电
-  { productId: "P2013", title: "厨语 AF-60 空气炸锅 6L 蒸汽嫩烤", category: "家电", price: "329.00", attrs: { 品牌: "厨语", 型号: "AF-60", 容量: "6L" } },
-  { productId: "P2014", title: "净界 X20 扫地机器人 自清洁基站 热风烘干", category: "家电", price: "2499.00", attrs: { 品牌: "净界", 型号: "X20", 基站: "自清洁" } },
-  { productId: "P2015", title: "沐阳 恒温电热水瓶 5L 除氯", category: "家电", price: "259.00", attrs: { 品牌: "沐阳", 容量: "5L", 功能: "除氯" } },
-  { productId: "P2016", title: "润屋 蒸发式加湿器 8L 智能恒湿", category: "家电", price: "399.00", attrs: { 品牌: "润屋", 容量: "8L", 类型: "蒸发式" } },
-  // 服饰
-  { productId: "P3013", title: "北屿 轻量鹅绒羽绒服 650蓬 可打包", category: "服饰", price: "699.00", attrs: { 品牌: "北屿", 填充: "鹅绒650蓬", 特点: "可打包" } },
-  { productId: "P3014", title: "织颜 双面呢大衣 羊毛混纺 短款", category: "服饰", price: "899.00", attrs: { 品牌: "织颜", 材质: "羊毛混纺", 长度: "短款" } },
-  { productId: "P3015", title: "跃步 缓震健步鞋 宽楦 透气", category: "服饰", price: "299.00", attrs: { 品牌: "跃步", 鞋型: "宽楦", 功能: "缓震" } },
-  { productId: "P3016", title: "蓝调 直筒牛仔裤 弹力 深蓝", category: "服饰", price: "229.00", attrs: { 品牌: "蓝调", 版型: "直筒", 颜色: "深蓝" } },
-  // 美妆
-  { productId: "P4013", title: "肌研社 神经酰胺面霜 80g 修护屏障", category: "美妆", price: "219.00", attrs: { 品牌: "肌研社", 规格: "80g", 成分: "神经酰胺" } },
-  { productId: "P4014", title: "时光肌 A醇精华 30ml 缓释配方", category: "美妆", price: "369.00", attrs: { 品牌: "时光肌", 规格: "30ml", 成分: "A醇" } },
-  { productId: "P4015", title: "绯色 丝绒口红 #05 枫叶红", category: "美妆", price: "189.00", attrs: { 品牌: "绯色", 色号: "#05", 质地: "丝绒" } },
-  { productId: "P4016", title: "屿光 轻透防晒乳 SPF50+ 50ml", category: "美妆", price: "129.00", attrs: { 品牌: "屿光", 防晒指数: "SPF50+", 规格: "50ml" } },
-];
+const PRODUCT_BY_ID = new Map(DEMO_PRODUCTS.map((product) => [product.productId, product]));
+
+/** Transitional compatibility export for the old seed-rounds implementation.
+ *  The six-round seed rewrite removes this in Task 3. */
+export const DEMO_CASCADE_PRODUCTS: DemoProduct[] = [];
+
+type FreshItem = readonly [string, DemoGrade];
+
+interface RoundSpec {
+  reuse: number;
+  fresh: readonly FreshItem[];
+  /** Exact reused product ids; defaults to the best-graded prior items. */
+  reuseIds?: readonly string[];
+  /** Exact 10-id rank order; defaults to grade descending. */
+  order?: readonly string[];
+}
+
+interface QueryPlanSpec {
+  r1: readonly FreshItem[];
+  r2: RoundSpec;
+  r3: RoundSpec;
+  r4: RoundSpec;
+  r5: RoundSpec;
+}
+
+const q1: QueryPlanSpec = {
+  r1: [
+    ["P-H01", 2], ["P-A01", 0], ["P-W01", 0], ["P-W02", 0], ["P-H02", 2],
+    ["P-H03", 2], ["P-H04", 2], ["P-H05", 3], ["P-T01", 3], ["P-T02", 3],
+  ],
+  r2: {
+    reuse: 7,
+    reuseIds: ["P-H05", "P-H01", "P-H02", "P-H03", "P-T01", "P-T02", "P-A01"],
+    fresh: [["P-T03", 1], ["P-W03", 3], ["P-A02", 2]],
+    order: ["P-H05", "P-H01", "P-T03", "P-A01", "P-W03", "P-T01", "P-T02", "P-H02", "P-H03", "P-A02"],
+  },
+  r3: { reuse: 8, fresh: [["P-H06", 3], ["P-W04", 0]] },
+  r4: { reuse: 3, fresh: [["P-H08", 3], ["P-H09", 2], ["P-H10", 2], ["P-H11", 1], ["P-T04", 2], ["P-T05", 3], ["P-A03", 0]] },
+  r5: { reuse: 4, fresh: [["P-H12", 3], ["P-H13", 2], ["P-H14", 2], ["P-H15", 1], ["P-T06", 3], ["P-W05", 0]] },
+};
+
+const q2: QueryPlanSpec = {
+  r1: [
+    ["P-T01", 2], ["P-A03", 0], ["P-A04", 0], ["P-T02", 2], ["P-T03", 2],
+    ["P-T04", 2], ["P-T05", 2], ["P-T06", 3], ["P-T07", 3], ["P-T08", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-T09", 3], ["P-T10", 2], ["P-A05", 0]] },
+  r3: { reuse: 8, fresh: [["P-T11", 3], ["P-A06", 2]] },
+  r4: { reuse: 3, fresh: [["P-T12", 3], ["P-T13", 2], ["P-T14", 2], ["P-T15", 2], ["P-A07", 1], ["P-A08", 1], ["P-H03", 0]] },
+  r5: { reuse: 4, fresh: [["P-H04", 2], ["P-H05", 0], ["P-H06", 0], ["P-W03", 0], ["P-W04", 0], ["P-A01", 0]] },
+};
+
+const q3: QueryPlanSpec = {
+  r1: [
+    ["P-A05", 0], ["P-T01", 2], ["P-A06", 0], ["P-A07", 0], ["P-A08", 0],
+    ["P-T02", 2], ["P-T03", 2], ["P-T04", 2], ["P-T05", 3], ["P-T06", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-T07", 3], ["P-T08", 2], ["P-A03", 1]] },
+  r3: { reuse: 8, fresh: [["P-T09", 3], ["P-T10", 2]] },
+  r4: { reuse: 3, fresh: [["P-T11", 3], ["P-T12", 2], ["P-T13", 2], ["P-T14", 2], ["P-A04", 1], ["P-B01", 2], ["P-H05", 0]] },
+  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B02", 2], ["P-H06", 0], ["P-W01", 0], ["P-W02", 0], ["P-A01", 0]] },
+};
+
+const q4: QueryPlanSpec = {
+  r1: [
+    ["P-G01", 0], ["P-W05", 0], ["P-H01", 2], ["P-G02", 0], ["P-H02", 2],
+    ["P-H03", 2], ["P-H04", 2], ["P-H05", 2], ["P-H06", 3], ["P-H07", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-H08", 3], ["P-H09", 2], ["P-G03", 2]] },
+  r3: { reuse: 8, fresh: [["P-H10", 3], ["P-G04", 2]] },
+  r4: { reuse: 3, fresh: [["P-H11", 3], ["P-H12", 2], ["P-H13", 2], ["P-H14", 2], ["P-G05", 2], ["P-G06", 2], ["P-W06", 1]] },
+  r5: { reuse: 4, fresh: [["P-H15", 3], ["P-H16", 2], ["P-G07", 2], ["P-G08", 2], ["P-W07", 0], ["P-A02", 0]] },
+};
+
+const q5: QueryPlanSpec = {
+  r1: [
+    ["P-A01", 0], ["P-A02", 0], ["P-T01", 2], ["P-T02", 2], ["P-T03", 2],
+    ["P-T04", 2], ["P-T05", 2], ["P-T06", 2], ["P-T07", 3], ["P-T08", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-T09", 3], ["P-B01", 2], ["P-A03", 0]] },
+  r3: { reuse: 8, fresh: [["P-T10", 3], ["P-B02", 2]] },
+  r4: { reuse: 3, fresh: [["P-T11", 3], ["P-T12", 2], ["P-T13", 2], ["P-T14", 2], ["P-B03", 2], ["P-B04", 2], ["P-B05", 2]] },
+  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B06", 2], ["P-B07", 2], ["P-B08", 0], ["P-A04", 0], ["P-A05", 0]] },
+};
+
+const q6: QueryPlanSpec = {
+  r1: [
+    ["P-H01", 0], ["P-H02", 0], ["P-W01", 2], ["P-H03", 0], ["P-H04", 0],
+    ["P-W02", 2], ["P-W03", 2], ["P-W04", 2], ["P-W05", 3], ["P-W06", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-H05", 3], ["P-W07", 2], ["P-A07", 0]] },
+  r3: { reuse: 8, fresh: [["P-H06", 3], ["P-W08", 2]] },
+  r4: { reuse: 3, fresh: [["P-H07", 3], ["P-H08", 2], ["P-H09", 2], ["P-H10", 2], ["P-W09", 2], ["P-W10", 2], ["P-A08", 1]] },
+  r5: { reuse: 4, fresh: [["P-H11", 3], ["P-H12", 2], ["P-H13", 2], ["P-H14", 2], ["P-A01", 0], ["P-G01", 1]] },
+};
+
+const q7: QueryPlanSpec = {
+  r1: [
+    ["P-A01", 0], ["P-H01", 0], ["P-H02", 0], ["P-G01", 2], ["P-G02", 2],
+    ["P-G03", 2], ["P-G04", 2], ["P-G05", 2], ["P-G06", 3], ["P-G07", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-G08", 3], ["P-G09", 2], ["P-H03", 2]] },
+  r3: { reuse: 8, fresh: [["P-G10", 3], ["P-G11", 2]] },
+  r4: { reuse: 3, fresh: [["P-G12", 3], ["P-G13", 2], ["P-G14", 2], ["P-G15", 2], ["P-H04", 2], ["P-H05", 2], ["P-A02", 1]] },
+  r5: { reuse: 4, fresh: [["P-G16", 3], ["P-H06", 2], ["P-H07", 2], ["P-A03", 0], ["P-W01", 0], ["P-T01", 0]] },
+};
+
+const q8: QueryPlanSpec = {
+  r1: [
+    ["P-H01", 0], ["P-B01", 2], ["P-H02", 0], ["P-B02", 2], ["P-B03", 2],
+    ["P-B04", 2], ["P-T01", 2], ["P-T02", 2], ["P-B05", 3], ["P-B06", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-B07", 3], ["P-B08", 2], ["P-T03", 2]] },
+  r3: { reuse: 8, fresh: [["P-T04", 3], ["P-T05", 2]] },
+  r4: { reuse: 5, fresh: [["P-T06", 2], ["P-T07", 2], ["P-T08", 1], ["P-A03", 0], ["P-A04", 0]] },
+  r5: { reuse: 6, fresh: [["P-T09", 2], ["P-T10", 1], ["P-A05", 0], ["P-A06", 0]] },
+};
+
+const q9: QueryPlanSpec = {
+  r1: [
+    ["P-A05", 0], ["P-A06", 0], ["P-H01", 0], ["P-K01", 2], ["P-K02", 2],
+    ["P-K03", 2], ["P-K04", 2], ["P-K05", 2], ["P-K06", 3], ["P-K07", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-A07", 0], ["P-A08", 0], ["P-H02", 0]] },
+  r3: { reuse: 8, fresh: [["P-H03", 0], ["P-H04", 0]] },
+  r4: {
+    reuse: 0,
+    fresh: [
+      ["P-K08", 3], ["P-K09", 3], ["P-K10", 2], ["P-K11", 2], ["P-K12", 2],
+      ["P-K13", 2], ["P-K14", 2], ["P-K15", 2], ["P-K16", 1], ["P-K17", 0],
+    ],
+  },
+  r5: {
+    reuse: 0,
+    fresh: [
+      ["P-K18", 3], ["P-K19", 3], ["P-K20", 2], ["P-K21", 2], ["P-K22", 2],
+      ["P-K23", 2], ["P-K24", 2], ["P-K25", 2], ["P-K26", 1], ["P-K27", 0],
+    ],
+  },
+};
+
+const q10: QueryPlanSpec = {
+  r1: [
+    ["P-A01", 2], ["P-H01", 0], ["P-W01", 0], ["P-T01", 0], ["P-H02", 0],
+    ["P-W02", 0], ["P-T02", 0], ["P-A02", 2], ["P-A03", 3], ["P-A04", 3],
+  ],
+  r2: { reuse: 7, fresh: [["P-A05", 3], ["P-H03", 2], ["P-W03", 2]] },
+  r3: { reuse: 8, fresh: [["P-A06", 3], ["P-H04", 2]] },
+  r4: { reuse: 4, fresh: [["P-A07", 2], ["P-A08", 2], ["P-H05", 1], ["P-H06", 1], ["P-W04", 0], ["P-T03", 0]] },
+  r5: { reuse: 6, fresh: [["P-H07", 1], ["P-W05", 0], ["P-T04", 0], ["P-G01", 0]] },
+};
+
+const QUERY_PLANS: Record<string, QueryPlanSpec> = {
+  "demo-q-1": q1,
+  "demo-q-2": q2,
+  "demo-q-3": q3,
+  "demo-q-4": q4,
+  "demo-q-5": q5,
+  "demo-q-6": q6,
+  "demo-q-7": q7,
+  "demo-q-8": q8,
+  "demo-q-9": q9,
+  "demo-q-10": q10,
+};
+
+function ranked(
+  items: Array<{ productId: string; grade: DemoGrade }>,
+  order?: readonly string[],
+): DemoRankItem[] {
+  if (order) {
+    const byId = new Map(items.map((item) => [item.productId, item]));
+    return order.map((productId) => {
+      const item = byId.get(productId);
+      if (!item) throw new Error(`fixture order references unknown product ${productId}`);
+      return item;
+    });
+  }
+  return [...items].sort((a, b) => b.grade - a.grade || a.productId.localeCompare(b.productId));
+}
+
+function buildQueryPlans(spec: QueryPlanSpec): Record<DemoRoundKey, DemoRankItem[]> {
+  const history = new Map<string, DemoGrade>();
+  const plans = {} as Record<DemoRoundKey, DemoRankItem[]>;
+
+  plans.r1 = spec.r1.map(([productId, grade]) => {
+    history.set(productId, grade);
+    return { productId, grade };
+  });
+
+  const addRound = (round: "r2" | "r3" | "r4" | "r5") => {
+    const step = spec[round];
+    const candidates =
+      round === "r5"
+        ? plans.r4.map((item) => item.productId)
+        : [...history.keys()];
+    const reusedIds =
+      step.reuseIds ??
+      candidates
+        .sort((a, b) => (history.get(b) ?? 0) - (history.get(a) ?? 0) || a.localeCompare(b))
+        .slice(0, step.reuse);
+    if (reusedIds.length !== step.reuse) {
+      throw new Error(`fixture ${round} expected ${step.reuse} reused products, got ${reusedIds.length}`);
+    }
+    const items = [
+      ...reusedIds.map((productId) => ({ productId, grade: history.get(productId)! })),
+      ...step.fresh.map(([productId, grade]) => ({ productId, grade })),
+    ];
+    for (const [productId, grade] of step.fresh) history.set(productId, grade);
+    plans[round] = ranked(items, step.order);
+  };
+
+  addRound("r2");
+  addRound("r3");
+  addRound("r4");
+  addRound("r5");
+
+  plans.r6 = plans.r5.map((item) => ({ ...item }));
+  return plans;
+}
+
+const ROUND_KEYS: DemoRoundKey[] = ["r1", "r2", "r3", "r4", "r5", "r6"];
+
+export const DEMO_ROUND_PLANS: Record<DemoRoundKey, DemoRoundPlan> = ROUND_KEYS.reduce(
+  (acc, round) => {
+    acc[round] = { rankings: {} };
+    return acc;
+  },
+  {} as Record<DemoRoundKey, DemoRoundPlan>,
+);
+
+for (const query of DEMO_QUERIES) {
+  const spec = QUERY_PLANS[query.id];
+  if (!spec) throw new Error(`missing fixture plan for ${query.id}`);
+  const plans = buildQueryPlans(spec);
+  for (const round of ROUND_KEYS) {
+    DEMO_ROUND_PLANS[round].rankings[query.id] = plans[round];
+  }
+}
+
+/** Five snapshot changes in R6: title/price shifts that invalidate the R5
+ * fingerprint. Every other R6 pair is a clean reuse candidate. */
+const R6_SNAPSHOTS: Record<string, Record<number, NonNullable<DemoRankItem["snapshot"]>>> = {
+  "demo-q-1": { 0: { title: "声屿 H1 头戴式主动降噪耳机 蓝牙5.4 40h（2026 新版）" } },
+  "demo-q-2": { 0: { price: "459.00" } },
+  "demo-q-4": { 0: { title: "极昼 Max 头戴式降噪耳机 空间音频（新包装）" } },
+  "demo-q-7": { 0: { price: "649.00" } },
+  "demo-q-10": { 0: { title: "微声 硅胶耳塞套 小耳道（3 对装）" } },
+};
+
+for (const [queryId, overrides] of Object.entries(R6_SNAPSHOTS)) {
+  const items = DEMO_ROUND_PLANS.r6.rankings[queryId];
+  if (!items) throw new Error(`missing R6 ranking for ${queryId}`);
+  for (const [index, snapshot] of Object.entries(overrides)) {
+    const item = items[Number(index)];
+    if (!item) throw new Error(`missing R6 item ${queryId}[${index}]`);
+    item.snapshot = snapshot;
+  }
+}
+
+/** Product form category lookup, used by the seed and invariant tests. */
+export function demoProductCategory(productId: string): DemoProductCategory | undefined {
+  return PRODUCT_BY_ID.get(productId)?.category;
+}
