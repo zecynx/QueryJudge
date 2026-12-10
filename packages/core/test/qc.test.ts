@@ -745,6 +745,7 @@ describe("GET /api/rounds/:id/qc — LLM and cascade extensions", () => {
 
     expect(body.llm).toEqual({
       pairs: 5,
+      agreed: 3,
       agreementRate: 0.6,
       kappa: expect.any(Number),
     });
@@ -808,6 +809,7 @@ describe("GET /api/rounds/:id/qc — LLM and cascade extensions", () => {
     expect(body.cascade).toEqual({ singleVote: 3, twoVote: 1 });
     expect(body.llm).toEqual({
       pairs: 1,
+      agreed: 1,
       agreementRate: 1,
       kappa: null,
     });
