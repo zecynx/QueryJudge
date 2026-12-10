@@ -98,7 +98,7 @@ describe("demo seed metrics", () => {
     expect(r5.overall.ndcg["10"]!).toBeGreaterThan(r4.overall.ndcg["10"]!);
     expect(r5.overall.precision["10"]!).toBeGreaterThan(r4.overall.precision["10"]!);
     expect(r5.overall.mrr["10"]!).toBeGreaterThan(r4.overall.mrr["10"]!);
-    expect(r4.coverage.resample_overturns).toBe(0);
+    expect(r4.coverage.resample_overturns).toBe(1);
     expect(r5.coverage.resample_overturns).toBe(0);
   });
 });

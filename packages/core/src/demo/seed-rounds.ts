@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Database, DrizzleDb } from "../db/database";
 import {
   arbitrations,
@@ -1070,6 +1070,246 @@ async function seedCascadeRound(db: Database, spec: CascadeSpec): Promise<void> 
     .where(eq(evalRounds.id, spec.id));
 }
 
+async function seedGoldenSet(
+  db: Database,
+  roundId: string,
+  taskIds: string[],
+): Promise<void> {
+  const tasks = await db
+    .select()
+    .from(goldenTasks)
+    .where(inArray(goldenTasks.id, taskIds))
+    .orderBy(asc(goldenTasks.id));
+  await batchInChunks(db, () =>
+    tasks.flatMap((task, index) => {
+      const userId =
+        index % 4 === 0
+          ? DEMO_RATER_USER_ID
+          : DEMO_RATER_IDS[index % DEMO_RATER_IDS.length];
+      const assignmentId = `${roundId}-golden-a-${index + 1}`;
+      return [
+        (tx: DrizzleDb) =>
+          tx.insert(assignments).values({
+            id: assignmentId,
+            pairId: null,
+            userId,
+            kind: "golden",
+            seq: 1,
+            status: "submitted",
+            submittedAt: new Date(),
+            goldenTaskId: task.id,
+            roundId,
+          }),
+        (tx: DrizzleDb) =>
+          tx.insert(goldenResults).values({
+            id: `${roundId}-golden-res-${index + 1}`,
+            goldenTaskId: task.id,
+            userId,
+            assignmentId,
+            grade: task.grade,
+            correct: 1,
+            reason: null,
+            context: "in_task",
+            createdAt: new Date(),
+          }),
+        (tx: DrizzleDb) =>
+          tx
+            .update(goldenTasks)
+            .set({ useCount: sql`${goldenTasks.useCount} + 1` })
+            .where(eq(goldenTasks.id, task.id)),
+      ];
+    }),
+  );
+}
+
+/** Resample audit evidence: R4 has 3 submitted audits including one
+ *  overturned pair that is re-arbitrated to a v2 label; R5 has 2 upheld
+ *  audits and 4 claimable assignments for the demo rater. Also seeds the
+ *  in-task golden probes for R2/R4/R5 (R1 probes come from seedGoldenAndLlm). */
+async function seedQualityEvidence(db: Database): Promise<void> {
+  const activeLabel = and(
+    eq(goldLabels.queryId, pairs.queryId),
+    eq(goldLabels.productId, pairs.productId),
+    eq(goldLabels.active, 1),
+  );
+  const r4Candidates = await db
+    .select({ pair: pairs, label: goldLabels })
+    .from(pairs)
+    .innerJoin(goldLabels, activeLabel)
+    .innerJoin(llmCascadeRoutings, eq(llmCascadeRoutings.pairId, pairs.id))
+    .where(
+      and(
+        eq(pairs.roundId, DEMO_ROUND_4_ID),
+        eq(pairs.status, "finalized"),
+        eq(pairs.reuseFlag, 0),
+        eq(llmCascadeRoutings.decision, "finalize_single"),
+      ),
+    )
+    .orderBy(asc(pairs.queryId), asc(pairs.rank))
+    .limit(3);
+
+  const r5Candidates = await db
+    .select({ pair: pairs, label: goldLabels })
+    .from(pairs)
+    .innerJoin(goldLabels, activeLabel)
+    .innerJoin(llmCascadeRoutings, eq(llmCascadeRoutings.pairId, pairs.id))
+    .where(
+      and(
+        eq(pairs.roundId, DEMO_ROUND_5_ID),
+        eq(pairs.status, "finalized"),
+        eq(pairs.reuseFlag, 0),
+        eq(llmCascadeRoutings.decision, "finalize_single"),
+      ),
+    )
+    .orderBy(asc(pairs.queryId), asc(pairs.rank))
+    .limit(6);
+
+  const statements: StatementBuilder[] = [];
+
+  r4Candidates.forEach(({ pair, label }, index) => {
+    const overturn = index === 0;
+    const regrade = overturn ? differ(label.grade) : label.grade;
+    const assignmentId = `demo-r4-resample-a-${index}`;
+    const userId = DEMO_RATER_IDS[index % DEMO_RATER_IDS.length];
+    statements.push(
+      (tx: DrizzleDb) =>
+        tx.insert(assignments).values({
+          id: assignmentId,
+          pairId: pair.id,
+          userId,
+          kind: "resample",
+          seq: 1,
+          status: "submitted",
+          submittedAt: new Date(),
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(judgments).values({
+          id: `demo-r4-resample-j-${index}`,
+          pairId: pair.id,
+          assignmentId,
+          source: "resample",
+          grade: regrade,
+          reason: reasonFor(regrade),
+          judgeId: userId,
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(resampleRecords).values({
+          id: `demo-r4-resample-rec-${index}`,
+          roundId: DEMO_ROUND_4_ID,
+          pairId: pair.id,
+          originalGrade: label.grade,
+          regrade,
+          overturned: overturn ? 1 : 0,
+        }),
+    );
+    if (!overturn) return;
+
+    const v2Id = `demo-r4-resample-label-v2-${index}`;
+    statements.push(
+      (tx: DrizzleDb) =>
+        tx
+          .update(goldLabels)
+          .set({ active: 0, supersededBy: v2Id, updatedAt: new Date() })
+          .where(eq(goldLabels.id, label.id)),
+      (tx: DrizzleDb) =>
+        tx.insert(goldLabels).values({
+          id: v2Id,
+          projectId: DEMO_PROJECT_ID,
+          queryId: pair.queryId,
+          productId: pair.productId,
+          grade: regrade,
+          fingerprint: label.fingerprint,
+          version: 2,
+          source: "arbitration",
+          active: 1,
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(arbitrations).values({
+          id: `demo-r4-resample-arb-${index}`,
+          pairId: pair.id,
+          arbitratorId: DEMO_ARBITRATOR_ID,
+          grade: regrade,
+          reason: "审计重评翻案后复核商品详情并裁定",
+          overruledAssignmentIds: "[]",
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(judgments).values({
+          id: `demo-r4-resample-arb-j-${index}`,
+          pairId: pair.id,
+          assignmentId: null,
+          source: "arbitration",
+          grade: regrade,
+          reason: "审计重评翻案后复核商品详情并裁定",
+          judgeId: DEMO_ARBITRATOR_ID,
+        }),
+    );
+  });
+
+  r5Candidates.slice(0, 2).forEach(({ pair, label }, index) => {
+    const assignmentId = `demo-r5-resample-a-${index}`;
+    const userId = DEMO_RATER_IDS[index % DEMO_RATER_IDS.length];
+    statements.push(
+      (tx: DrizzleDb) =>
+        tx.insert(assignments).values({
+          id: assignmentId,
+          pairId: pair.id,
+          userId,
+          kind: "resample",
+          seq: 1,
+          status: "submitted",
+          submittedAt: new Date(),
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(judgments).values({
+          id: `demo-r5-resample-j-${index}`,
+          pairId: pair.id,
+          assignmentId,
+          source: "resample",
+          grade: label.grade,
+          reason: reasonFor(label.grade),
+          judgeId: userId,
+        }),
+      (tx: DrizzleDb) =>
+        tx.insert(resampleRecords).values({
+          id: `demo-r5-resample-rec-${index}`,
+          roundId: DEMO_ROUND_5_ID,
+          pairId: pair.id,
+          originalGrade: label.grade,
+          regrade: label.grade,
+          overturned: 0,
+        }),
+    );
+  });
+
+  r5Candidates.slice(2).forEach(({ pair }, index) => {
+    statements.push((tx: DrizzleDb) =>
+      tx.insert(assignments).values({
+        id: `demo-r5-audit-a-${index}`,
+        pairId: pair.id,
+        userId: DEMO_RATER_USER_ID,
+        kind: "resample",
+        seq: 1,
+        status: "assigned",
+      }),
+    );
+  });
+
+  await batchInChunks(db, () => statements);
+
+  await seedGoldenSet(db, DEMO_ROUND_2_ID, [
+    "demo-gt-11", "demo-gt-12", "demo-gt-13", "demo-gt-14",
+    "demo-gt-15", "demo-gt-16", "demo-gt-17", "demo-gt-18",
+  ]);
+  await seedGoldenSet(db, DEMO_ROUND_4_ID, [
+    "demo-gt-1", "demo-gt-2", "demo-gt-3",
+    "demo-gt-4", "demo-gt-5", "demo-gt-6",
+  ]);
+  await seedGoldenSet(db, DEMO_ROUND_5_ID, [
+    "demo-gt-7", "demo-gt-8", "demo-gt-9",
+    "demo-gt-10", "demo-gt-11", "demo-gt-12",
+  ]);
+}
+
 export async function seedDemoRounds(db: Database): Promise<void> {
   await seedRound1(db);
   await seedGoldenAndLlm(db);
@@ -1097,4 +1337,5 @@ export async function seedDemoRounds(db: Database): Promise<void> {
     disagreeCount: 1,
     pendingDisagreements: 1,
   });
+  await seedQualityEvidence(db);
 }
