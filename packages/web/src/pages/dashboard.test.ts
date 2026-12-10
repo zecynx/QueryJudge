@@ -23,7 +23,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: routerMocks.push, replace: vi.fn() }),
 }));
 
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import { i18n } from "../i18n";
 import { useAuthStore } from "../stores/auth";
 import DashboardPage from "./DashboardPage.vue";
@@ -59,8 +59,17 @@ const ROUNDS = [
 
 const HEALTH = {
   agreement: { rate: 0.75, agreed: 3, judged: 4 },
+  llm: { pairs: 5, agreed: 4, agreementRate: 0.8, kappa: 0.7 },
   golden: { accuracy: 0.5, correct: 1, served: 2 },
-  routing: { total: 10, escalated: 4, rate: 0.4, token_savings: 0.4 },
+  routing: {
+    total: 10,
+    escalated: 4,
+    rate: 0.4,
+    token_savings: 0.4,
+    two_vote: 18,
+    second_vote_agreed: 17,
+    second_vote_agreement_rate: 17 / 18,
+  },
 };
 
 const DASHBOARD = {
@@ -95,6 +104,7 @@ const QC = {
   kappa: 0.62,
   kappaThresholdBreached: false,
   golden: { served: 4, correct: 3, accuracy: 0.75 },
+  llm: { pairs: 18, agreed: 17, agreementRate: 17 / 18, kappa: 0.81 },
   suspendedRaters: [],
   alerts: [],
   llmBreakerEvents: [],
@@ -150,6 +160,44 @@ function mockApi(options: { metricsFails?: boolean; tokenSavings?: number | null
   });
 }
 
+function mockApiForFocus(
+  mode: "human" | "human_llm" | "llm_panel",
+  health: typeof HEALTH,
+  qc: typeof QC = QC,
+): void {
+  const round = {
+    id: "rf",
+    name: "焦点轮次",
+    status: mode === "human_llm" ? "rating" : "done",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    pairCounts: { finalized: 10 },
+    judging: { mode, llm_config_ids: [] },
+  };
+  apiMock.mockImplementation((path: string) => {
+    if (path === "/api/projects/p1/dashboard") {
+      return Promise.resolve({
+        rounds: [round],
+        focus_round_id: "rf",
+        health,
+        llm_configs: [],
+      });
+    }
+    if (path === "/api/projects/p1/rounds") {
+      return Promise.resolve({ rounds: [round] });
+    }
+    if (path === "/api/rounds/rf/metrics") {
+      return Promise.resolve({ ...METRICS, round_id: "rf", status: round.status });
+    }
+    if (path === "/api/rounds/rf/qc") {
+      return Promise.resolve(qc);
+    }
+    if (path === "/api/rounds/rf/routing-report") {
+      return Promise.reject(new ApiError(404, "not_cascade_round"));
+    }
+    return Promise.reject(new Error(`unexpected api call: ${path}`));
+  });
+}
+
 function metricTile(label: string, root: ParentNode = document): HTMLElement | undefined {
   return [...root.querySelectorAll<HTMLElement>(".metric-tile")].find(
     (tile) => tile.querySelector(".metric-tile__label")?.textContent?.trim() === label,
@@ -198,7 +246,8 @@ describe("dashboard page", () => {
     expect(document.body.textContent).toContain("新建评测轮次");
     expect(document.body.textContent).toContain("深入分析");
 
-    expect(metricTile("双评一致率")?.textContent).toContain("75.0%");
+    expect(metricTile("第二票一致率")?.textContent).toContain("94.4%");
+    expect(metricTile("第二票一致率")?.textContent).toContain("双票 17 / 18 对一致");
     expect(metricTile("黄金题准确率")?.textContent).toContain("50.0%");
     expect(metricTile("升级率")?.textContent).toContain("40.0%");
     expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
@@ -232,6 +281,69 @@ describe("dashboard page", () => {
     expect(document.querySelector(".dashboard-draft-card")).toBeNull();
   });
 
+  it("uses human agreement for a human focus", async () => {
+    mockApiForFocus(
+      "human",
+      {
+        agreement: { rate: 0.75, agreed: 3, judged: 4 },
+        llm: null,
+        golden: { accuracy: 0.5, correct: 1, served: 2 },
+        routing: null,
+      },
+      { ...QC, llm: null },
+    );
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("人工双评一致率"));
+    expect(metricTile("人工双评一致率")?.textContent).toContain("75.0%");
+    findButton("深入分析")!.click();
+    await vi.waitFor(() =>
+      expect(metricTile("人工双评 Kappa")).toBeDefined(),
+    );
+    expect(metricTile("人工双评 Kappa")?.textContent).toContain("0.62");
+  });
+
+  it("uses AI double agreement for a panel focus", async () => {
+    mockApiForFocus(
+      "llm_panel",
+      {
+        agreement: { rate: null, agreed: 0, judged: 0 },
+        llm: { pairs: 20, agreed: 16, agreementRate: 0.8, kappa: 0.7 },
+        golden: { accuracy: 0.5, correct: 1, served: 2 },
+        routing: null,
+      },
+      {
+        ...QC,
+        totalJudged: 0,
+        agreed: 0,
+        agreementRate: null,
+        kappa: null,
+        llm: { pairs: 20, agreed: 16, agreementRate: 0.8, kappa: 0.7 },
+      },
+    );
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 双评一致率"));
+    expect(metricTile("AI 双评一致率")?.textContent).toContain("80.0%");
+    findButton("深入分析")!.click();
+    await vi.waitFor(() => expect(metricTile("AI 双评 Kappa")).toBeDefined());
+    expect(metricTile("AI 双评 Kappa")?.textContent).toContain("0.70");
+  });
+
+  it("shows sample-insufficient for a human+AI focus without human double votes", async () => {
+    mockApiForFocus(
+      "human_llm",
+      {
+        agreement: { rate: null, agreed: 0, judged: 0 },
+        llm: null,
+        golden: { accuracy: 0.5, correct: 1, served: 2 },
+        routing: null,
+      },
+      { ...QC, totalJudged: 0, agreed: 0, agreementRate: null, kappa: null, llm: null },
+    );
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("人工双评一致率"));
+    expect(metricTile("人工双评一致率")?.textContent).toContain("样本不足");
+  });
+
   it("loads the detailed reports only when the manager expands the advanced area", async () => {
     mockApi();
     await mountDashboard(["project_manager"]);
@@ -246,6 +358,9 @@ describe("dashboard page", () => {
     expect(document.body.textContent).toContain("质量信号");
     expect(document.body.textContent).toContain("路由信号");
     expect(document.body.textContent).toContain("AI 评分员");
+    const advanced = document.querySelector("#dashboard-advanced")!;
+    expect(metricTile("第二票一致率", advanced)?.textContent).toContain("94.4%");
+    expect(metricTile("第二票 Kappa", advanced)?.textContent).toContain("0.81");
     expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
   });
 

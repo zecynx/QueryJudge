@@ -47,6 +47,12 @@ interface QcReport {
   kappa: number | null;
   kappaThresholdBreached: boolean;
   golden: { served: number; correct: number; accuracy: number | null };
+  llm: {
+    pairs: number;
+    agreed: number;
+    agreementRate: number | null;
+    kappa: number | null;
+  } | null;
   suspendedRaters: Array<{ user_id: string; name: string; reason: string | null }>;
   alerts: Array<{ user_id: string; reason: string; at: string | null }>;
   llmBreakerEvents: Array<{ id: string; action: "alert" | "suspend" }>;
@@ -73,12 +79,21 @@ interface LlmConfigSummary {
 
 interface DashboardHealth {
   agreement: { rate: number | null; agreed: number; judged: number };
+  llm: {
+    pairs: number;
+    agreed: number;
+    agreementRate: number | null;
+    kappa: number | null;
+  } | null;
   golden: { accuracy: number | null; correct: number; served: number };
   routing: {
     total: number;
     escalated: number;
     rate: number | null;
     token_savings: number | null;
+    two_vote: number;
+    second_vote_agreed: number;
+    second_vote_agreement_rate: number | null;
   } | null;
 }
 
@@ -267,8 +282,22 @@ const routingStages = computed<FunnelStage[]>(() => {
   ];
 });
 
+const qcAgreementLabel = computed(() => {
+  if (focusMode.value === "llm_cascade") {
+    return t("page.dashboard.quality.secondVoteAgreement");
+  }
+  if (focusMode.value === "llm_panel") {
+    return t("page.dashboard.quality.agreementLlm");
+  }
+  return t("page.dashboard.quality.agreementHuman");
+});
+
 const qcAgreementValue = computed(() => {
   const report = qcReport.value;
+  if (isLlmAgreementMode.value) {
+    const rate = report?.llm?.agreementRate;
+    return rate == null ? t("page.dashboard.quality.insufficient") : formatPercent(rate);
+  }
   if (!report || report.agreementRate === null) {
     return t("page.dashboard.quality.insufficient");
   }
@@ -277,23 +306,47 @@ const qcAgreementValue = computed(() => {
 
 const qcAgreementHint = computed(() => {
   const report = qcReport.value;
+  if (isLlmAgreementMode.value) {
+    const llm = report?.llm;
+    if (!llm || llm.agreementRate === null) return "";
+    return t(
+      focusMode.value === "llm_cascade"
+        ? "page.dashboard.quality.secondVoteHint"
+        : "page.dashboard.quality.agreementLlmHint",
+      { agreed: llm.agreed, total: llm.pairs },
+    );
+  }
   if (!report || report.agreementRate === null) return "";
-  return t("page.dashboard.quality.agreementHint", {
+  return t("page.dashboard.quality.agreementHumanHint", {
     agreed: report.agreed,
     total: report.totalJudged,
   });
 });
 
+const qcKappaLabel = computed(() => {
+  if (focusMode.value === "llm_cascade") {
+    return t("page.dashboard.quality.secondVoteKappa");
+  }
+  if (focusMode.value === "llm_panel") {
+    return t("page.dashboard.quality.kappaLlm");
+  }
+  return t("page.dashboard.quality.kappaHuman");
+});
+
 const qcKappaValue = computed(() => {
   const report = qcReport.value;
-  if (!report || report.kappa === null) {
-    return t("page.dashboard.quality.insufficient");
-  }
-  return report.kappa.toFixed(2);
+  const kappa = isLlmAgreementMode.value ? report?.llm?.kappa : report?.kappa;
+  if (kappa == null) return t("page.dashboard.quality.insufficient");
+  return kappa.toFixed(2);
 });
 
 const qcKappaHint = computed(() => {
   const report = qcReport.value;
+  if (isLlmAgreementMode.value) {
+    const llm = report?.llm;
+    if (!llm || llm.kappa === null) return "";
+    return t("page.dashboard.quality.kappaLlmHint", { pairs: llm.pairs });
+  }
   if (!report || report.kappa === null) return "";
   return t(
     report.kappaThresholdBreached
@@ -303,7 +356,9 @@ const qcKappaHint = computed(() => {
 });
 
 const qcKappaTone = computed<"default" | "warning">(() =>
-  qcReport.value?.kappaThresholdBreached ? "warning" : "default",
+  !isLlmAgreementMode.value && qcReport.value?.kappaThresholdBreached
+    ? "warning"
+    : "default",
 );
 
 const qcGoldenValue = computed(() => {
@@ -349,15 +404,55 @@ const resampleHint = computed(() => {
   return t("page.dashboard.quality.resampleHint", { count: resampleOverturns.value });
 });
 
-const healthAgreementValue = computed(() =>
-  dashboardHealth.value?.agreement.rate == null
-    ? t("page.dashboard.quality.insufficient")
-    : formatPercent(dashboardHealth.value.agreement.rate),
+const focusMode = computed(() => focusRound.value?.judging?.mode ?? null);
+const isLlmAgreementMode = computed(
+  () => focusMode.value === "llm_cascade" || focusMode.value === "llm_panel",
 );
+
+const healthAgreementLabel = computed(() => {
+  if (focusMode.value === "llm_cascade") {
+    return t("page.dashboard.quality.secondVoteAgreement");
+  }
+  if (focusMode.value === "llm_panel") {
+    return t("page.dashboard.quality.agreementLlm");
+  }
+  return t("page.dashboard.quality.agreementHuman");
+});
+
+const healthAgreementValue = computed(() => {
+  let rate: number | null | undefined;
+  if (focusMode.value === "llm_cascade") {
+    rate = dashboardHealth.value?.routing?.second_vote_agreement_rate;
+  } else if (focusMode.value === "llm_panel") {
+    rate = dashboardHealth.value?.llm?.agreementRate;
+  } else {
+    rate = dashboardHealth.value?.agreement.rate;
+  }
+  return rate == null
+    ? t("page.dashboard.quality.insufficient")
+    : formatPercent(rate);
+});
+
 const healthAgreementHint = computed(() => {
+  if (focusMode.value === "llm_cascade") {
+    const routing = dashboardHealth.value?.routing;
+    if (!routing || routing.two_vote === 0) return "";
+    return t("page.dashboard.quality.secondVoteHint", {
+      agreed: routing.second_vote_agreed,
+      total: routing.two_vote,
+    });
+  }
+  if (focusMode.value === "llm_panel") {
+    const llm = dashboardHealth.value?.llm;
+    if (!llm || llm.pairs === 0) return "";
+    return t("page.dashboard.quality.agreementLlmHint", {
+      agreed: llm.agreed,
+      total: llm.pairs,
+    });
+  }
   const agreement = dashboardHealth.value?.agreement;
   if (!agreement || agreement.judged === 0) return "";
-  return t("page.dashboard.quality.agreementHint", {
+  return t("page.dashboard.quality.agreementHumanHint", {
     agreed: agreement.agreed,
     total: agreement.judged,
   });
@@ -837,7 +932,7 @@ onMounted(load);
         />
         <div class="metric-grid health-grid">
           <MetricTile
-            :label="t('page.dashboard.quality.agreement')"
+            :label="healthAgreementLabel"
             :value="healthAgreementValue"
             :hint="healthAgreementHint"
           />
@@ -1019,12 +1114,12 @@ onMounted(load);
           <ErrorState v-else-if="qcError" :title="qcError" @retry="retryQc" />
           <div v-else class="metric-grid">
             <MetricTile
-              :label="t('page.dashboard.quality.agreement')"
+              :label="qcAgreementLabel"
               :value="qcAgreementValue"
               :hint="qcAgreementHint"
             />
             <MetricTile
-              :label="t('page.dashboard.quality.kappa')"
+              :label="qcKappaLabel"
               :value="qcKappaValue"
               :hint="qcKappaHint"
               :tone="qcKappaTone"

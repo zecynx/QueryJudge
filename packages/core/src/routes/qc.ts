@@ -364,6 +364,7 @@ app.get(
         ? null
         : {
             pairs: llmGradePairsForRound.length,
+            agreed: llmGradePairsForRound.filter(([a, b]) => a === b).length,
             agreementRate:
               llmGradePairsForRound.filter(([a, b]) => a === b).length /
               llmGradePairsForRound.length,
