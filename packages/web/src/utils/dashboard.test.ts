@@ -33,11 +33,27 @@ const IN_PROGRESS: RoundSummary = {
 };
 
 describe("pickFocusRound", () => {
-  it("prefers an in-progress round over a newer done round", () => {
-    expect(pickFocusRound([DONE_OLD, DONE_NEW, IN_PROGRESS])?.id).toBe("r-live");
+  const DRAFT_NEW: RoundSummary = {
+    id: "r-draft",
+    name: "草稿",
+    status: "draft",
+    createdAt: "2026-12-09T00:00:00.000Z",
+  };
+  const DRAFT_OLD: RoundSummary = {
+    ...DRAFT_NEW,
+    id: "r-draft-old",
+    createdAt: "2026-12-05T00:00:00.000Z",
+  };
+
+  it("prefers an active round over a newer draft and a newer done round", () => {
+    expect(pickFocusRound([DONE_NEW, DRAFT_NEW, IN_PROGRESS])?.id).toBe("r-live");
   });
 
-  it("picks the most recently created round when none is in progress", () => {
+  it("prefers a draft over done rounds when nothing is active", () => {
+    expect(pickFocusRound([DONE_NEW, DRAFT_OLD, DRAFT_NEW])?.id).toBe("r-draft");
+  });
+
+  it("picks the most recently created round when nothing is active or draft", () => {
     expect(pickFocusRound([DONE_OLD, DONE_NEW])?.id).toBe("r-new");
   });
 

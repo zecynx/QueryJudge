@@ -47,6 +47,14 @@ const ROUNDS = [
     pairCounts: { pending: 2, rating: 3, finalized: 5 },
     judging: { mode: "llm_cascade", llm_config_ids: ["c1", "c2"] },
   },
+  {
+    id: "r3",
+    name: "第 3 轮 · 下一版召回",
+    status: "draft",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    pairCounts: { pending: 0, rating: 0, arbitration: 0, invalidated: 5, finalized: 95 },
+    judging: { mode: "llm_cascade", llm_config_ids: ["c1", "c2"] },
+  },
 ];
 
 const HEALTH = {
@@ -202,6 +210,26 @@ describe("dashboard page", () => {
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/qc");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/routing-report");
     expect(document.body.textContent).not.toContain("AI 独立定稿");
+  });
+
+  it("shows the newest draft card with finalized/invalidation counts and opens quality", async () => {
+    mockApi();
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("最近草稿"));
+    const card = document.querySelector<HTMLElement>(".dashboard-draft-card");
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain("第 3 轮 · 下一版召回");
+    expect(card!.textContent).toContain("已定稿 95 / 100 对");
+    expect(card!.textContent).toContain("5 个失效待确认");
+    findButton("继续编辑")!.click();
+    expect(routerMocks.push).toHaveBeenCalledWith("/projects/p1/rounds/r3?tab=quality");
+  });
+
+  it("does not show the draft card to a rater", async () => {
+    mockApi();
+    await mountDashboard(["rater"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
+    expect(document.querySelector(".dashboard-draft-card")).toBeNull();
   });
 
   it("loads the detailed reports only when the manager expands the advanced area", async () => {

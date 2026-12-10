@@ -151,6 +151,21 @@ const recentRounds = computed(() => {
     .slice(0, 5);
 });
 
+const recentDraft = computed<RoundSummary | null>(() => {
+  return (
+    [...rounds.value]
+      .filter((round) => round.status === "draft")
+      .sort((a, b) => {
+        const diff = Date.parse(b.createdAt) - Date.parse(a.createdAt);
+        return Number.isFinite(diff) && diff !== 0 ? diff : a.id < b.id ? 1 : -1;
+      })[0] ?? null
+  );
+});
+
+const recentDraftProgress = computed(() =>
+  recentDraft.value ? progressOf(recentDraft.value) : { percent: 0, total: 0 },
+);
+
 const focusProgress = computed(() =>
   focusRound.value ? progressOf(focusRound.value) : { percent: 0, total: 0 },
 );
@@ -492,6 +507,10 @@ function openRound(roundId: string): void {
   go(roundPath(roundId));
 }
 
+function openDraft(roundId: string): void {
+  void router.push(`${roundPath(roundId)}?tab=quality`);
+}
+
 function resetFocusSections(): void {
   metricsReport.value = null;
   metricsLoading.value = false;
@@ -749,6 +768,64 @@ onMounted(load);
             <AppButton variant="secondary" size="sm" @click="openRound(focusRound.id)">
               {{ t("page.dashboard.focus.open") }}
             </AppButton>
+          </div>
+        </article>
+      </section>
+
+      <section
+        v-if="canManage && recentDraft && recentDraft.id !== focusRound.id"
+        class="dashboard-section"
+      >
+        <SectionHeader
+          :title="t('page.dashboard.draft.title')"
+          :description="t('page.dashboard.draft.description')"
+        />
+        <article class="focus-card dashboard-draft-card">
+          <div class="focus-card__head">
+            <div class="focus-card__identity">
+              <h3 class="focus-card__name">{{ recentDraft.name }}</h3>
+              <div class="focus-card__badges">
+                <StatusBadge :label="statusLabel(recentDraft.status)" :tone="statusTone(recentDraft.status)" />
+                <StatusBadge
+                  v-if="modeLabel(recentDraft)"
+                  :label="modeLabel(recentDraft)"
+                  tone="accent"
+                />
+              </div>
+            </div>
+            <AppButton variant="primary" size="sm" @click="openDraft(recentDraft.id)">
+              {{ t("page.dashboard.draft.continue") }}
+            </AppButton>
+          </div>
+          <div class="focus-card__progress">
+            <div class="focus-card__progress-head">
+              <span class="focus-card__percent">{{ recentDraftProgress.percent }}%</span>
+              <span class="focus-card__progress-label">
+                {{
+                  t("page.dashboard.draft.finalized", {
+                    finalized: recentDraft.pairCounts?.finalized ?? 0,
+                    total: recentDraftProgress.total,
+                  })
+                }}
+              </span>
+            </div>
+            <AppProgress
+              :value="recentDraftProgress.percent"
+              :tone="'accent'"
+              :label="t('page.dashboard.focus.progressLabel', { name: recentDraft.name })"
+            />
+          </div>
+          <div class="focus-card__actions">
+            <span class="dashboard-draft-card__invalidations">
+              {{
+                t("page.dashboard.draft.invalidations", {
+                  count: recentDraft.pairCounts?.invalidated ?? 0,
+                })
+              }}
+            </span>
+            <span class="dashboard-draft-card__created">
+              {{ formatDate(recentDraft.createdAt) }}
+            </span>
           </div>
         </article>
       </section>
@@ -1192,6 +1269,21 @@ onMounted(load);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.dashboard-draft-card {
+  border-left-color: var(--text-muted);
+}
+
+.dashboard-draft-card__invalidations {
+  color: var(--warning, #b45309);
+  font-size: 12px;
+}
+
+.dashboard-draft-card__created {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-left: auto;
 }
 
 .entry-grid {

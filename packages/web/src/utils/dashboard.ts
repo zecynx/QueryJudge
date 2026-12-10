@@ -37,13 +37,20 @@ function newestFirst(a: RoundSummary, b: RoundSummary): number {
 }
 
 /**
- * Picks the round the dashboard focuses on: the newest round that is still
- * in progress (`status !== "done"`), else the most recently created round.
+ * Picks the round the dashboard focuses on: newest active round
+ * (rating/arbitrating/collecting), then the newest draft, then the newest
+ * round overall. A latest draft must never steal focus from a running
+ * evaluation.
  */
 export function pickFocusRound(rounds: RoundSummary[]): RoundSummary | null {
   if (rounds.length === 0) return null;
-  const inProgress = rounds.filter((round) => round.status !== "done").sort(newestFirst);
-  if (inProgress.length > 0) return inProgress[0] ?? null;
+  const activeStatuses = new Set(["rating", "arbitrating", "collecting"]);
+  const active = rounds
+    .filter((round) => activeStatuses.has(round.status))
+    .sort(newestFirst);
+  if (active.length > 0) return active[0] ?? null;
+  const drafts = rounds.filter((round) => round.status === "draft").sort(newestFirst);
+  if (drafts.length > 0) return drafts[0] ?? null;
   return [...rounds].sort(newestFirst)[0] ?? null;
 }
 
