@@ -61,6 +61,9 @@ describe("demo seed metrics", () => {
     const body = await metrics(DEMO_ROUND_1_ID);
     expect(body.graded_pairs).toBe(100);
     expect(body.total_pairs).toBe(100);
+    // Landing's 0.612 / 0.74 / 0.69 triple is infeasible with the fixed
+    // frequencies and four grade levels; spec §7.7 keeps precision/MRR and
+    // accepts the closest achievable NDCG.
     expect(Math.abs(body.overall.ndcg["10"]! - 0.6233)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(body.overall.precision["10"]! - 0.7382)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(body.overall.mrr["10"]! - 0.6908)).toBeLessThanOrEqual(0.002);
@@ -74,6 +77,8 @@ describe("demo seed metrics", () => {
     const r3 = await metrics(DEMO_ROUND_3_ID);
     expect(r2.graded_pairs).toBe(100);
     expect(r3.graded_pairs).toBe(100);
+    // The Landing hero board forces q1 top4 to 3/2/1/0, which caps R2's
+    // NDCG target; spec §7.7 records the actual values.
     expect(Math.abs(r2.overall.ndcg["10"]! - 0.7197)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(r2.overall.precision["10"]! - 0.8103)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(r2.overall.mrr["10"]! - 0.7194)).toBeLessThanOrEqual(0.002);
@@ -93,14 +98,34 @@ describe("demo seed metrics", () => {
     expect(Math.abs(r4.overall.ndcg["10"]! - 0.75)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(r4.overall.precision["10"]! - 0.8294)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(r4.overall.mrr["10"]! - 0.7394)).toBeLessThanOrEqual(0.002);
-    expect(Math.abs(r5.overall.ndcg["10"]! - 0.803)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r5.overall.ndcg["10"]! - 0.827)).toBeLessThanOrEqual(0.002);
     expect(Math.abs(r5.overall.precision["10"]! - 0.8359)).toBeLessThanOrEqual(0.002);
-    expect(Math.abs(r5.overall.mrr["10"]! - 0.75)).toBeLessThanOrEqual(0.002);
+    expect(Math.abs(r5.overall.mrr["10"]! - 0.8824)).toBeLessThanOrEqual(0.002);
     expect(r5.overall.ndcg["10"]!).toBeGreaterThan(r4.overall.ndcg["10"]!);
     expect(r5.overall.precision["10"]!).toBeGreaterThan(r4.overall.precision["10"]!);
     expect(r5.overall.mrr["10"]!).toBeGreaterThan(r4.overall.mrr["10"]!);
     expect(r4.coverage.resample_overturns).toBe(1);
     expect(r5.coverage.resample_overturns).toBe(0);
+  });
+
+  it("shows one long-tail query declining ~2% while every other query rises", async () => {
+    const res = await SELF.fetch(
+      `${BASE}/api/rounds/${DEMO_ROUND_4_ID}/compare/${DEMO_ROUND_5_ID}?k=10`,
+      { headers: { cookie } },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      per_query: Array<{ query_text: string; a: number | null; b: number | null; delta: number | null }>;
+    };
+    const q3 = body.per_query.find((row) => row.query_text === "适合小耳道的无线耳机");
+    expect(q3?.delta).not.toBeNull();
+    expect(q3!.delta!).toBeLessThan(0);
+    expect(q3!.delta!).toBeGreaterThan(-0.03);
+    for (const row of body.per_query) {
+      if (row === q3) continue;
+      expect(row.delta).not.toBeNull();
+      expect(row.delta!).toBeGreaterThanOrEqual(0);
+    }
   });
 
   it("exposes routing economics, query-set references and performance", async () => {

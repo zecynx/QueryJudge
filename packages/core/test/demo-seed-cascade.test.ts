@@ -66,6 +66,18 @@ describe("demo seed cascade rounds", () => {
         }
       }
       expect(triggerCounts).toEqual(triggers);
+
+      const sliceRows = await db
+        .select({ routing: llmCascadeRoutings, pair: pairs })
+        .from(llmCascadeRoutings)
+        .innerJoin(pairs, eq(llmCascadeRoutings.pairId, pairs.id))
+        .where(eq(llmCascadeRoutings.roundId, roundId));
+      const sliced = sliceRows.filter((row) =>
+        (JSON.parse(row.routing.triggers) as string[]).includes("slice"),
+      );
+      expect(sliced).toHaveLength(10);
+      expect(sliced.every((row) => row.pair.queryId === "demo-q-9")).toBe(true);
+      expect(sliced.every((row) => row.pair.reuseFlag === 0)).toBe(true);
     }
 
     const pending = await db

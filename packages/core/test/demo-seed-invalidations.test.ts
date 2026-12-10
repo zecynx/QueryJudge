@@ -31,6 +31,24 @@ interface QueueItem {
 
 let cookie = "";
 
+async function resetDemo(): Promise<void> {
+  const db = createDb(env as Env);
+  await seedDemoData(db, testPasswordHasher);
+  const token = await createSession(env.SESSIONS, {
+    userId: DEMO_ADMIN_USER_ID,
+    tenantId: DEMO_TENANT_ID,
+  });
+  cookie = `re_session=${token}`;
+}
+
+async function queuePairIds(): Promise<string[]> {
+  const res = await SELF.fetch(`${BASE}/api/rounds/${DEMO_ROUND_6_ID}/invalidations`, {
+    headers: { cookie },
+  });
+  const body = (await res.json()) as { items: QueueItem[] };
+  return body.items.map((item) => item.pair_id);
+}
+
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
   const db = createDb(env as Env);
@@ -119,5 +137,72 @@ describe("demo seed invalidations", () => {
     expect(resolve.status).toBe(200);
     const pair = (await db.select().from(pairs).where(eq(pairs.id, first.pair_id)))[0];
     expect(pair.status).toBe("pending");
+  });
+
+  it("finishes R6 after reusing every invalidation and starting", async () => {
+    await resetDemo();
+    const db = createDb(env as Env);
+    const pairIds = await queuePairIds();
+    expect(pairIds).toHaveLength(5);
+
+    const resolve = await SELF.fetch(
+      `${BASE}/api/rounds/${DEMO_ROUND_6_ID}/invalidations/resolve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie },
+        body: JSON.stringify({
+          pair_ids: pairIds,
+          action: "reuse",
+          reason: "演示：确认沿用旧标签",
+        }),
+      },
+    );
+    expect(resolve.status).toBe(200);
+
+    const start = await SELF.fetch(`${BASE}/api/rounds/${DEMO_ROUND_6_ID}/start`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(start.status).toBe(200);
+
+    const round = (
+      await db.select().from(evalRounds).where(eq(evalRounds.id, DEMO_ROUND_6_ID))
+    )[0];
+    expect(round.status).toBe("done");
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, DEMO_ROUND_6_ID));
+    expect(roundPairs.filter((row) => row.status === "finalized")).toHaveLength(100);
+  });
+
+  it("enqueues LLM work for rejudged invalidations and starts into rating", async () => {
+    await resetDemo();
+    const db = createDb(env as Env);
+    const pairIds = await queuePairIds();
+
+    const resolve = await SELF.fetch(
+      `${BASE}/api/rounds/${DEMO_ROUND_6_ID}/invalidations/resolve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie },
+        body: JSON.stringify({ pair_ids: pairIds, action: "rejudge" }),
+      },
+    );
+    expect(resolve.status).toBe(200);
+
+    const jobs = await db.select().from(llmJobs).where(eq(llmJobs.roundId, DEMO_ROUND_6_ID));
+    expect(jobs).toHaveLength(5);
+    expect(jobs.every((job) => job.status === "pending")).toBe(true);
+
+    const start = await SELF.fetch(`${BASE}/api/rounds/${DEMO_ROUND_6_ID}/start`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(start.status).toBe(200);
+
+    const round = (
+      await db.select().from(evalRounds).where(eq(evalRounds.id, DEMO_ROUND_6_ID))
+    )[0];
+    expect(round.status).toBe("rating");
+    const roundPairs = await db.select().from(pairs).where(eq(pairs.roundId, DEMO_ROUND_6_ID));
+    expect(roundPairs.filter((row) => row.status === "pending")).toHaveLength(5);
   });
 });

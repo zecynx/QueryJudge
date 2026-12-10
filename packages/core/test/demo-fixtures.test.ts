@@ -95,5 +95,12 @@ describe("demo fixtures", () => {
   it("matches the Landing hero board grades for 无线降噪耳机 in R2", () => {
     const items = DEMO_ROUND_PLANS.r2.rankings["demo-q-1"];
     expect(items.slice(0, 4).map((i) => i.grade)).toEqual([3, 2, 1, 0]);
+    const category = new Map(DEMO_PRODUCTS.map((p) => [p.productId, p.category]));
+    expect(items.slice(0, 4).map((i) => category.get(i.productId))).toEqual([
+      "头戴式耳机",
+      "真无线耳机",
+      "有线耳机",
+      "耳机配件",
+    ]);
   });
 });

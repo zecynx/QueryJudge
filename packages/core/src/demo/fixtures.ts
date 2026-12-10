@@ -230,8 +230,8 @@ const q1: QueryPlanSpec = {
   r2: {
     reuse: 7,
     reuseIds: ["P-H05", "P-H01", "P-H02", "P-H03", "P-T01", "P-T02", "P-A01"],
-    fresh: [["P-T03", 1], ["P-W03", 1], ["P-A02", 2]],
-    order: ["P-H05", "P-H01", "P-T03", "P-A01", "P-W03", "P-H02", "P-H03", "P-A02", "P-T01", "P-T02"],
+    fresh: [["P-T03", 2], ["P-W03", 1], ["P-A02", 1]],
+    order: ["P-H05", "P-T03", "P-W03", "P-A01", "P-H01", "P-H02", "P-H03", "P-A02", "P-T01", "P-T02"],
   },
   r3: { reuse: 8, reuseFromPrevious: true, reuseRelevant: 7, reuseLow: 1, fresh: [["P-H06", 0], ["P-W04", 0]], gradeOrder: "1202303232" },
   r4: { reuse: 3, fresh: [["P-H08", 3], ["P-H09", 2], ["P-H10", 2], ["P-H11", 1], ["P-T04", 2], ["P-T05", 3], ["P-A03", 0]], gradeOrder: "2032332313" },
@@ -257,7 +257,7 @@ const q3: QueryPlanSpec = {
   r2: { reuse: 7, fresh: [["P-T07", 3], ["P-T08", 2], ["P-A03", 1]], gradeOrder: "1222222333" },
   r3: { reuse: 8, reuseFromPrevious: true, reuseRelevant: 7, reuseLow: 1, fresh: [["P-T09", 3], ["P-T10", 2]], gradeOrder: "2222123232" },
   r4: { reuse: 3, fresh: [["P-T11", 3], ["P-T12", 2], ["P-T13", 2], ["P-T14", 2], ["P-A04", 2], ["P-B01", 2], ["P-H05", 0]], gradeOrder: "3023223223" },
-  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B02", 2], ["P-H06", 0], ["P-W01", 0], ["P-W02", 0], ["P-A01", 0]], gradeOrder: "0030203333" },
+  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B02", 2], ["P-H06", 0], ["P-W01", 0], ["P-W02", 0], ["P-A01", 0]], gradeOrder: "2330333000" },
 };
 
 const q4: QueryPlanSpec = {
@@ -279,7 +279,7 @@ const q5: QueryPlanSpec = {
   r2: { reuse: 7, fresh: [["P-T09", 3], ["P-B01", 2], ["P-A03", 0]], gradeOrder: "0222222333" },
   r3: { reuse: 8, reuseFromPrevious: true, reuseRelevant: 7, reuseLow: 1, fresh: [["P-T10", 3], ["P-B02", 2]], gradeOrder: "0222223223" },
   r4: { reuse: 3, fresh: [["P-T11", 3], ["P-T12", 2], ["P-T13", 2], ["P-T14", 2], ["P-B03", 2], ["P-B04", 2], ["P-B05", 2]], gradeOrder: "2222233323" },
-  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B06", 2], ["P-B07", 2], ["P-B08", 2], ["P-A04", 0], ["P-A05", 0]], gradeOrder: "0232233303" },
+  r5: { reuse: 4, fresh: [["P-T15", 3], ["P-B06", 2], ["P-B07", 2], ["P-B08", 2], ["P-A04", 0], ["P-A05", 0]], gradeOrder: "2233003332" },
 };
 
 const q6: QueryPlanSpec = {
@@ -301,7 +301,7 @@ const q7: QueryPlanSpec = {
   r2: { reuse: 7, fresh: [["P-G08", 3], ["P-G09", 2], ["P-H03", 1]], gradeOrder: "2122222333" },
   r3: { reuse: 8, reuseFromPrevious: true, reuseRelevant: 7, reuseLow: 1, fresh: [["P-G10", 3], ["P-G11", 2]], gradeOrder: "2212222233" },
   r4: { reuse: 3, fresh: [["P-G12", 3], ["P-G13", 2], ["P-G14", 2], ["P-G15", 2], ["P-H04", 2], ["P-H05", 2], ["P-A02", 1]], gradeOrder: "1222332233" },
-  r5: { reuse: 4, fresh: [["P-G16", 3], ["P-H06", 2], ["P-H07", 2], ["P-A03", 0], ["P-W01", 0], ["P-T01", 2]], gradeOrder: "0223323330" },
+  r5: { reuse: 4, fresh: [["P-G16", 3], ["P-H06", 2], ["P-H07", 2], ["P-A03", 0], ["P-W01", 0], ["P-T01", 2]], gradeOrder: "2203203333" },
 };
 
 const q8: QueryPlanSpec = {
@@ -348,7 +348,7 @@ const q10: QueryPlanSpec = {
   r2: { reuse: 7, fresh: [["P-A05", 3], ["P-H03", 2], ["P-W03", 2]], gradeOrder: "0002222333" },
   r3: { reuse: 8, reuseFromPrevious: true, reuseRelevant: 7, reuseLow: 1, fresh: [["P-A06", 1], ["P-H04", 0]], gradeOrder: "0103223322" },
   r4: { reuse: 4, fresh: [["P-A07", 2], ["P-A08", 2], ["P-H05", 2], ["P-H06", 2], ["P-W04", 0], ["P-T03", 0]], gradeOrder: "2022032332" },
-  r5: { reuse: 6, fresh: [["P-H07", 2], ["P-W05", 0], ["P-T04", 0], ["P-G01", 0]], gradeOrder: "0202233032" },
+  r5: { reuse: 6, fresh: [["P-H07", 2], ["P-W05", 0], ["P-T04", 0], ["P-G01", 0]], gradeOrder: "2032020323" },
 };
 
 const QUERY_PLANS: Record<string, QueryPlanSpec> = {
