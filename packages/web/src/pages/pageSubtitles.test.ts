@@ -23,6 +23,7 @@ vi.mock("vue-router", () => ({
 
 import { api } from "../api/client";
 import { i18n } from "../i18n";
+import { useAuthStore } from "../stores/auth";
 import GoldenBankPage from "./GoldenBankPage.vue";
 import QueriesPage from "./QueriesPage.vue";
 import QuerySetsPage from "./QuerySetsPage.vue";
@@ -48,6 +49,12 @@ function mockApi() {
 async function mountPage(page: Component): Promise<HTMLElement> {
   const pinia = createPinia();
   setActivePinia(pinia);
+  useAuthStore().user = {
+    id: "u1",
+    email: "user@example.com",
+    name: "User",
+    roles: ["tenant_admin"],
+  };
   const el = document.createElement("div");
   document.body.appendChild(el);
   const app = createApp(page);

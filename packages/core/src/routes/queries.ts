@@ -1,5 +1,5 @@
 import { zValidator } from "../validation";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Database } from "../db/database";
@@ -26,6 +26,7 @@ const MAX_PAGE_LIMIT = 500;
 const listSchema = z.object({
   limit: z.coerce.number().int().min(1).default(50),
   offset: z.coerce.number().int().min(0).default(0),
+  q: z.string().trim().max(200).optional(),
 });
 
 function serialize(row: Query) {
@@ -141,16 +142,22 @@ app.get("/", zValidator("query", listSchema), async (c) => {
     return c.json({ error: "not_found" }, 404);
   }
 
-  const { limit, offset } = c.req.valid("query");
+  const { limit, offset, q } = c.req.valid("query");
   const pageSize = Math.min(limit, MAX_PAGE_LIMIT);
+  const where = and(
+    eq(queries.projectId, projectId),
+    q && q !== ""
+      ? sql`lower(${queries.text}) like ${`%${q.toLowerCase()}%`}`
+      : undefined,
+  );
   const totalRow = await db
     .select({ n: count() })
     .from(queries)
-    .where(eq(queries.projectId, projectId));
+    .where(where);
   const rows = await db
     .select()
     .from(queries)
-    .where(eq(queries.projectId, projectId))
+    .where(where)
     .orderBy(asc(queries.createdAt), asc(queries.id))
     .limit(pageSize)
     .offset(offset);

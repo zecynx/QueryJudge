@@ -454,15 +454,14 @@ app.post(
   },
 );
 
-app.get("/projects/:id/rounds", async (c) => {
-  const db = dbFor(c);
-  const projectId = c.req.param("id") ?? "";
-  const tenantId = c.get("tenantId");
-
-  if (!(await findOwningProject(db, projectId, tenantId))) {
-    return c.json({ error: "not_found" }, 404);
-  }
-
+/** Lists a project's rounds with pair counts and (for management) judging
+ *  metadata plus the source query set. Shared by the rounds list and the
+ *  dashboard aggregate so both views cannot drift. */
+export async function listProjectRounds(
+  db: Db,
+  projectId: string,
+  includeJudging: boolean,
+) {
   const rows = await db
     .select()
     .from(evalRounds)
@@ -492,12 +491,6 @@ app.get("/projects/:id/rounds", async (c) => {
     }
   }
 
-  const session = c.get("session");
-  const includeJudging = await canSeeLlmRoundMetadata(
-    db,
-    session.userId,
-    session.tenantId,
-  );
   // Management also sees which query set (if any) each round drew from. One
   // inArray lookup for the whole list — no per-round queries. Raters never
   // receive the key (serializeRound's includeJudging gate), so the lookup is
@@ -519,17 +512,34 @@ app.get("/projects/:id/rounds", async (c) => {
       }
     }
   }
-  return c.json({
-    rounds: rows.map((r) =>
-      serializeRound(
-        r,
-        countsByRound.get(r.id),
-        includeJudging,
-        r.querySetId ? (querySetById.get(r.querySetId) ?? null) : null,
-      ),
+
+  return rows.map((r) =>
+    serializeRound(
+      r,
+      countsByRound.get(r.id),
+      includeJudging,
+      r.querySetId ? (querySetById.get(r.querySetId) ?? null) : null,
     ),
-    total: rows.length,
-  });
+  );
+}
+
+app.get("/projects/:id/rounds", async (c) => {
+  const db = dbFor(c);
+  const projectId = c.req.param("id") ?? "";
+  const tenantId = c.get("tenantId");
+
+  if (!(await findOwningProject(db, projectId, tenantId))) {
+    return c.json({ error: "not_found" }, 404);
+  }
+
+  const session = c.get("session");
+  const includeJudging = await canSeeLlmRoundMetadata(
+    db,
+    session.userId,
+    session.tenantId,
+  );
+  const rounds = await listProjectRounds(db, projectId, includeJudging);
+  return c.json({ rounds, total: rounds.length });
 });
 
 type RawRow = Record<string, string>;

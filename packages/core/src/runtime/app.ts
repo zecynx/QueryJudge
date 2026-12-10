@@ -4,6 +4,7 @@ import { setupState } from "../db/schema";
 import arbitrationRoutes from "../routes/arbitration";
 import auditRoutes from "../routes/audit";
 import authRoutes from "../routes/auth";
+import dashboardRoutes from "../routes/dashboard";
 import demoRoutes from "../routes/demo";
 import examRoutes from "../routes/exam";
 import exportRoutes from "../routes/export";
@@ -91,6 +92,7 @@ function createApiApp(): Hono<AppEnv> {
   api.route("/projects/:id/llm-configs", llmConfigsRoutes);
   api.route("/projects/:id/llm-calibrations", llmCalibrationsRoutes);
   api.route("/", roundsRoutes);
+  api.route("/", dashboardRoutes);
   api.route("/", qcRoutes);
   api.route("/", routingReportRoutes);
   api.route("/", metricsRoutes);

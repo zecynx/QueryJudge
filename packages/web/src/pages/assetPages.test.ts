@@ -285,6 +285,35 @@ describe("golden bank page", () => {
       expect.objectContaining({ method: "PATCH" }),
     );
   });
+
+  it("filters golden tasks by query text", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/p1/golden-tasks") {
+        return Promise.resolve({
+          items: [
+            goldenTask,
+            {
+              ...goldenTask,
+              id: "g2",
+              query_text: "机械键盘",
+              product: { id: "p2", title: "机械键盘 87 键" },
+            },
+          ],
+        });
+      }
+      if (path === "/api/projects/p1") return Promise.resolve({ gradingConfig: { levels: 4 } });
+      return Promise.resolve({});
+    });
+
+    const el = mountPage(GoldenBankPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("无线耳机"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "机械键盘");
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("机械键盘");
+      expect(el.textContent).not.toContain("无线耳机");
+    });
+  });
 });
 
 describe("search sources page", () => {
@@ -444,5 +473,34 @@ describe("search sources page", () => {
         method: "DELETE",
       }),
     );
+  });
+
+  it("filters search sources by name", async () => {
+    apiMock.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/projects/p1/search-sources" && !options.method) {
+        return Promise.resolve({
+          items: [
+            searchSource,
+            {
+              ...searchSource,
+              id: "s2",
+              name: "订单搜索",
+              endpoint: "https://search.example.com/orders",
+            },
+          ],
+        });
+      }
+      if (path === "/api/search-source-templates") return Promise.resolve(templates);
+      return Promise.resolve({});
+    });
+
+    const el = mountPage(SearchSourcesPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("商品搜索"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "订单");
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("订单搜索");
+      expect(el.textContent).not.toContain("商品搜索");
+    });
   });
 });

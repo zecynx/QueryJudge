@@ -71,6 +71,24 @@ interface LlmConfigSummary {
   enabled: boolean;
 }
 
+interface DashboardHealth {
+  agreement: { rate: number | null; agreed: number; judged: number };
+  golden: { accuracy: number | null; correct: number; served: number };
+  routing: {
+    total: number;
+    escalated: number;
+    rate: number | null;
+    token_savings: number | null;
+  } | null;
+}
+
+interface DashboardResponse {
+  rounds: RoundSummary[];
+  focus_round_id: string | null;
+  health: DashboardHealth | null;
+  llm_configs: LlmConfigSummary[];
+}
+
 interface CoverageSegment {
   key: string;
   label: string;
@@ -83,6 +101,10 @@ const projectId = computed(() => route.params.id as string);
 const rounds = ref<RoundSummary[]>([]);
 const roundsLoading = ref(true);
 const roundsError = ref("");
+const focusRoundId = ref<string | null>(null);
+const dashboardHealth = ref<DashboardHealth | null>(null);
+const advancedOpen = ref(false);
+const advancedLoaded = ref(false);
 
 const metricsReport = ref<MetricsReport | null>(null);
 const metricsLoading = ref(false);
@@ -98,8 +120,6 @@ const routingError = ref("");
 const routingUnavailable = ref(false);
 
 const llmConfigs = ref<LlmConfigSummary[]>([]);
-const llmLoading = ref(false);
-const llmError = ref("");
 
 const roles = computed(() => auth.user?.roles ?? []);
 const canManage = computed(() =>
@@ -115,7 +135,13 @@ const subtitle = computed(() =>
     : t("page.dashboard.subtitleRater"),
 );
 
-const focusRound = computed(() => pickFocusRound(rounds.value));
+const focusRound = computed(() => {
+  if (focusRoundId.value) {
+    const match = rounds.value.find((round) => round.id === focusRoundId.value);
+    if (match) return match;
+  }
+  return pickFocusRound(rounds.value);
+});
 const recentRounds = computed(() => {
   return [...rounds.value]
     .sort((a, b) => {
@@ -308,6 +334,52 @@ const resampleHint = computed(() => {
   return t("page.dashboard.quality.resampleHint", { count: resampleOverturns.value });
 });
 
+const healthAgreementValue = computed(() =>
+  dashboardHealth.value?.agreement.rate == null
+    ? t("page.dashboard.quality.insufficient")
+    : formatPercent(dashboardHealth.value.agreement.rate),
+);
+const healthAgreementHint = computed(() => {
+  const agreement = dashboardHealth.value?.agreement;
+  if (!agreement || agreement.judged === 0) return "";
+  return t("page.dashboard.quality.agreementHint", {
+    agreed: agreement.agreed,
+    total: agreement.judged,
+  });
+});
+
+const healthGoldenValue = computed(() =>
+  dashboardHealth.value?.golden.accuracy == null
+    ? t("page.dashboard.quality.notServed")
+    : formatPercent(dashboardHealth.value.golden.accuracy),
+);
+const healthGoldenHint = computed(() => {
+  const golden = dashboardHealth.value?.golden;
+  if (!golden || golden.served === 0) return "";
+  return t("page.dashboard.quality.goldenHint", {
+    correct: golden.correct,
+    served: golden.served,
+  });
+});
+
+const healthRoutingValue = computed(() => {
+  const routing = dashboardHealth.value?.routing;
+  if (!routing || routing.rate == null) return t("page.dashboard.kpi.noData");
+  return formatPercent(routing.rate);
+});
+const healthRoutingHint = computed(() => {
+  const routing = dashboardHealth.value?.routing;
+  if (!routing) return t("page.dashboard.routing.unavailable");
+  return t("page.dashboard.routing.triggerRateHint", {
+    escalated: routing.escalated,
+    total: routing.total,
+  });
+});
+
+const healthTokenSavingsValue = computed(() =>
+  formatPercent(dashboardHealth.value?.routing?.token_savings ?? null),
+);
+
 const aiEnabledCount = computed(() => llmConfigs.value.filter((config) => config.enabled).length);
 
 interface FocusAction {
@@ -447,19 +519,24 @@ async function loadRounds(): Promise<void> {
   }
 }
 
-async function loadLlmConfigs(): Promise<void> {
-  llmLoading.value = true;
-  llmError.value = "";
+async function loadDashboard(): Promise<void> {
+  roundsLoading.value = true;
+  roundsError.value = "";
   try {
-    const res = await api<{ configs: LlmConfigSummary[] }>(
-      `/api/projects/${projectId.value}/llm-configs`,
+    const res = await api<DashboardResponse>(
+      `/api/projects/${projectId.value}/dashboard`,
     );
-    llmConfigs.value = res.configs;
+    rounds.value = res.rounds;
+    focusRoundId.value = res.focus_round_id;
+    dashboardHealth.value = res.health;
+    llmConfigs.value = res.llm_configs;
   } catch {
+    rounds.value = [];
+    dashboardHealth.value = null;
     llmConfigs.value = [];
-    llmError.value = t("page.dashboard.ai.loadError");
+    roundsError.value = t("page.dashboard.rounds.loadError");
   } finally {
-    llmLoading.value = false;
+    roundsLoading.value = false;
   }
 }
 
@@ -522,14 +599,23 @@ async function loadFocusSections(): Promise<void> {
 
 async function load(): Promise<void> {
   resetFocusSections();
-  roundsLoading.value = true;
-  roundsError.value = "";
+  advancedOpen.value = false;
+  advancedLoaded.value = false;
+  dashboardHealth.value = null;
+  focusRoundId.value = null;
+  if (canManage.value) {
+    await loadDashboard();
+  } else {
+    await loadRounds();
+  }
+}
 
-  const startup: Promise<void>[] = [loadRounds()];
-  if (canManage.value) startup.push(loadLlmConfigs());
-  await Promise.allSettled(startup);
-
-  await loadFocusSections();
+function toggleAdvanced(): void {
+  advancedOpen.value = !advancedOpen.value;
+  if (advancedOpen.value && !advancedLoaded.value) {
+    advancedLoaded.value = true;
+    void loadFocusSections();
+  }
 }
 
 function retryMetrics(): void {
@@ -545,10 +631,6 @@ function retryQc(): void {
 function retryRouting(): void {
   const focus = focusRound.value;
   if (focus) void loadRouting(focus.id);
-}
-
-function retryLlm(): void {
-  void loadLlmConfigs();
 }
 
 watch(
@@ -575,7 +657,7 @@ onMounted(load);
           v-if="canManage"
           variant="primary"
           size="sm"
-          @click="go(projectPath('/rounds'))"
+          @click="go(`${projectPath('/rounds')}?create=1`)"
         >
           {{ t("page.dashboard.createRound") }}
         </AppButton>
@@ -605,7 +687,7 @@ onMounted(load);
           v-if="canManage"
           variant="primary"
           size="md"
-          @click="go(projectPath('/rounds'))"
+          @click="go(`${projectPath('/rounds')}?create=1`)"
         >
           {{ t("page.dashboard.empty.action") }}
         </AppButton>
@@ -656,7 +738,11 @@ onMounted(load);
                 }}
               </span>
             </div>
-            <AppProgress :value="focusProgress.percent" :tone="focusProgressTone" />
+            <AppProgress
+              :value="focusProgress.percent"
+              :tone="focusProgressTone"
+              :label="t('page.dashboard.focus.progressLabel', { name: focusRound.name })"
+            />
           </div>
 
           <div class="focus-card__actions">
@@ -665,6 +751,60 @@ onMounted(load);
             </AppButton>
           </div>
         </article>
+      </section>
+
+      <section v-if="canManage" class="dashboard-section">
+        <SectionHeader
+          :title="t('page.dashboard.health.title')"
+          :description="t('page.dashboard.health.description')"
+        />
+        <div class="metric-grid health-grid">
+          <MetricTile
+            :label="t('page.dashboard.quality.agreement')"
+            :value="healthAgreementValue"
+            :hint="healthAgreementHint"
+          />
+          <MetricTile
+            :label="t('page.dashboard.quality.golden')"
+            :value="healthGoldenValue"
+            :hint="healthGoldenHint"
+          />
+          <MetricTile
+            :label="t('page.dashboard.routing.triggerRate')"
+            :value="healthRoutingValue"
+            :hint="healthRoutingHint"
+          />
+          <MetricTile
+            :label="t('page.dashboard.kpi.tokenSavings')"
+            :value="healthTokenSavingsValue"
+          />
+        </div>
+      </section>
+
+      <section v-if="canManage" class="advanced-toggle-wrap">
+        <button
+          type="button"
+          class="advanced-toggle"
+          :aria-expanded="advancedOpen"
+          :aria-controls="advancedOpen ? 'dashboard-advanced' : undefined"
+          @click="toggleAdvanced"
+        >
+          <span class="advanced-toggle__copy">
+            <span class="advanced-toggle__title">
+              {{ t("page.dashboard.advanced.title") }}
+            </span>
+            <span class="advanced-toggle__desc">
+              {{ t("page.dashboard.advanced.description") }}
+            </span>
+          </span>
+          <span class="advanced-toggle__action">
+            {{
+              advancedOpen
+                ? t("page.dashboard.advanced.collapse")
+                : t("page.dashboard.advanced.expand")
+            }}
+          </span>
+        </button>
       </section>
 
       <section v-if="!canManage && workEntries.length > 0" class="dashboard-section">
@@ -686,7 +826,7 @@ onMounted(load);
         </div>
       </section>
 
-      <section class="dashboard-section">
+      <section v-if="!canManage || advancedOpen" class="dashboard-section">
         <SectionHeader
           :title="t('page.dashboard.rounds.title')"
           :description="t('page.dashboard.rounds.description')"
@@ -732,7 +872,11 @@ onMounted(load);
         <p v-else class="muted">{{ t("page.dashboard.rounds.empty") }}</p>
       </section>
 
-      <template v-if="canManage">
+      <div
+        v-if="canManage && advancedOpen"
+        id="dashboard-advanced"
+        class="advanced-body"
+      >
         <section class="dashboard-section">
           <SectionHeader
             :title="t('page.dashboard.kpi.title')"
@@ -878,9 +1022,7 @@ onMounted(load);
             </template>
           </SectionHeader>
 
-          <AppSkeleton v-if="llmLoading" :rows="2" />
-          <ErrorState v-else-if="llmError" :title="llmError" @retry="retryLlm" />
-          <div v-else class="ai-strip">
+          <div class="ai-strip">
             <p v-if="llmConfigs.length === 0" class="muted">
               {{ t("page.dashboard.ai.empty") }}
             </p>
@@ -899,7 +1041,7 @@ onMounted(load);
             </template>
           </div>
         </section>
-      </template>
+      </div>
     </template>
   </div>
 </template>
@@ -910,6 +1052,72 @@ onMounted(load);
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+
+.advanced-toggle-wrap {
+  min-width: 0;
+}
+
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.advanced-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.advanced-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.advanced-toggle__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.advanced-toggle__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.advanced-toggle__desc {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.advanced-toggle__action {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .advanced-toggle {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
 }
 
 .focus-card {

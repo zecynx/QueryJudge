@@ -46,14 +46,18 @@ function mockApi() {
   });
 }
 
-async function mountPage(component: Component, props: Record<string, unknown> = {}) {
+async function mountPage(
+  component: Component,
+  props: Record<string, unknown> = {},
+  roles: string[] = ["tenant_admin"],
+) {
   const pinia = createPinia();
   setActivePinia(pinia);
   useAuthStore().user = {
     id: "u1",
     email: "a@b.com",
     name: "A",
-    roles: ["tenant_admin"],
+    roles,
   };
   const router = createRouter({
     history: createMemoryHistory(),
@@ -115,6 +119,62 @@ describe("query library and query sets dark shell", () => {
     expect(el.querySelector(".empty-state")?.textContent).toContain("暂无查询");
   });
 
+  it("hides the import action from raters", async () => {
+    mockApi();
+    const el = await mountPage(QueriesPage, {}, ["rater"]);
+
+    await vi.waitFor(() => expect(el.querySelector(".filter-bar")).not.toBeNull());
+    expect(el.querySelector(".page-header__actions")?.textContent).not.toContain("导入查询");
+  });
+
+  it("searches the query library through the API", async () => {
+    const urls: string[] = [];
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/p1/rounds") return Promise.resolve({ rounds: [] });
+      if (path.startsWith("/api/projects/p1/queries?")) {
+        urls.push(path);
+        const filtered = path.includes("q=");
+        return Promise.resolve({
+          queries: filtered
+            ? [
+                {
+                  id: "q2",
+                  text: "机械键盘",
+                  category: "electronics",
+                  queryType: "product",
+                  frequency: 10,
+                  createdAt: "2026-12-02T00:00:00.000Z",
+                },
+              ]
+            : [
+                {
+                  id: "q1",
+                  text: "无线耳机",
+                  category: "electronics",
+                  queryType: "product",
+                  frequency: 20,
+                  createdAt: "2026-12-01T00:00:00.000Z",
+                },
+              ],
+          total: 1,
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    const el = await mountPage(QueriesPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("无线耳机"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "机械键盘");
+
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("q="))).toBe(true);
+      const query = urls.find((url) => url.includes("q="))!;
+      expect(new URL(query, "http://x").searchParams.get("q")).toBe("机械键盘");
+      expect(el.textContent).toContain("机械键盘");
+      expect(el.textContent).not.toContain("无线耳机");
+    });
+  });
+
   it("renders the query sets page through PageHeader / FilterBar / EmptyState", async () => {
     mockApi();
     const el = await mountPage(QuerySetsPage);
@@ -124,6 +184,43 @@ describe("query library and query sets dark shell", () => {
     expect(el.querySelector(".page-header__actions")?.textContent).toContain("抽样建集");
     expect(el.querySelector(".filter-bar__actions")).toBeNull();
     expect(el.querySelector(".empty-state")?.textContent).toContain("暂无查询集");
+  });
+
+  it("filters query sets by name", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/p1/query-sets") {
+        return Promise.resolve({
+          sets: [
+            {
+              id: "s1",
+              name: "流量抽样",
+              method: "random",
+              member_count: 20,
+              referenced_rounds: 0,
+              created_at: "2026-12-01T00:00:00.000Z",
+            },
+            {
+              id: "s2",
+              name: "长尾抽样",
+              method: "stratified",
+              member_count: 10,
+              referenced_rounds: 0,
+              created_at: "2026-12-02T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    const el = await mountPage(QuerySetsPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("流量抽样"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "长尾");
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("长尾抽样");
+      expect(el.textContent).not.toContain("流量抽样");
+    });
   });
 
   it("mounts the import dialog on the shared form primitives", async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -10,6 +10,7 @@ import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import { useAuthStore } from "../stores/auth";
 import {
   AppButton,
+  AppInput,
   AppPagination,
   DataTable,
   EmptyState,
@@ -48,8 +49,10 @@ const queries = ref<Query[]>([]);
 const queriesTotal = ref(0);
 const queriesPage = ref(1);
 const queriesPageSize = 20;
-const queriesLoading = ref(false);
 const queriesError = ref("");
+const queriesLoading = ref(false);
+const search = ref("");
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
 const importDialogVisible = ref(false);
 const wizardVisible = ref(false);
 
@@ -109,13 +112,24 @@ const queryRows = computed<Record<string, unknown>[]>(() =>
   })),
 );
 
+const emptyText = computed(() =>
+  search.value.trim()
+    ? t("page.projectDetail.queries.noMatch")
+    : t("page.projectDetail.queries.empty"),
+);
+
 async function loadQueries(): Promise<void> {
   queriesLoading.value = true;
   queriesError.value = "";
   try {
     const offset = (queriesPage.value - 1) * queriesPageSize;
+    const params = new URLSearchParams({
+      limit: String(queriesPageSize),
+      offset: String(offset),
+    });
+    if (search.value.trim()) params.set("q", search.value.trim());
     const res = await api<{ queries: Query[]; total: number }>(
-      `/api/projects/${projectId}/queries?limit=${queriesPageSize}&offset=${offset}`,
+      `/api/projects/${projectId}/queries?${params}`,
     );
     queries.value = res.queries;
     queriesTotal.value = res.total;
@@ -155,10 +169,25 @@ const drillRoundName = computed(
 );
 
 watch(queriesPage, loadQueries);
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    if (queriesPage.value !== 1) {
+      queriesPage.value = 1;
+      return;
+    }
+    void loadQueries();
+  }, 250);
+});
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer);
+});
 watch(
   () => route.params.id,
   () => {
     queriesPage.value = 1;
+    search.value = "";
     drill.queryId = null;
     drill.roundId = null;
     void loadQueries();
@@ -187,13 +216,19 @@ onMounted(() => {
         >
           {{ t("page.querySets.create") }}
         </AppButton>
-        <AppButton variant="primary" size="sm" @click="importDialogVisible = true">
+        <AppButton variant="primary" size="sm" v-if="canManage" @click="importDialogVisible = true">
           {{ t("page.projectDetail.queries.import") }}
         </AppButton>
       </template>
     </PageHeader>
 
     <FilterBar>
+      <AppInput
+        v-model="search"
+        :placeholder="t('page.projectDetail.queries.searchPlaceholder')"
+        clearable
+        class="search-input"
+      />
       <span class="total-text">
         {{ t("page.projectDetail.queries.total", { count: queriesTotal }) }}
       </span>
@@ -212,7 +247,7 @@ onMounted(() => {
       :rows="queryRows"
       :loading="queriesLoading"
       :row-class-name="canManage ? 'results-clickable' : ''"
-      :empty-text="t('page.projectDetail.queries.empty')"
+      :empty-text="emptyText"
       @row-click="onRowClick"
     />
     <EmptyState v-else :title="t('page.projectDetail.queries.empty')" />
@@ -244,6 +279,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.search-input {
+  width: 280px;
+}
+
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -259,5 +298,11 @@ onMounted(() => {
 
 :deep(.results-clickable) {
   cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .search-input {
+    width: 100%;
+  }
 }
 </style>

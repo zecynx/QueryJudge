@@ -17,6 +17,8 @@ withDefaults(
     filterable?: boolean;
     allowCreate?: boolean;
     clearable?: boolean;
+    /** Accessible name for the combobox. Falls back to the placeholder. */
+    ariaLabel?: string;
   }>(),
   {
     placeholder: "",
@@ -25,6 +27,7 @@ withDefaults(
     filterable: false,
     allowCreate: false,
     clearable: false,
+    ariaLabel: "",
   },
 );
 
@@ -55,6 +58,7 @@ function onUpdate(value: unknown): void {
     :filterable="filterable"
     :allow-create="allowCreate"
     :clearable="clearable"
+    :aria-label="ariaLabel || placeholder || undefined"
     @update:model-value="onUpdate"
   >
     <el-option

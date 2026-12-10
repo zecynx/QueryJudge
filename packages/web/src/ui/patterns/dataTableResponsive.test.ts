@@ -112,6 +112,15 @@ describe("DataTable responsive", () => {
     app.unmount();
   });
 
+  it("marks desktop table headers with scope=col", async () => {
+    mockViewport(1440);
+    const { app } = mount();
+    await vi.waitFor(() => {
+      expect(document.querySelector('th[scope="col"]')).not.toBeNull();
+    });
+    app.unmount();
+  });
+
   it("disables fixed columns below the laptop breakpoint", () => {
     const source = readFileSync(
       resolve(process.cwd(), "src/ui/patterns/DataTable.vue"),

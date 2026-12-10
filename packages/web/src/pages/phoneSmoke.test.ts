@@ -66,6 +66,18 @@ const PERFORMANCE = {
 
 function mockApi(): void {
   apiMock.mockImplementation((path: string) => {
+    if (path === "/api/projects/p1/dashboard") {
+      return Promise.resolve({
+        rounds: ROUNDS,
+        focus_round_id: "r2",
+        health: {
+          agreement: { rate: null, agreed: 0, judged: 0 },
+          golden: { accuracy: null, correct: 0, served: 0 },
+          routing: { total: 10, escalated: 0, rate: 0, token_savings: 0 },
+        },
+        llm_configs: [],
+      });
+    }
     if (path === "/api/projects/p1/rounds") return Promise.resolve({ rounds: ROUNDS });
     if (path === "/api/rounds/r2/metrics") {
       return Promise.resolve({

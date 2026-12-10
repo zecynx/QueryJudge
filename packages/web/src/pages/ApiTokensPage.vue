@@ -225,6 +225,57 @@ onMounted(load);
       </template>
     </PageHeader>
 
+    <section class="token-list">
+      <SectionHeader :title="t('apiTokens.listTitle')" />
+      <ErrorState v-if="errorMessage" :title="errorMessage" @retry="load" />
+
+      <DataTable
+        v-if="loading || tokens.length > 0"
+        :columns="columns"
+        :rows="rows"
+        :loading="loading"
+        :empty-text="t('apiTokens.empty')"
+      >
+        <template #cell-prefix="{ row }">
+          <code class="token-prefix">{{ row.prefix }}</code>
+        </template>
+        <template #cell-createdAt="{ row }">
+          {{ formatDate(String(row.createdAt)) }}
+        </template>
+        <template #cell-lastUsedAt="{ row }">
+          {{ formatDate(row.lastUsedAt ? String(row.lastUsedAt) : null) }}
+        </template>
+        <template #cell-status="{ row }">
+          <AppTag :tone="row.revokedAt ? 'danger' : 'success'">
+            {{ row.revokedAt ? t("apiTokens.statusRevoked") : t("apiTokens.statusActive") }}
+          </AppTag>
+        </template>
+        <template #cell-actions="{ row }">
+          <div class="row-actions">
+            <AppButton
+              variant="danger"
+              size="sm"
+              :disabled="Boolean(row.revokedAt)"
+              @click="onRevokeRow(row)"
+            >
+              {{ t("apiTokens.revoke") }}
+            </AppButton>
+          </div>
+        </template>
+      </DataTable>
+      <EmptyState
+        v-else-if="!errorMessage"
+        :title="t('apiTokens.empty')"
+        :description="t('apiTokens.emptyHint')"
+      >
+        <template #actions>
+          <AppButton variant="primary" size="sm" @click="openCreate">
+            {{ t("apiTokens.create") }}
+          </AppButton>
+        </template>
+      </EmptyState>
+    </section>
+
     <section class="token-guide" :aria-label="t('apiTokens.guide.usageTitle')">
       <SectionHeader
         :title="t('apiTokens.guide.usageTitle')"
@@ -285,54 +336,6 @@ onMounted(load);
         <li>{{ t("apiTokens.guide.security.demo") }}</li>
       </ul>
     </section>
-
-    <ErrorState v-if="errorMessage" :title="errorMessage" @retry="load" />
-
-    <DataTable
-      v-if="loading || tokens.length > 0"
-      :columns="columns"
-      :rows="rows"
-      :loading="loading"
-      :empty-text="t('apiTokens.empty')"
-    >
-      <template #cell-prefix="{ row }">
-        <code class="token-prefix">{{ row.prefix }}</code>
-      </template>
-      <template #cell-createdAt="{ row }">
-        {{ formatDate(String(row.createdAt)) }}
-      </template>
-      <template #cell-lastUsedAt="{ row }">
-        {{ formatDate(row.lastUsedAt ? String(row.lastUsedAt) : null) }}
-      </template>
-      <template #cell-status="{ row }">
-        <AppTag :tone="row.revokedAt ? 'danger' : 'success'">
-          {{ row.revokedAt ? t("apiTokens.statusRevoked") : t("apiTokens.statusActive") }}
-        </AppTag>
-      </template>
-      <template #cell-actions="{ row }">
-        <div class="row-actions">
-          <AppButton
-            variant="danger"
-            size="sm"
-            :disabled="Boolean(row.revokedAt)"
-            @click="onRevokeRow(row)"
-          >
-            {{ t("apiTokens.revoke") }}
-          </AppButton>
-        </div>
-      </template>
-    </DataTable>
-    <EmptyState
-      v-else-if="!errorMessage"
-      :title="t('apiTokens.empty')"
-      :description="t('apiTokens.emptyHint')"
-    >
-      <template #actions>
-        <AppButton variant="primary" size="sm" @click="openCreate">
-          {{ t("apiTokens.create") }}
-        </AppButton>
-      </template>
-    </EmptyState>
 
     <AppDialog
       v-model="createVisible"
@@ -402,6 +405,12 @@ onMounted(load);
 </template>
 
 <style scoped>
+.token-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 .token-guide {
   display: flex;
   flex-direction: column;

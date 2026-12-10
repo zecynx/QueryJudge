@@ -15,6 +15,7 @@ import {
   DataTable,
   EmptyState,
   ErrorState,
+  FilterBar,
   PageHeader,
   toast,
   type FormInstance,
@@ -37,6 +38,18 @@ const loadError = ref("");
 const resetError = ref("");
 const members = ref<Member[]>([]);
 const availableRoles = ref<string[]>([]);
+const search = ref("");
+const statusFilter = ref("");
+
+const editVisible = ref(false);
+const editing = ref(false);
+const editError = ref("");
+const editFormRef = ref<FormInstance>();
+const editForm = reactive({ id: "", name: "", status: "active" });
+
+const editRules: FormRules = {
+  name: [{ required: true, message: t("page.members.nameRequired"), trigger: "blur" }],
+};
 
 const inviteVisible = ref(false);
 const inviting = ref(false);
@@ -70,15 +83,30 @@ const columns = computed(() => [
   {
     key: "actions",
     label: t("page.members.actions"),
-    width: 130,
+    width: 200,
     align: "right" as const,
     fixed: "right" as const,
   },
 ]);
 
+const filteredMembers = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return members.value.filter((member) => {
+    const matchesSearch =
+      query === "" || [member.name, member.email].join(" ").toLowerCase().includes(query);
+    const matchesStatus = statusFilter.value === "" || member.status === statusFilter.value;
+    return matchesSearch && matchesStatus;
+  });
+});
+
 const rows = computed<Record<string, unknown>[]>(
-  () => members.value as unknown as Record<string, unknown>[],
+  () => filteredMembers.value as unknown as Record<string, unknown>[],
 );
+
+const statusOptions = computed(() => [
+  { value: "active", label: t("page.members.statusActive") },
+  { value: "disabled", label: t("page.members.statusDisabled") },
+]);
 
 const roleOptions = computed(() =>
   availableRoles.value.map((role) => ({ value: role, label: roleLabel(role) })),
@@ -129,6 +157,47 @@ function openInvite(): void {
   inviteForm.role = "";
   inviteError.value = "";
   inviteVisible.value = true;
+}
+
+function openEdit(member: Member): void {
+  editForm.id = member.id;
+  editForm.name = member.name;
+  editForm.status = member.status;
+  editError.value = "";
+  editVisible.value = true;
+}
+
+function openEditRow(row: Record<string, unknown>): void {
+  openEdit(asMember(row));
+}
+
+async function onEdit(): Promise<void> {
+  editError.value = "";
+  try {
+    await editFormRef.value?.validate();
+  } catch {
+    return;
+  }
+  editing.value = true;
+  try {
+    await api(`/api/members/${editForm.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: editForm.name.trim(),
+        status: editForm.status,
+      }),
+    });
+    editVisible.value = false;
+    await load();
+  } catch (err) {
+    editError.value =
+      err instanceof ApiError && err.code === "last_admin"
+        ? t("page.members.editErrorLastAdmin")
+        : t("page.members.editError");
+  } finally {
+    editing.value = false;
+  }
 }
 
 /** The initial password is returned exactly once by the API; surface it in a
@@ -206,6 +275,9 @@ watch(
     if (!visible) passwordDialog.password = "";
   },
 );
+watch(editVisible, (visible) => {
+  if (!visible) editFormRef.value?.resetFields();
+});
 
 onMounted(async () => {
   await load();
@@ -227,6 +299,23 @@ onMounted(async () => {
 
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />
     <AppAlert v-if="resetError" type="error" :title="resetError" :closable="false" />
+
+    <FilterBar>
+      <AppInput
+        v-model="search"
+        :placeholder="t('page.members.searchPlaceholder')"
+        clearable
+        class="search-input"
+      />
+      <AppSelect
+        v-model="statusFilter"
+        :options="statusOptions"
+        :placeholder="t('page.members.statusFilter')"
+        clearable
+        class="status-filter"
+      />
+      <span class="total-text">{{ t("page.members.count", { count: filteredMembers.length }) }}</span>
+    </FilterBar>
 
     <DataTable
       v-if="loading || members.length > 0"
@@ -252,6 +341,9 @@ onMounted(async () => {
       </template>
       <template #cell-actions="{ row }">
         <div class="row-actions">
+          <AppButton variant="ghost" size="sm" @click="openEditRow(row)">
+            {{ t("page.members.edit") }}
+          </AppButton>
           <AppButton variant="ghost" size="sm" @click="onResetRow(row)">
             {{ t("page.members.resetPassword") }}
           </AppButton>
@@ -327,6 +419,54 @@ onMounted(async () => {
     </AppDialog>
 
     <AppDialog
+      v-model="editVisible"
+      :title="t('page.members.editDialogTitle')"
+      width="440px"
+    >
+      <AppAlert
+        v-if="editError"
+        type="error"
+        :title="editError"
+        :closable="false"
+      />
+      <AppForm
+        ref="editFormRef"
+        :model="editForm"
+        :rules="editRules"
+        label-position="top"
+        @submit.prevent="onEdit"
+      >
+        <AppFormItem :label="t('page.members.nameLabel')" prop="name">
+          <AppInput
+            v-model="editForm.name"
+            :placeholder="t('page.members.namePlaceholder')"
+            :maxlength="100"
+          />
+        </AppFormItem>
+        <AppFormItem :label="t('page.members.status')">
+          <AppSelect
+            v-model="editForm.status"
+            :options="statusOptions"
+            class="dialog-field"
+          />
+        </AppFormItem>
+      </AppForm>
+      <template #footer>
+        <AppButton variant="secondary" @click="editVisible = false">
+          {{ t("page.members.cancel") }}
+        </AppButton>
+        <AppButton
+          variant="primary"
+          :loading="editing"
+          :disabled="editing"
+          @click="onEdit"
+        >
+          {{ editing ? t("page.members.saving") : t("page.members.save") }}
+        </AppButton>
+      </template>
+    </AppDialog>
+
+    <AppDialog
       v-model="passwordDialog.visible"
       :title="t('page.members.initialPasswordTitle')"
       width="440px"
@@ -370,6 +510,19 @@ onMounted(async () => {
   width: 100%;
 }
 
+.search-input {
+  width: 260px;
+}
+
+.status-filter {
+  width: 150px;
+}
+
+.total-text {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .password-warning {
   margin-bottom: var(--space-4);
 }
@@ -396,6 +549,11 @@ onMounted(async () => {
 }
 
 @media (max-width: 639px) {
+  .search-input,
+  .status-filter {
+    width: 100%;
+  }
+
   .app-form :deep(.el-input),
   .app-form :deep(.el-select) {
     width: 100%;

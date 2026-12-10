@@ -306,6 +306,22 @@ describe("query list API", () => {
     expect(hugeBody.queries).toHaveLength(5);
   });
 
+  it("filters by query text case-insensitively", async () => {
+    const list = await fetchQueries("?q=IPHONE", { cookie: adminCookie });
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as {
+      total: number;
+      queries: Array<{ text: string }>;
+    };
+    expect(body.total).toBe(1);
+    expect(body.queries[0]?.text).toBe("iphone 15 手机壳");
+
+    const none = await fetchQueries("?q=no-such-query", { cookie: adminCookie });
+    const noneBody = (await none.json()) as { total: number; queries: unknown[] };
+    expect(noneBody.total).toBe(0);
+    expect(noneBody.queries).toEqual([]);
+  });
+
   it("lets any tenant member read the list, but not other tenants", async () => {
     const rater = await fetchQueries("", { cookie: raterCookie });
     expect(rater.status).toBe(200);

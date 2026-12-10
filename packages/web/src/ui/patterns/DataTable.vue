@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance } from "vue";
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElTable, ElTableColumn } from "element-plus";
 import { useIsCompact, useIsPhone } from "../../composables/useMediaQuery";
 
@@ -53,6 +53,40 @@ const emit = defineEmits<{
 
 const isPhone = useIsPhone();
 const isCompact = useIsCompact();
+const rootRef = ref<HTMLElement | null>(null);
+let headerObserver: MutationObserver | null = null;
+
+/** Element Plus renders <th> without `scope`, so add the column scope once
+ *  the desktop table exists and keep it on later renders. Body cells live in
+ *  a separate table, so cross-table `headers` references are invalid here;
+ *  `scope` is the safe improvement for the header table itself. */
+function markTableHeaders(): void {
+  if (isPhone.value) return;
+  rootRef.value?.querySelectorAll("th").forEach((th) => {
+    if (!th.hasAttribute("scope")) th.setAttribute("scope", "col");
+  });
+}
+
+onMounted(() => {
+  void nextTick(markTableHeaders);
+  if (rootRef.value && typeof MutationObserver !== "undefined") {
+    headerObserver = new MutationObserver(markTableHeaders);
+    headerObserver.observe(rootRef.value, { childList: true, subtree: true });
+  }
+});
+
+onBeforeUnmount(() => {
+  headerObserver?.disconnect();
+  headerObserver = null;
+});
+
+watch(
+  [() => props.rows, () => props.columns],
+  () => {
+    void nextTick(markTableHeaders);
+  },
+  { flush: "post" },
+);
 
 // Cards behave like buttons only when the consumer listens for row clicks.
 const instance = getCurrentInstance();
@@ -120,6 +154,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
 
 <template>
   <div
+    ref="rootRef"
     class="data-table"
     :class="{ 'data-table--loading': loading, 'data-table--cards': isPhone }"
     :aria-busy="loading"

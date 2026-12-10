@@ -308,6 +308,41 @@ describe("project management route", () => {
   });
 });
 
+describe("management-only project assets", () => {
+  it("gates search sources, golden bank and LLM configs to PM/admin", () => {
+    for (const path of [
+      "/projects/p1/search-sources",
+      "/projects/p1/golden",
+      "/projects/p1/llm-configs",
+    ]) {
+      const resolved = router.resolve(path);
+      expect(resolved.matched.length, path).toBeGreaterThan(0);
+      expect(resolved.meta.roles, path).toEqual(["tenant_admin", "project_manager"]);
+    }
+  });
+
+  it("forbids raters from management-only assets via requireAuthGuard", async () => {
+    apiMock.mockResolvedValue({
+      user: { id: "u1", email: "a@b.com", name: "A", roles: ["rater"] },
+    });
+
+    for (const path of [
+      "/projects/p1/search-sources",
+      "/projects/p1/golden",
+      "/projects/p1/llm-configs",
+    ]) {
+      const to = {
+        path,
+        fullPath: path,
+        meta: router.resolve(path).meta,
+      } as never;
+      await expect(requireAuthGuard(to, {} as never, {} as never), path).resolves.toEqual({
+        path: "/403",
+      });
+    }
+  });
+});
+
 describe("my records route", () => {
   it("has a project-scoped my-records route", () => {
     expect(router.resolve("/projects/p1/my").matched.length).toBeGreaterThan(0);

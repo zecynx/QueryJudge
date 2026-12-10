@@ -60,6 +60,7 @@ const SOURCE_TYPES: SourceType[] = ["generic", "elasticsearch", "solr"];
 const AUTH_TYPES: AuthType[] = ["none", "header", "query"];
 
 const items = ref<SearchSource[]>([]);
+const search = ref("");
 const loading = ref(true);
 const loadError = ref("");
 const deletingId = ref<string | null>(null);
@@ -122,8 +123,16 @@ const columns = computed(() => [
   },
 ]);
 
+const filteredItems = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  if (!query) return items.value;
+  return items.value.filter((source) =>
+    [source.name, source.type, source.endpoint].join(" ").toLowerCase().includes(query),
+  );
+});
+
 const rows = computed<Record<string, unknown>[]>(() =>
-  items.value.map((source) => ({
+  filteredItems.value.map((source) => ({
     ...source,
     auth: authLabel(source.auth_config.type),
   })),
@@ -449,8 +458,14 @@ onMounted(() => {
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
     <FilterBar>
+      <AppInput
+        v-model="search"
+        :placeholder="t('page.searchSources.searchPlaceholder')"
+        clearable
+        class="search-input"
+      />
       <span class="total-text">
-        {{ t("page.searchSources.count", { count: items.length }) }}
+        {{ t("page.searchSources.count", { count: filteredItems.length }) }}
       </span>
     </FilterBar>
 
@@ -656,6 +671,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.search-input {
+  width: 280px;
+}
+
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -741,6 +760,10 @@ onMounted(() => {
 }
 
 @media (max-width: 639px) {
+  .search-input {
+    width: 100%;
+  }
+
   .test-row {
     flex-wrap: wrap;
   }

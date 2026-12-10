@@ -136,6 +136,20 @@ function clickTab(label: string): void {
   tab?.click();
 }
 
+function hasButton(label: string): boolean {
+  return [...document.querySelectorAll("button")].some(
+    (button) => button.textContent?.trim() === label,
+  );
+}
+
+function findButton(label: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent?.includes(label),
+  );
+  expect(button, `button ${label}`).toBeDefined();
+  return button!;
+}
+
 async function mountPage(
   roles: string[],
 ): Promise<{ el: HTMLElement; app: ReturnType<typeof createApp> }> {
@@ -218,6 +232,35 @@ describe("round detail workbench", () => {
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/qc");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r1/routing-report");
     expect(apiMock).not.toHaveBeenCalledWith("/api/projects/p1/rounds");
+    expect(hasButton("去标注")).toBe(true);
+    expect(hasButton("去仲裁")).toBe(false);
+  });
+
+  it("only offers the arbitration action to a PM who cannot rate", async () => {
+    mockApi();
+    await mountPage(["project_manager", "arbitrator"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("60%"));
+    expect(hasButton("去标注")).toBe(false);
+    expect(hasButton("去仲裁")).toBe(true);
+  });
+
+  it("keeps job details and coverage/funnel collapsed until requested", async () => {
+    mockApi();
+    await mountPage(["project_manager"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    expect(document.body.textContent).not.toContain("待分配");
+    expect(document.body.textContent).not.toContain("全量比对对");
+
+    findButton("任务进度").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("待分配"));
+
+    findButton("定稿来源与漏斗").click();
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("定稿来源覆盖");
+      expect(document.body.textContent).toContain("全量比对对");
+    });
   });
 
   it("reloads metrics and routing when a manager's round status changes", async () => {

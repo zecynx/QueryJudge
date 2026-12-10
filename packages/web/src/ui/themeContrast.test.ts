@@ -112,4 +112,19 @@ describe("theme contrast", () => {
       expect(tokens).toContain(token);
     }
   });
+
+  it("keeps dark metadata text at AA on every surface", () => {
+    const dark = tokens.slice(tokens.indexOf("html.dark {"));
+    const value = (name: string) => {
+      const match = dark.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
+      expect(match, name).not.toBeNull();
+      return match![1];
+    };
+    const faint = value("--text-faint");
+    for (const surface of ["--bg", "--surface", "--surface-raised"]) {
+      expect(contrast(faint, value(surface)), `${faint} on ${surface}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+  });
 });

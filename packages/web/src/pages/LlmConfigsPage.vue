@@ -529,6 +529,10 @@ function rosterGateTone(config: LlmConfig): "success" | "danger" | "neutral" {
   return "neutral";
 }
 
+function rosterGatePassed(config: LlmConfig): boolean {
+  return rosterGateLabel(latestRunFor(config)) === "通过";
+}
+
 function rosterCalibrationDate(config: LlmConfig): string {
   const run = latestRunFor(config);
   if (!run) return t("page.llmConfigs.roster.noCalibration");
@@ -772,6 +776,9 @@ onUnmounted(stopPolling);
                 {{ t("page.llmConfigs.roster.gate") }}
               </span>
               <StatusBadge :label="rosterGate(config)" :tone="rosterGateTone(config)" />
+              <span v-if="!rosterGatePassed(config)" class="roster-card__gate-hint">
+                {{ t("page.llmConfigs.roster.gateHint") }}
+              </span>
             </div>
           </div>
 
@@ -1245,6 +1252,13 @@ onUnmounted(stopPolling);
   font-size: 10px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+.roster-card__gate-hint {
+  max-width: 180px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
 }
 .roster-card__model {
   margin: 0;

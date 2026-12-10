@@ -30,6 +30,7 @@ export default {
     navMembers: "成员",
     newEvaluation: "新建评测",
     noProject: "暂无项目",
+    projectSwitcher: "切换项目",
     logout: "退出登录",
     demoBanner: "演示实例 · 数据每日 03:17 (UTC) 重置，可放心操作",
     projectInvalid: "项目不存在或已被删除，已切换到当前项目",
@@ -38,6 +39,7 @@ export default {
     title: "API Token",
     subtitle: "用于脚本与 CI 访问 API 的长期凭据，明文仅在创建时显示一次",
     create: "创建 Token",
+    listTitle: "你的 Token",
     colName: "名称",
     colPrefix: "前缀",
     colCreatedAt: "创建时间",
@@ -120,7 +122,7 @@ export default {
   page: {
     dashboard: {
       title: "运行台",
-      subtitle: "项目当前运行状态：焦点轮次、最近轮次与质量信号",
+      subtitle: "项目当前运行状态：焦点轮次、健康信号与深入分析",
       subtitleRater: "焦点轮次、最近轮次与待办入口",
       viewAllRounds: "全部轮次",
       createRound: "新建评测轮次",
@@ -133,6 +135,7 @@ export default {
         title: "焦点轮次",
         description: "优先展示进行中的轮次；没有进行中时展示最近一轮",
         progress: "已定稿 {finalized} / 共 {total} 对",
+        progressLabel: "焦点轮次进度：{name}",
         open: "查看轮次",
         goRate: "去标注",
         goArbitrate: "去仲裁",
@@ -149,6 +152,16 @@ export default {
           human_llm: "AI + 人",
           human: "双人评",
         },
+      },
+      health: {
+        title: "健康信号",
+        description: "焦点轮次的四个关键信号，详细报表收在深入分析中",
+      },
+      advanced: {
+        title: "深入分析",
+        description: "最近轮次、定稿来源、质量信号、路由与 AI 评分员",
+        expand: "展开",
+        collapse: "收起",
       },
       work: {
         title: "待办入口",
@@ -228,6 +241,8 @@ export default {
     projects: {
       title: "项目",
       subtitle: "创建、重命名与删除项目；点击项目行进入其评测空间",
+      searchPlaceholder: "搜索项目名称",
+      count: "共 {count} 个项目",
       create: "新建项目",
       name: "名称",
       createdAt: "创建时间",
@@ -270,6 +285,15 @@ export default {
       createdAt: "创建时间",
       actions: "操作",
       resetPassword: "重置密码",
+      edit: "编辑",
+      editDialogTitle: "编辑成员",
+      editError: "成员信息保存失败，请稍后重试",
+      editErrorLastAdmin: "不能禁用租户的最后一位管理员",
+      save: "保存",
+      saving: "保存中…",
+      searchPlaceholder: "搜索姓名或邮箱",
+      statusFilter: "按状态筛选",
+      count: "共 {count} 位成员",
       empty: "暂无成员",
       emptyHint: "邀请第一位成员，按角色分配标注、仲裁或管理权限",
       inviteDialogTitle: "邀请成员",
@@ -312,10 +336,23 @@ export default {
         metrics: "指标",
         routing: "路由",
       },
+      job: {
+        title: "任务进度",
+        description: "抓取、LLM 投票、状态计数与标签复用",
+      },
+      analysis: {
+        title: "定稿来源与漏斗",
+        description: "覆盖率构成与级联升级漏斗",
+      },
+      advanced: {
+        expand: "展开",
+        collapse: "收起",
+      },
       hero: {
         summary: "AI 独立定稿 {ai} 对，人工参与 {human} 对，共 {total} 对",
         summaryNoMetrics: "已定稿 {finalized} / 共 {total} 对",
         finalized: "已定稿 {finalized} 对",
+        progressLabel: "轮次定稿进度",
       },
       kpi: {
         title: "关键指标",
@@ -593,6 +630,7 @@ export default {
       title: "查询集",
       subtitle: "从查询库抽样的可复用查询子集，供评测轮次直接取用",
       count: "共 {count} 个查询集",
+      searchPlaceholder: "搜索查询集名称",
       create: "抽样建集",
       loadError: "集合列表加载失败，请稍后重试",
       empty: "暂无查询集，请通过抽样建集创建",
@@ -716,6 +754,8 @@ export default {
     rounds: {
       title: "评测轮次",
       subtitle: "每一轮＝一次完整的判分与指标计算，可跨轮对比",
+      count: "共 {count} 轮",
+      filterStatus: "按状态筛选轮次",
     },
     projectEmpty: {
       description: "当前租户还没有项目",
@@ -747,6 +787,8 @@ export default {
     projectDetail: {
       queries: {
         total: "共 {count} 条查询",
+        searchPlaceholder: "搜索查询文本",
+        noMatch: "没有匹配的查询",
         import: "导入查询",
         colText: "查询文本",
         colCategory: "类目",
@@ -780,7 +822,9 @@ export default {
         create: "新建评测轮次",
         colName: "名称",
         colStatus: "状态",
+        colMode: "模式",
         colProgress: "进度",
+        progressLabel: "轮次进度：{name}",
         colCreatedAt: "创建时间",
         empty: "暂无轮次",
         loadError: "轮次列表加载失败，请稍后重试",
@@ -942,6 +986,7 @@ export default {
     searchSources: {
       title: "搜索源",
       subtitle: "配置召回搜索 API，保存后可测试连接并映射返回结果",
+      searchPlaceholder: "搜索名称、类型或端点",
       create: "新建搜索源",
       loadError: "搜索源列表加载失败，请稍后重试",
       empty: "暂无搜索源，请先创建",
@@ -1020,6 +1065,7 @@ export default {
         description: "每个模型的最新校准结果与置信度门禁",
         count: "{count} 个评分员",
         gate: "门禁",
+        gateHint: "先运行校准，门禁通过后才会启用置信度路由",
         accuracy: "准确率",
         kappa: "加权 κ",
         ece: "ECE",
@@ -1192,6 +1238,7 @@ export default {
       title: "准入考试",
       retry: "重试",
       progress: "第 {current} / {total} 题",
+      progressLabel: "考试进度",
       submit: "提交",
       submitting: "提交中…",
       reasonLabel: "理由（可选）",
@@ -1227,6 +1274,12 @@ export default {
       loadError: "绩效数据加载失败，请稍后重试",
       csvError: "CSV 下载失败，请稍后重试",
       noValue: "—",
+      summary: {
+        raters: "标注员",
+        arbitrators: "仲裁员",
+        llmJudges: "LLM 评分员",
+        judgments: "判定记录",
+      },
       filter: {
         startPlaceholder: "开始日期",
         endPlaceholder: "结束日期",
@@ -1264,6 +1317,7 @@ export default {
       },
       judgments: {
         title: "判定明细",
+        description: "判定明细使用独立筛选，不受上方日期与轮次条件影响",
         filterUser: "按标注员筛选",
         filterRound: "按轮次筛选",
         colTime: "时间",
@@ -1288,6 +1342,7 @@ export default {
     goldenBank: {
       title: "黄金题库",
       subtitle: "人工维护的标准答案题，用于准入考试、任务内混入与 LLM 校准",
+      searchPlaceholder: "搜索查询或商品标题",
       add: "入库",
       calibrate: "去校准",
       count: "共 {count} 道黄金题",

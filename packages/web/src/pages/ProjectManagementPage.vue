@@ -15,6 +15,7 @@ import {
   DataTable,
   EmptyState,
   ErrorState,
+  FilterBar,
   PageHeader,
   confirm,
   type FormInstance,
@@ -35,6 +36,7 @@ const loading = ref(true);
 const loadError = ref("");
 const actionError = ref("");
 const projects = ref<Project[]>([]);
+const search = ref("");
 const deletingId = ref<string | null>(null);
 
 const dialogVisible = ref(false);
@@ -71,9 +73,12 @@ const columns = computed(() => [
   },
 ]);
 
-const rows = computed<Record<string, unknown>[]>(
-  () => projects.value as unknown as Record<string, unknown>[],
-);
+const rows = computed<Record<string, unknown>[]>(() => {
+  const query = search.value.trim().toLowerCase();
+  return projects.value
+    .filter((project) => query === "" || project.name.toLowerCase().includes(query))
+    .map((project) => ({ ...project }));
+});
 
 function asProject(row: Record<string, unknown>): Project {
   return row as unknown as Project;
@@ -227,6 +232,16 @@ onMounted(load);
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />
     <AppAlert v-if="actionError" type="error" :title="actionError" :closable="false" />
 
+    <FilterBar>
+      <AppInput
+        v-model="search"
+        :placeholder="t('page.projects.searchPlaceholder')"
+        clearable
+        class="search-input"
+      />
+      <span class="total-text">{{ t("page.projects.count", { count: rows.length }) }}</span>
+    </FilterBar>
+
     <DataTable
       v-if="loading || projects.length > 0"
       :columns="columns"
@@ -351,6 +366,15 @@ onMounted(load);
 </template>
 
 <style scoped>
+.search-input {
+  width: 260px;
+}
+
+.total-text {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .project-link {
   color: var(--accent);
   font-weight: 500;
@@ -369,6 +393,10 @@ onMounted(load);
 }
 
 @media (max-width: 639px) {
+  .search-input {
+    width: 100%;
+  }
+
   .app-form :deep(.el-input) {
     width: 100%;
   }

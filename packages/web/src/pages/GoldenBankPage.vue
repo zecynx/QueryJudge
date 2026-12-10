@@ -47,6 +47,7 @@ interface QueryOption {
 }
 
 const items = ref<GoldenTask[]>([]);
+const search = ref("");
 const loading = ref(true);
 const loadError = ref("");
 const levels = ref(4);
@@ -114,8 +115,16 @@ const columns = computed(() => [
   },
 ]);
 
+const filteredItems = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  if (!query) return items.value;
+  return items.value.filter((item) =>
+    [item.query_text, item.product?.title ?? ""].join(" ").toLowerCase().includes(query),
+  );
+});
+
 const rows = computed<Record<string, unknown>[]>(() =>
-  items.value.map((item) => ({
+  filteredItems.value.map((item) => ({
     ...item,
     productTitle: item.product?.title ?? "",
   })),
@@ -375,8 +384,14 @@ onMounted(async () => {
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
     <FilterBar>
+      <AppInput
+        v-model="search"
+        :placeholder="t('page.goldenBank.searchPlaceholder')"
+        clearable
+        class="search-input"
+      />
       <span class="total-text">
-        {{ t("page.goldenBank.count", { count: items.length }) }}
+        {{ t("page.goldenBank.count", { count: filteredItems.length }) }}
       </span>
     </FilterBar>
 
@@ -548,6 +563,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.search-input {
+  width: 280px;
+}
+
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -581,5 +600,11 @@ onMounted(async () => {
 
 .product-missing {
   color: var(--text-muted);
+}
+
+@media (max-width: 639px) {
+  .search-input {
+    width: 100%;
+  }
 }
 </style>

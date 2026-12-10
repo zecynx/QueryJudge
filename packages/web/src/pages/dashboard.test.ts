@@ -16,9 +16,11 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+const routerMocks = vi.hoisted(() => ({ push: vi.fn() }));
+
 vi.mock("vue-router", () => ({
   useRoute: () => ({ params: { id: "p1" }, query: {} }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: routerMocks.push, replace: vi.fn() }),
 }));
 
 import { api } from "../api/client";
@@ -46,6 +48,22 @@ const ROUNDS = [
     judging: { mode: "llm_cascade", llm_config_ids: ["c1", "c2"] },
   },
 ];
+
+const HEALTH = {
+  agreement: { rate: 0.75, agreed: 3, judged: 4 },
+  golden: { accuracy: 0.5, correct: 1, served: 2 },
+  routing: { total: 10, escalated: 4, rate: 0.4, token_savings: 0.4 },
+};
+
+const DASHBOARD = {
+  rounds: ROUNDS,
+  focus_round_id: "r2",
+  health: HEALTH,
+  llm_configs: [
+    { id: "c1", name: "主力模型", enabled: true },
+    { id: "c2", name: "兜底模型", enabled: false },
+  ],
+};
 
 const METRICS = {
   round_id: "r2",
@@ -96,6 +114,9 @@ const CONFIGS = {
 
 function mockApi(options: { metricsFails?: boolean; tokenSavings?: number | null } = {}): void {
   apiMock.mockImplementation((path: string) => {
+    if (path === "/api/projects/p1/dashboard") {
+      return Promise.resolve(DASHBOARD);
+    }
     if (path === "/api/projects/p1/rounds") {
       return Promise.resolve({ rounds: ROUNDS });
     }
@@ -121,8 +142,8 @@ function mockApi(options: { metricsFails?: boolean; tokenSavings?: number | null
   });
 }
 
-function metricTile(label: string): HTMLElement | undefined {
-  return [...document.querySelectorAll<HTMLElement>(".metric-tile")].find(
+function metricTile(label: string, root: ParentNode = document): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>(".metric-tile")].find(
     (tile) => tile.querySelector(".metric-tile__label")?.textContent?.trim() === label,
   );
 }
@@ -146,42 +167,81 @@ async function mountDashboard(roles: string[]): Promise<HTMLElement> {
   return el;
 }
 
+function findButton(text: string): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim().includes(text),
+  );
+}
+
 beforeEach(() => {
   apiMock.mockReset();
+  routerMocks.push.mockReset();
   document.body.innerHTML = "";
 });
 
 describe("dashboard page", () => {
-  it("renders the focus round and management KPIs for a PM", async () => {
+  it("keeps the manager first screen to focus, health signals and the advanced toggle", async () => {
     mockApi();
     await mountDashboard(["project_manager"]);
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
-    expect(document.body.textContent).toContain("第 2 轮");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
     expect(document.body.textContent).toContain("AI 级联");
     expect(document.body.textContent).toContain("项目当前运行状态");
     expect(document.body.textContent).toContain("新建评测轮次");
-    expect(document.body.textContent).toContain("Token 节省");
-    expect(document.body.textContent).toContain("40.0%");
+    expect(document.body.textContent).toContain("深入分析");
+
+    expect(metricTile("双评一致率")?.textContent).toContain("75.0%");
+    expect(metricTile("黄金题准确率")?.textContent).toContain("50.0%");
+    expect(metricTile("升级率")?.textContent).toContain("40.0%");
+    expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
+
+    // Detailed reports are lazy: the aggregate endpoint is the only request
+    // needed for the first screen.
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/dashboard");
+    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/metrics");
+    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/qc");
+    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/routing-report");
+    expect(document.body.textContent).not.toContain("AI 独立定稿");
   });
 
-  it("shows work entry points but no management KPIs to a rater", async () => {
+  it("loads the detailed reports only when the manager expands the advanced area", async () => {
+    mockApi();
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
+
+    findButton("深入分析")!.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/metrics");
+    expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/qc");
+    expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/routing-report");
+    expect(document.body.textContent).toContain("质量信号");
+    expect(document.body.textContent).toContain("路由信号");
+    expect(document.body.textContent).toContain("AI 评分员");
+    expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
+  });
+
+  it("shows work entry points and recent rounds but no management health to a rater", async () => {
     mockApi();
     await mountDashboard(["rater"]);
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("去标注"));
     expect(document.body.textContent).toContain("第 2 轮");
     expect(document.body.textContent).toContain("焦点轮次、最近轮次与待办入口");
+    expect(document.body.textContent).toContain("最近轮次");
     expect(document.body.textContent).not.toContain("新建评测");
-    expect(document.body.textContent).not.toContain("AI 独立定稿");
-    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/metrics");
-    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/qc");
-    expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/routing-report");
+    expect(document.body.textContent).not.toContain("健康信号");
+    expect(document.body.textContent).not.toContain("深入分析");
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/rounds");
+    expect(apiMock).not.toHaveBeenCalledWith("/api/projects/p1/dashboard");
   });
 
-  it("shows a metrics section error without blanking the focus round", async () => {
+  it("shows a metrics error inside the expanded area without blanking the focus round", async () => {
     mockApi({ metricsFails: true });
     await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
+
+    findButton("深入分析")!.click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("指标加载失败"));
     expect(document.body.textContent).toContain("第 2 轮");
@@ -191,9 +251,13 @@ describe("dashboard page", () => {
   it("keeps token savings visible when metrics fail but routing succeeds", async () => {
     mockApi({ metricsFails: true });
     await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
+    findButton("深入分析")!.click();
 
     await vi.waitFor(() => {
-      expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
+      const advanced = document.querySelector("#dashboard-advanced");
+      expect(advanced).not.toBeNull();
+      expect(metricTile("Token 节省", advanced!)?.textContent).toContain("40.0%");
     });
     expect(document.body.textContent).toContain("指标加载失败");
   });
@@ -201,9 +265,13 @@ describe("dashboard page", () => {
   it("shows a dash for token savings when routing has no value", async () => {
     mockApi({ metricsFails: true, tokenSavings: null });
     await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
+    findButton("深入分析")!.click();
 
     await vi.waitFor(() => {
-      expect(metricTile("Token 节省")?.textContent).toContain("—");
+      const advanced = document.querySelector("#dashboard-advanced");
+      expect(advanced).not.toBeNull();
+      expect(metricTile("Token 节省", advanced!)?.textContent).toContain("—");
     });
   });
 
@@ -215,5 +283,19 @@ describe("dashboard page", () => {
       expect(document.body.textContent).toContain("项目还没有评测轮次"),
     );
     expect(document.body.textContent).toContain("新建评测轮次");
+  });
+
+  it("deep-links the create CTA straight into the round wizard", async () => {
+    mockApi();
+    await mountDashboard(["project_manager"]);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("新建评测轮次"));
+    const create = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.trim() === "新建评测轮次",
+    );
+    expect(create, "create CTA should render").toBeDefined();
+    create!.click();
+
+    expect(routerMocks.push).toHaveBeenCalledWith("/projects/p1/rounds?create=1");
   });
 });

@@ -7,6 +7,7 @@ import { ApiError, api } from "../api/client";
 import QuerySetWizardDialog from "../components/QuerySetWizardDialog.vue";
 import {
   AppButton,
+  AppInput,
   AppPagination,
   AppPopconfirm,
   AppTag,
@@ -52,6 +53,7 @@ interface SetDetail {
 }
 
 const sets = ref<QuerySetRow[]>([]);
+const search = ref("");
 const loading = ref(false);
 const loadError = ref("");
 const deletingId = ref<string | null>(null);
@@ -118,9 +120,12 @@ const setColumns = computed(() => [
   },
 ]);
 
-const setRows = computed<Record<string, unknown>[]>(() =>
-  sets.value.map((set) => ({ ...set })),
-);
+const setRows = computed<Record<string, unknown>[]>(() => {
+  const query = search.value.trim().toLowerCase();
+  return sets.value
+    .filter((set) => query === "" || set.name.toLowerCase().includes(query))
+    .map((set) => ({ ...set }));
+});
 
 const memberColumns = computed(() => [
   {
@@ -334,8 +339,14 @@ onMounted(load);
       <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
       <FilterBar>
+        <AppInput
+          v-model="search"
+          :placeholder="t('page.querySets.searchPlaceholder')"
+          clearable
+          class="search-input"
+        />
         <span class="total-text">
-          {{ t("page.querySets.count", { count: sets.length }) }}
+          {{ t("page.querySets.count", { count: setRows.length }) }}
         </span>
       </FilterBar>
 
@@ -445,6 +456,10 @@ onMounted(load);
 </template>
 
 <style scoped>
+.search-input {
+  width: 260px;
+}
+
 .total-text {
   color: var(--text-muted);
   font-size: 12px;
@@ -506,6 +521,12 @@ onMounted(load);
 @media (max-width: 959px) {
   .spec-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .search-input {
+    width: 100%;
   }
 }
 </style>

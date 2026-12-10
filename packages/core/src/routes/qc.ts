@@ -59,7 +59,7 @@ async function findOwningRound(
  * marginals kappa relies on. (The dispatch cap is two initial assignments
  * per pair, so there are never more.)
  */
-async function doubleJudgedGradePairs(
+export async function doubleJudgedGradePairs(
   db: Db,
   roundId: string,
 ): Promise<Array<[number, number]>> {

@@ -188,6 +188,21 @@ describe("performance page", () => {
     expect(el.querySelector(".app-pagination")).not.toBeNull();
   });
 
+  it("summarizes report coverage and marks the drilldown filter scope", async () => {
+    apiMock.mockImplementation((path: string) => mockPerformance(path));
+    const el = mountPage(PerformancePage);
+
+    await vi.waitFor(() => expect(el.textContent).toContain("张三"));
+
+    const summary = el.querySelector(".performance-summary");
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain("标注员");
+    expect(summary?.textContent).toContain("仲裁员");
+    expect(summary?.textContent).toContain("LLM 评分员");
+    expect(summary?.textContent).toContain("判定记录");
+    expect(el.textContent).toContain("判定明细使用独立筛选");
+  });
+
   it("reloads with the round filter and downloads the matching CSV", async () => {
     apiMock.mockImplementation((path: string) => mockPerformance(path));
     const fetchMock = vi.fn().mockResolvedValue({

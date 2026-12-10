@@ -121,9 +121,9 @@ export const router = createRouter({
         },
         { path: "projects/:id/rounds", component: RoundsPage },
         { path: "projects/:id/rounds/:roundId", component: RoundDetailPage },
-        { path: "projects/:id/golden", component: GoldenBankPage },
-        { path: "projects/:id/search-sources", component: SearchSourcesPage },
-        { path: "projects/:id/llm-configs", component: LlmConfigsPage },
+        { path: "projects/:id/golden", component: GoldenBankPage, meta: { roles: ["tenant_admin", "project_manager"] } },
+        { path: "projects/:id/search-sources", component: SearchSourcesPage, meta: { roles: ["tenant_admin", "project_manager"] } },
+        { path: "projects/:id/llm-configs", component: LlmConfigsPage, meta: { roles: ["tenant_admin", "project_manager"] } },
         {
           path: "projects/:id/performance",
           component: PerformancePage,

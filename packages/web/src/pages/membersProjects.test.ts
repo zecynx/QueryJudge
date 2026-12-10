@@ -110,7 +110,13 @@ async function openSelect(wrapper: HTMLElement, label: string): Promise<void> {
     const options = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")];
     expect(options.some((option) => option.textContent?.trim() === label)).toBe(true);
   });
-  const option = [...document.querySelectorAll<HTMLElement>(".el-select-dropdown__item")].find(
+  const poppers = [...document.querySelectorAll<HTMLElement>(".el-select__popper")];
+  const visible = poppers.filter((popper) => {
+    const style = popper.getAttribute("style") ?? "";
+    return !style.includes("display: none");
+  });
+  const root = visible.at(-1) ?? document;
+  const option = [...root.querySelectorAll<HTMLElement>(".el-select-dropdown__item")].find(
     (item) => item.textContent?.trim() === label,
   );
   option!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -150,6 +156,66 @@ describe("members page", () => {
     expect(el.querySelector(".data-table")?.textContent).toContain("正常");
     expect(el.querySelector(".data-table")?.textContent).toContain("已禁用");
     expect(findRowButton("重置密码")).toBeDefined();
+  });
+
+  it("edits a member name and account status", async () => {
+    apiMock.mockImplementation((path: string, options: RequestInit = {}) => {
+      if (path === "/api/members" && !options.method) return Promise.resolve({ members: MEMBERS });
+      if (path === "/api/members/u1" && options.method === "PATCH") {
+        return Promise.resolve({
+          ...MEMBERS[0],
+          name: "管理员二号",
+          status: "disabled",
+        });
+      }
+      if (path === "/api/roles/available") {
+        return Promise.resolve({ roles: ["tenant_admin", "project_manager", "rater", "arbitrator"] });
+      }
+      return Promise.resolve({});
+    });
+
+    const el = mountPage(MembersPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("admin@example.com"));
+
+    findRowButton("编辑")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".el-dialog")).not.toBeNull());
+
+    typeInto(
+      document.querySelector<HTMLInputElement>(".el-dialog .app-input input")!,
+      "管理员二号",
+    );
+    await openSelect(
+      document.querySelector<HTMLElement>(".el-dialog .app-select .el-select__wrapper")!,
+      "已禁用",
+    );
+    findButton("保存")!.click();
+
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith("/api/members/u1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "管理员二号", status: "disabled" }),
+      }),
+    );
+  });
+
+  it("filters members by name or email", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/members") return Promise.resolve({ members: MEMBERS });
+      if (path === "/api/roles/available") {
+        return Promise.resolve({ roles: ["tenant_admin", "project_manager", "rater", "arbitrator"] });
+      }
+      return Promise.resolve({});
+    });
+
+    const el = mountPage(MembersPage);
+    await vi.waitFor(() => expect(el.textContent).toContain("admin@example.com"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "rater@example.com");
+
+    await vi.waitFor(() => {
+      expect(el.querySelector(".data-table")?.textContent).toContain("rater@example.com");
+      expect(el.querySelector(".data-table")?.textContent).not.toContain("admin@example.com");
+    });
   });
 
   it("invites a member and reveals the initial password only once", async () => {
@@ -260,6 +326,22 @@ describe("project management page", () => {
     await vi.waitFor(() =>
       expect(routerPush).toHaveBeenCalledWith("/projects/p1/rounds"),
     );
+  });
+
+  it("filters projects by name", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects") return Promise.resolve({ projects: PROJECTS });
+      return Promise.resolve({});
+    });
+
+    const el = mountPage(ProjectManagementPage, true);
+    await vi.waitFor(() => expect(el.textContent).toContain("项目一"));
+    typeInto(el.querySelector<HTMLInputElement>(".filter-bar input")!, "项目二");
+
+    await vi.waitFor(() => {
+      expect(el.querySelector(".data-table")?.textContent).toContain("项目二");
+      expect(el.querySelector(".data-table")?.textContent).not.toContain("项目一");
+    });
   });
 
   it("creates a project with the existing payload", async () => {

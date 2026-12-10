@@ -9,6 +9,7 @@ import { useIsCompact } from "../composables/useMediaQuery";
 import { useAuthStore } from "../stores/auth";
 import { useCurrentProjectStore } from "../stores/currentProject";
 import { buildNavSections } from "../utils/nav";
+import { pageViewKey } from "../utils/pageViewKey";
 import BrandLockup from "./BrandLockup.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 
@@ -57,7 +58,7 @@ async function onSelectProject(id: string): Promise<void> {
 
 function onCreateEvaluation(): void {
   if (!currentProject.currentId) return;
-  void router.push(`/projects/${currentProject.currentId}/rounds`);
+  void router.push(`/projects/${currentProject.currentId}/rounds?create=1`);
 }
 
 async function onLogout(): Promise<void> {
@@ -111,6 +112,7 @@ function onUserCommand(command: string): void {
           v-if="currentProject.projects.length > 0"
           :model-value="currentProject.currentId"
           class="project-switcher"
+          :aria-label="t('layout.projectSwitcher')"
           @change="onSelectProject"
         >
           <el-option
@@ -188,7 +190,7 @@ function onUserCommand(command: string): void {
       </el-aside>
       <el-main class="app-main">
         <div v-if="isDemoInstance" class="demo-banner">{{ t("layout.demoBanner") }}</div>
-        <router-view />
+        <router-view :key="pageViewKey(route.params)" />
       </el-main>
     </el-container>
   </el-container>

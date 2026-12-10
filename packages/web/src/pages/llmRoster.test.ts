@@ -179,6 +179,18 @@ describe("AI judge roster", () => {
     expect(document.body.textContent).toContain("模型");
   });
 
+  it("tells managers what to do when the confidence gate is not passing", async () => {
+    mockApi();
+    const el = await mountPage();
+    await vi.waitFor(() => expect(el.textContent).toContain("主力评分员"));
+
+    const card = rosterCard("主力评分员");
+    expect(card?.querySelector(".roster-card__gate-hint")?.textContent).toContain(
+      "先运行校准",
+    );
+    expect(card?.textContent).toContain("未通过");
+  });
+
   it("renders each config with its latest metrics and gate label", async () => {
     mockApi();
     const el = await mountPage();

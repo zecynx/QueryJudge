@@ -16,6 +16,7 @@ import {
   FilterBar,
   PageHeader,
   SectionHeader,
+  MetricTile,
   toast,
 } from "../ui";
 
@@ -279,6 +280,13 @@ const raterRows = computed(() => asTableRows(report.value?.raters ?? []));
 const arbitratorRows = computed(() => asTableRows(report.value?.arbitrators ?? []));
 const llmJudgeRows = computed(() => asTableRows(report.value?.llm_judges ?? []));
 
+const summaryCounts = computed(() => ({
+  raters: report.value?.raters.length ?? 0,
+  arbitrators: report.value?.arbitrators.length ?? 0,
+  llmJudges: report.value?.llm_judges.length ?? 0,
+  judgments: judgmentTotal.value,
+}));
+
 // --- Formatting ---
 
 /** Rates arrive as 0-1 fractions; render as percentages with one decimal.
@@ -469,6 +477,22 @@ onMounted(() => {
       />
     </FilterBar>
 
+    <div v-if="report" class="performance-summary metric-grid">
+      <MetricTile :label="t('page.performance.summary.raters')" :value="summaryCounts.raters" />
+      <MetricTile
+        :label="t('page.performance.summary.arbitrators')"
+        :value="summaryCounts.arbitrators"
+      />
+      <MetricTile
+        :label="t('page.performance.summary.llmJudges')"
+        :value="summaryCounts.llmJudges"
+      />
+      <MetricTile
+        :label="t('page.performance.summary.judgments')"
+        :value="summaryCounts.judgments"
+      />
+    </div>
+
     <ErrorState v-if="loadError" :title="loadError" @retry="load" />
 
     <div v-if="loading && !report" class="skeleton-stack">
@@ -544,7 +568,10 @@ onMounted(() => {
 
       <!-- Judgments drilldown -->
       <section class="report-card">
-        <SectionHeader :title="t('page.performance.judgments.title')">
+        <SectionHeader
+          :title="t('page.performance.judgments.title')"
+          :description="t('page.performance.judgments.description')"
+        >
           <template #actions>
             <div class="judgments-filters">
               <AppSelect

@@ -9,10 +9,13 @@ const props = withDefaults(
     value: number;
     tone?: ProgressTone;
     showLabel?: boolean;
+    /** Accessible name for the progressbar (screen readers announce it). */
+    label?: string;
   }>(),
   {
     tone: "accent",
     showLabel: false,
+    label: "进度",
   },
 );
 
@@ -32,6 +35,7 @@ const color = computed(() => `var(--${props.tone})`);
     :color="color"
     :show-text="showLabel"
     :stroke-width="6"
+    :aria-label="label"
   />
 </template>
 

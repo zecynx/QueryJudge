@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
@@ -114,10 +114,18 @@ const routingUnavailable = ref(false);
 
 const roundMode = ref<string | null>(null);
 const activeTab = ref("overview");
+const jobOpen = ref(false);
+const analysisOpen = ref(false);
 
 // Retry of failed fetch jobs is PM/admin-only, same gate as the API.
 const canManageRound = computed(() =>
   (auth.user?.roles ?? []).some((role) => ["tenant_admin", "project_manager"].includes(role)),
+);
+const canRate = computed(() => (auth.user?.roles ?? []).includes("rater"));
+const canArbitrate = computed(() =>
+  (auth.user?.roles ?? []).some((role) =>
+    ["arbitrator", "tenant_admin", "project_manager"].includes(role),
+  ),
 );
 
 const tabs = computed(() => {
@@ -147,6 +155,10 @@ const reuseCounts = computed(() => [
 
 const isDraft = computed(() => progress.value?.status === "draft");
 const isCollecting = computed(() => progress.value?.status === "collecting");
+
+watch(isCollecting, (collecting) => {
+  if (collecting) jobOpen.value = true;
+});
 
 /** Bumped whenever a QC resample or an invalidation resolution changes the
  *  round's finalized data; the report / compare panels watch it and reload
@@ -590,10 +602,10 @@ onUnmounted(stopPolling);
           <AppButton v-if="isDraft" variant="primary" size="sm" :loading="starting" @click="onStart">
             {{ starting ? t("page.roundDetail.starting") : t("page.roundDetail.start") }}
           </AppButton>
-          <AppButton variant="secondary" size="sm" @click="goRating">
+          <AppButton v-if="canRate" variant="secondary" size="sm" @click="goRating">
             {{ t("page.roundDetail.goRating") }}
           </AppButton>
-          <AppButton variant="secondary" size="sm" @click="goArbitration">
+          <AppButton v-if="canArbitrate" variant="secondary" size="sm" @click="goArbitration">
             {{ t("page.roundDetail.goArbitration") }}
           </AppButton>
         </template>
@@ -625,88 +637,11 @@ onUnmounted(stopPolling);
           </div>
           <span class="hero__percent">{{ progress.percent }}%</span>
         </div>
-        <AppProgress :value="progress.percent" :tone="progressTone" />
-
-        <div v-if="fetchStats && isCollecting" class="fetch-area">
-          <div class="fetch-title">{{ t("page.roundDetail.fetch.title") }}</div>
-          <el-progress :percentage="fetchPercent" :stroke-width="14" class="fetch-bar" />
-          <div class="fetch-meta">
-            <span>{{ t("page.roundDetail.fetch.progress", { success: fetchStats.success, total: fetchStats.total }) }}</span>
-            <span>{{ t("page.roundDetail.fetch.pending", { count: fetchStats.pending }) }}</span>
-            <span v-if="fetchStats.failed > 0" class="fetch-failed">
-              {{ t("page.roundDetail.fetch.failed", { count: fetchStats.failed }) }}
-            </span>
-          </div>
-          <div class="fetch-hint">{{ t("page.roundDetail.fetch.collectingHint") }}</div>
-          <div v-if="canRetryFetch" class="fetch-actions">
-            <el-button size="small" type="warning" :loading="retryingFetch" @click="onRetryFetch">
-              {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
-            </el-button>
-          </div>
-          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
-          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
-        </div>
-        <!-- Once collecting finishes the area collapses to a one-line final
-             tally (plus the retry action while the round is still draft). -->
-        <div v-else-if="fetchStats" class="fetch-final">
-          <span>
-            {{ t("page.roundDetail.fetch.finalLine", { success: fetchStats.success, total: fetchStats.total, failed: fetchStats.failed }) }}
-          </span>
-          <el-button
-            v-if="canRetryFetch"
-            size="small"
-            type="warning"
-            :loading="retryingFetch"
-            @click="onRetryFetch"
-          >
-            {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
-          </el-button>
-          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
-          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
-        </div>
-
-        <!-- M7: LLM vote progress for rounds with LLM annotation. Shown
-             whenever llm jobs exist; the retry/fallback actions appear once
-             jobs have permanently failed (PM/admin only). -->
-        <div v-if="llmStats" class="fetch-area">
-          <div class="fetch-title">{{ t("page.roundDetail.llm.title") }}</div>
-          <el-progress :percentage="llmPercent" :stroke-width="14" class="fetch-bar" />
-          <div class="fetch-meta">
-            <span>{{ t("page.roundDetail.llm.progress", { success: llmStats.success, total: llmStats.total }) }}</span>
-            <span>{{ t("page.roundDetail.llm.pending", { count: llmStats.pending }) }}</span>
-            <span v-if="llmStats.failed > 0" class="fetch-failed">
-              {{ t("page.roundDetail.llm.failed", { count: llmStats.failed }) }}
-            </span>
-          </div>
-          <div class="fetch-hint">{{ t("page.roundDetail.llm.hint") }}</div>
-          <div v-if="canManageLlm" class="fetch-actions">
-            <el-button size="small" type="warning" :loading="retryingLlm" @click="onRetryLlm">
-              {{ retryingLlm ? t("page.roundDetail.llm.retrying") : t("page.roundDetail.llm.retry") }}
-            </el-button>
-            <el-button size="small" type="danger" @click="openFallbackDialog">
-              {{ t("page.roundDetail.llm.fallback") }}
-            </el-button>
-          </div>
-          <el-alert v-if="llmActionError" type="error" :title="llmActionError" class="fetch-alert" :closable="false" />
-          <el-alert v-if="llmActionNotice" type="success" :title="llmActionNotice" class="fetch-alert" :closable="false" />
-        </div>
-
-        <div class="status-counts">
-          <div v-for="item in statusCounts" :key="item.key" class="status-count">
-            <span class="status-count-label">{{ t(`page.roundDetail.count.${item.key}`) }}</span>
-            <span class="status-count-value">{{ item.count }}</span>
-          </div>
-        </div>
-
-        <div class="reuse-stats">
-          <span class="reuse-stats-title">{{ t("page.roundDetail.reuse.title") }}</span>
-          <div class="status-counts reuse-stats-counts">
-            <div v-for="item in reuseCounts" :key="item.key" class="status-count">
-              <span class="status-count-label">{{ t(`page.roundDetail.reuse.${item.key}`) }}</span>
-              <span class="status-count-value">{{ item.count }}</span>
-            </div>
-          </div>
-        </div>
+        <AppProgress
+          :value="progress.percent"
+          :tone="progressTone"
+          :label="t('page.roundDetail.hero.progressLabel')"
+        />
 
         <el-alert
           v-if="startError"
@@ -758,24 +693,179 @@ onUnmounted(stopPolling);
             :value="tokenSavingsValue"
           />
         </div>
+      </section>
 
-        <div v-if="metricsReport && coverageSegments.length > 0" class="coverage-block">
-          <h3 class="section-subtitle">{{ t("page.roundDetail.kpi.coverage") }}</h3>
-          <CoverageBar :segments="coverageSegments" />
+      <section class="overview-toggle-wrap">
+        <button
+          type="button"
+          class="overview-toggle"
+          :aria-expanded="jobOpen"
+          :aria-controls="jobOpen ? 'round-task-progress' : undefined"
+          @click="jobOpen = !jobOpen"
+        >
+          <span class="overview-toggle__copy">
+            <span class="overview-toggle__title">
+              {{ t("page.roundDetail.job.title") }}
+            </span>
+            <span class="overview-toggle__desc">
+              {{ t("page.roundDetail.job.description") }}
+            </span>
+          </span>
+          <span class="overview-toggle__action">
+            {{
+              jobOpen
+                ? t("page.roundDetail.advanced.collapse")
+                : t("page.roundDetail.advanced.expand")
+            }}
+          </span>
+        </button>
+      </section>
+
+      <div v-if="jobOpen" id="round-task-progress" class="overview-details">
+        <div v-if="fetchStats && isCollecting" class="fetch-area">
+          <div class="fetch-title">{{ t("page.roundDetail.fetch.title") }}</div>
+          <el-progress
+            :percentage="fetchPercent"
+            :stroke-width="14"
+            class="fetch-bar"
+            :aria-label="t('page.roundDetail.fetch.title')"
+          />
+          <div class="fetch-meta">
+            <span>{{ t("page.roundDetail.fetch.progress", { success: fetchStats.success, total: fetchStats.total }) }}</span>
+            <span>{{ t("page.roundDetail.fetch.pending", { count: fetchStats.pending }) }}</span>
+            <span v-if="fetchStats.failed > 0" class="fetch-failed">
+              {{ t("page.roundDetail.fetch.failed", { count: fetchStats.failed }) }}
+            </span>
+          </div>
+          <div class="fetch-hint">{{ t("page.roundDetail.fetch.collectingHint") }}</div>
+          <div v-if="canRetryFetch" class="fetch-actions">
+            <el-button size="small" type="warning" :loading="retryingFetch" @click="onRetryFetch">
+              {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
+            </el-button>
+          </div>
+          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
         </div>
+        <!-- Once collecting finishes the area collapses to a one-line final
+             tally (plus the retry action while the round is still draft). -->
+        <div v-else-if="fetchStats" class="fetch-final">
+          <span>
+            {{ t("page.roundDetail.fetch.finalLine", { success: fetchStats.success, total: fetchStats.total, failed: fetchStats.failed }) }}
+          </span>
+          <el-button
+            v-if="canRetryFetch"
+            size="small"
+            type="warning"
+            :loading="retryingFetch"
+            @click="onRetryFetch"
+          >
+            {{ retryingFetch ? t("page.roundDetail.fetch.retrying") : t("page.roundDetail.fetch.retry") }}
+          </el-button>
+          <el-alert v-if="retryFetchError" type="error" :title="retryFetchError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="retryFetchNotice" type="success" :title="retryFetchNotice" class="fetch-alert" :closable="false" />
+        </div>
+
+        <!-- M7: LLM vote progress for rounds with LLM annotation. Shown
+             whenever llm jobs exist; the retry/fallback actions appear once
+             jobs have permanently failed (PM/admin only). -->
+        <div v-if="llmStats" class="fetch-area">
+          <div class="fetch-title">{{ t("page.roundDetail.llm.title") }}</div>
+          <el-progress
+            :percentage="llmPercent"
+            :stroke-width="14"
+            class="fetch-bar"
+            :aria-label="t('page.roundDetail.llm.title')"
+          />
+          <div class="fetch-meta">
+            <span>{{ t("page.roundDetail.llm.progress", { success: llmStats.success, total: llmStats.total }) }}</span>
+            <span>{{ t("page.roundDetail.llm.pending", { count: llmStats.pending }) }}</span>
+            <span v-if="llmStats.failed > 0" class="fetch-failed">
+              {{ t("page.roundDetail.llm.failed", { count: llmStats.failed }) }}
+            </span>
+          </div>
+          <div class="fetch-hint">{{ t("page.roundDetail.llm.hint") }}</div>
+          <div v-if="canManageLlm" class="fetch-actions">
+            <el-button size="small" type="warning" :loading="retryingLlm" @click="onRetryLlm">
+              {{ retryingLlm ? t("page.roundDetail.llm.retrying") : t("page.roundDetail.llm.retry") }}
+            </el-button>
+            <el-button size="small" type="danger" @click="openFallbackDialog">
+              {{ t("page.roundDetail.llm.fallback") }}
+            </el-button>
+          </div>
+          <el-alert v-if="llmActionError" type="error" :title="llmActionError" class="fetch-alert" :closable="false" />
+          <el-alert v-if="llmActionNotice" type="success" :title="llmActionNotice" class="fetch-alert" :closable="false" />
+        </div>
+
+        <div class="status-counts">
+          <div v-for="item in statusCounts" :key="item.key" class="status-count">
+            <span class="status-count-label">{{ t(`page.roundDetail.count.${item.key}`) }}</span>
+            <span class="status-count-value">{{ item.count }}</span>
+          </div>
+        </div>
+
+        <div class="reuse-stats">
+          <span class="reuse-stats-title">{{ t("page.roundDetail.reuse.title") }}</span>
+          <div class="status-counts reuse-stats-counts">
+            <div v-for="item in reuseCounts" :key="item.key" class="status-count">
+              <span class="status-count-label">{{ t(`page.roundDetail.reuse.${item.key}`) }}</span>
+              <span class="status-count-value">{{ item.count }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <section v-if="canManageRound" class="overview-toggle-wrap">
+        <button
+          type="button"
+          class="overview-toggle"
+          :aria-expanded="analysisOpen"
+          :aria-controls="analysisOpen ? 'round-analysis' : undefined"
+          @click="analysisOpen = !analysisOpen"
+        >
+          <span class="overview-toggle__copy">
+            <span class="overview-toggle__title">
+              {{ t("page.roundDetail.analysis.title") }}
+            </span>
+            <span class="overview-toggle__desc">
+              {{ t("page.roundDetail.analysis.description") }}
+            </span>
+          </span>
+          <span class="overview-toggle__action">
+            {{
+              analysisOpen
+                ? t("page.roundDetail.advanced.collapse")
+                : t("page.roundDetail.advanced.expand")
+            }}
+          </span>
+        </button>
       </section>
 
-      <section v-if="canManageRound" class="workbench-section">
-        <h2 class="section-title">{{ t("page.roundDetail.funnel.title") }}</h2>
+      <div
+        v-if="canManageRound && analysisOpen"
+        id="round-analysis"
+        class="overview-details"
+      >
+        <section v-if="metricsReport" class="workbench-section">
+          <h2 class="section-title">{{ t("page.roundDetail.kpi.coverage") }}</h2>
+          <CoverageBar
+            v-if="coverageSegments.length > 0"
+            :segments="coverageSegments"
+          />
+          <p v-else class="muted">{{ t("page.roundDetail.kpi.noData") }}</p>
+        </section>
 
-        <AppSkeleton v-if="routingLoading && !routingReport" :rows="3" />
-        <ErrorState v-else-if="routingError" :title="routingError" @retry="retryRouting" />
-        <p v-else-if="routingUnavailable" class="muted">
-          {{ t("page.roundDetail.funnel.unavailable") }}
-        </p>
-        <CascadeFunnel v-else-if="funnelStages.length > 0" :stages="funnelStages" />
-        <p v-else class="muted">{{ t("page.roundDetail.kpi.noData") }}</p>
-      </section>
+        <section class="workbench-section">
+          <h2 class="section-title">{{ t("page.roundDetail.funnel.title") }}</h2>
+
+          <AppSkeleton v-if="routingLoading && !routingReport" :rows="3" />
+          <ErrorState v-else-if="routingError" :title="routingError" @retry="retryRouting" />
+          <p v-else-if="routingUnavailable" class="muted">
+            {{ t("page.roundDetail.funnel.unavailable") }}
+          </p>
+          <CascadeFunnel v-else-if="funnelStages.length > 0" :stages="funnelStages" />
+          <p v-else class="muted">{{ t("page.roundDetail.kpi.noData") }}</p>
+        </section>
+      </div>
     </template>
 
     <!-- 质量 -->
@@ -872,6 +962,72 @@ onUnmounted(stopPolling);
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
+.overview-toggle-wrap {
+  min-width: 0;
+}
+
+.overview-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.overview-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.overview-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.overview-toggle__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.overview-toggle__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.overview-toggle__desc {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.overview-toggle__action {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.overview-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .overview-toggle {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+}
+
 .workbench-section {
   display: flex;
   flex-direction: column;

@@ -279,7 +279,11 @@ onMounted(() => {
     />
 
     <template v-else-if="phase === 'question' && question">
-      <AppProgress :value="progressPercent" show-label />
+      <AppProgress
+        :value="progressPercent"
+        show-label
+        :label="t('page.exam.progressLabel')"
+      />
       <GradingPanel
         :task-key="question.assignment_id"
         :query-text="question.query.text"

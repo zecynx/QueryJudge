@@ -157,6 +157,19 @@ describe("AppSelect", () => {
     expect(el.querySelector(".app-select")).not.toBeNull();
     expect(el.textContent).toContain("Beta");
   });
+
+  it("exposes the provided accessible name on the combobox input", async () => {
+    const el = mount(AppSelect, {
+      modelValue: "",
+      options: [{ value: "a", label: "Alpha" }],
+      ariaLabel: "轮次筛选",
+    });
+    await nextTick();
+
+    const combobox = el.querySelector('input[role="combobox"]');
+    expect(combobox).not.toBeNull();
+    expect(combobox?.getAttribute("aria-label")).toBe("轮次筛选");
+  });
 });
 
 describe("AppProgress", () => {
@@ -166,6 +179,15 @@ describe("AppProgress", () => {
 
     expect(el.querySelector(".app-progress")).not.toBeNull();
     expect(el.textContent).toContain("100%");
+  });
+
+  it("gives the progressbar an accessible name", async () => {
+    const el = mount(AppProgress, { value: 42, label: "焦点轮次进度" });
+    await nextTick();
+
+    const progressbar = el.querySelector('[role="progressbar"]');
+    expect(progressbar).not.toBeNull();
+    expect(progressbar?.getAttribute("aria-label")).toBe("焦点轮次进度");
   });
 });
 
