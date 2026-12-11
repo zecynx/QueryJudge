@@ -1,4 +1,4 @@
-import { createApp, type App, type Component } from "vue";
+import { createApp, nextTick, type App, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import ElementPlus from "element-plus";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -238,6 +238,14 @@ function findButton(text: string): HTMLButtonElement | undefined {
   );
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   apiMock.mockReset();
   routerMock.route.params.id = "p1";
@@ -258,6 +266,7 @@ describe("dashboard page", () => {
     await mountDashboard(["project_manager"]);
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
+    expect(document.body.textContent).toContain("健康信号与深入分析都针对这一轮");
 
     const focusModule = document.querySelector<HTMLElement>("#focus-module");
     const focusCard = focusModule?.querySelector<HTMLElement>(".dashboard-focus-card");
@@ -303,6 +312,38 @@ describe("dashboard page", () => {
     await vi.waitFor(() => expect(document.querySelector("#focus-details")).toBeNull());
     expect(apiMock).toHaveBeenCalledWith("/api/projects/p2/dashboard");
     expect(document.body.textContent).not.toContain("AI 独立定稿");
+  });
+
+  it("ignores a stale dashboard response after the project changes", async () => {
+    const p1 = deferred<typeof DASHBOARD>();
+    const p2 = deferred<typeof DASHBOARD>();
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/p1/dashboard") return p1.promise;
+      if (path === "/api/projects/p2/dashboard") return p2.promise;
+      return Promise.reject(new Error(`unexpected api call: ${path}`));
+    });
+
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/dashboard"));
+
+    routerMock.route.params.id = "p2";
+    await vi.waitFor(() => expect(apiMock).toHaveBeenCalledWith("/api/projects/p2/dashboard"));
+
+    p2.resolve(DASHBOARD);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
+
+    p1.resolve({
+      rounds: [ROUNDS[0]],
+      focus_round_id: "r1",
+      health: HEALTH,
+      llm_configs: [],
+    });
+    await nextTick();
+    await nextTick();
+
+    expect(document.body.textContent).toContain("第 2 轮");
+    expect(document.body.textContent).not.toContain("第 1 轮");
+    expect(document.querySelector("#focus-module")).not.toBeNull();
   });
 
   it("keeps recent rounds and AI reviewer as independent disclosures", async () => {
@@ -445,6 +486,8 @@ describe("dashboard page", () => {
     expect(document.body.textContent).toContain("第 1 轮");
     expect(document.body.textContent).toContain("第 2 轮");
     expect(document.body.textContent).toContain("焦点轮次、最近轮次与待办入口");
+    expect(document.body.textContent).toContain("优先展示评定/仲裁/抓取中的轮次");
+    expect(document.body.textContent).not.toContain("健康信号与深入分析");
     expect(document.body.textContent).toContain("最近轮次");
     expect(document.body.textContent).not.toContain("新建评测");
     const roundsToggle = document.querySelector<HTMLButtonElement>(

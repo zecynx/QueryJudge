@@ -122,6 +122,7 @@ const focusDetailsOpen = ref(false);
 const focusDetailsLoaded = ref(false);
 const roundsOpen = ref(false);
 const aiOpen = ref(false);
+let loadGeneration = 0;
 
 const metricsReport = ref<MetricsReport | null>(null);
 const metricsLoading = ref(false);
@@ -150,6 +151,13 @@ const subtitle = computed(() =>
   canManage.value
     ? t("page.dashboard.subtitle")
     : t("page.dashboard.subtitleRater"),
+);
+const focusDescription = computed(() =>
+  t(
+    canManage.value
+      ? "page.dashboard.focus.description"
+      : "page.dashboard.focus.descriptionRater",
+  ),
 );
 
 watch(
@@ -629,74 +637,91 @@ function resetFocusSections(): void {
   routingUnavailable.value = false;
 }
 
-async function loadRounds(): Promise<void> {
+function isStale(generation: number): boolean {
+  return generation !== loadGeneration;
+}
+
+async function loadRounds(generation: number): Promise<void> {
   roundsLoading.value = true;
   roundsError.value = "";
   try {
     const res = await api<{ rounds: RoundSummary[] }>(`/api/projects/${projectId.value}/rounds`);
+    if (isStale(generation)) return;
     rounds.value = res.rounds;
   } catch {
+    if (isStale(generation)) return;
     rounds.value = [];
     roundsError.value = t("page.dashboard.rounds.loadError");
   } finally {
-    roundsLoading.value = false;
+    if (!isStale(generation)) roundsLoading.value = false;
   }
 }
 
-async function loadDashboard(): Promise<void> {
+async function loadDashboard(generation: number): Promise<void> {
   roundsLoading.value = true;
   roundsError.value = "";
   try {
     const res = await api<DashboardResponse>(
       `/api/projects/${projectId.value}/dashboard`,
     );
+    if (isStale(generation)) return;
     rounds.value = res.rounds;
     focusRoundId.value = res.focus_round_id;
     dashboardHealth.value = res.health;
     llmConfigs.value = res.llm_configs;
   } catch {
+    if (isStale(generation)) return;
     rounds.value = [];
     dashboardHealth.value = null;
     llmConfigs.value = [];
     roundsError.value = t("page.dashboard.rounds.loadError");
   } finally {
-    roundsLoading.value = false;
+    if (!isStale(generation)) roundsLoading.value = false;
   }
 }
 
-async function loadMetrics(roundId: string): Promise<void> {
+async function loadMetrics(roundId: string, generation: number): Promise<void> {
   metricsLoading.value = true;
   metricsError.value = "";
   try {
-    metricsReport.value = await api<MetricsReport>(`/api/rounds/${roundId}/metrics`);
+    const report = await api<MetricsReport>(`/api/rounds/${roundId}/metrics`);
+    if (isStale(generation)) return;
+    metricsReport.value = report;
   } catch {
+    if (isStale(generation)) return;
     metricsReport.value = null;
     metricsError.value = t("page.dashboard.kpi.loadError");
   } finally {
-    metricsLoading.value = false;
+    if (!isStale(generation)) metricsLoading.value = false;
   }
 }
 
-async function loadQc(roundId: string): Promise<void> {
+async function loadQc(roundId: string, generation: number): Promise<void> {
   qcLoading.value = true;
   qcError.value = "";
   try {
-    qcReport.value = await api<QcReport>(`/api/rounds/${roundId}/qc`);
+    const report = await api<QcReport>(`/api/rounds/${roundId}/qc`);
+    if (isStale(generation)) return;
+    qcReport.value = report;
   } catch {
+    if (isStale(generation)) return;
     qcReport.value = null;
     qcError.value = t("page.dashboard.quality.loadError");
   } finally {
-    qcLoading.value = false;
+    if (!isStale(generation)) qcLoading.value = false;
   }
 }
 
-async function loadRouting(roundId: string): Promise<void> {
+async function loadRouting(roundId: string, generation: number): Promise<void> {
   routingLoading.value = true;
   routingError.value = "";
   routingUnavailable.value = false;
   try {
-    routingReport.value = await api<RoutingReport>(`/api/rounds/${roundId}/routing-report`);
+    const report = await api<RoutingReport>(`/api/rounds/${roundId}/routing-report`);
+    if (isStale(generation)) return;
+    routingReport.value = report;
   } catch (err) {
+    if (isStale(generation)) return;
     routingReport.value = null;
     if (
       err instanceof ApiError &&
@@ -707,21 +732,22 @@ async function loadRouting(roundId: string): Promise<void> {
       routingError.value = t("page.dashboard.routing.loadError");
     }
   } finally {
-    routingLoading.value = false;
+    if (!isStale(generation)) routingLoading.value = false;
   }
 }
 
-async function loadFocusSections(): Promise<void> {
+async function loadFocusSections(generation = loadGeneration): Promise<void> {
   const focus = focusRound.value;
   if (!canManage.value || !focus) return;
   await Promise.allSettled([
-    loadMetrics(focus.id),
-    loadQc(focus.id),
-    loadRouting(focus.id),
+    loadMetrics(focus.id, generation),
+    loadQc(focus.id, generation),
+    loadRouting(focus.id, generation),
   ]);
 }
 
 async function load(): Promise<void> {
+  const generation = ++loadGeneration;
   resetFocusSections();
   focusDetailsOpen.value = false;
   focusDetailsLoaded.value = false;
@@ -730,9 +756,9 @@ async function load(): Promise<void> {
   dashboardHealth.value = null;
   focusRoundId.value = null;
   if (canManage.value) {
-    await loadDashboard();
+    await loadDashboard(generation);
   } else {
-    await loadRounds();
+    await loadRounds(generation);
   }
 }
 
@@ -746,17 +772,17 @@ function toggleFocusDetails(): void {
 
 function retryMetrics(): void {
   const focus = focusRound.value;
-  if (focus) void loadMetrics(focus.id);
+  if (focus) void loadMetrics(focus.id, loadGeneration);
 }
 
 function retryQc(): void {
   const focus = focusRound.value;
-  if (focus) void loadQc(focus.id);
+  if (focus) void loadQc(focus.id, loadGeneration);
 }
 
 function retryRouting(): void {
   const focus = focusRound.value;
-  if (focus) void loadRouting(focus.id);
+  if (focus) void loadRouting(focus.id, loadGeneration);
 }
 
 watch(
@@ -824,7 +850,7 @@ onMounted(load);
       <section id="focus-module" class="dashboard-section">
         <SectionHeader
           :title="t('page.dashboard.focus.title')"
-          :description="t('page.dashboard.focus.description')"
+          :description="focusDescription"
         />
         <article class="focus-card dashboard-focus-card">
           <div class="focus-card__head">

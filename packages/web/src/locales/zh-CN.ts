@@ -134,6 +134,7 @@ export default {
       focus: {
         title: "焦点轮次",
         description: "优先展示评定/仲裁/抓取中的轮次；健康信号与深入分析都针对这一轮",
+        descriptionRater: "优先展示评定/仲裁/抓取中的轮次",
         progress: "已定稿 {finalized} / 共 {total} 对",
         progressLabel: "焦点轮次进度：{name}",
         open: "查看轮次",
