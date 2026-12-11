@@ -84,6 +84,20 @@ export interface PerformanceFilter {
   from?: number;
   to?: number;
   roundId?: string;
+  includeCounts?: boolean;
+}
+
+export interface RateCount {
+  num: number;
+  den: number;
+}
+
+export interface RaterPerformanceCounts {
+  active_days: number;
+  agreement: RateCount;
+  overturned: RateCount;
+  resample_overturned: RateCount;
+  golden: RateCount;
 }
 
 export interface RaterPerformance {
@@ -95,6 +109,11 @@ export interface RaterPerformance {
   overturned_rate: number | null;
   resample_overturned_rate: number | null;
   golden_accuracy: number | null;
+  counts?: RaterPerformanceCounts;
+}
+
+export interface ArbitratorPerformanceCounts {
+  upheld: RateCount;
 }
 
 export interface ArbitratorPerformance {
@@ -102,6 +121,12 @@ export interface ArbitratorPerformance {
   name: string;
   arbitrated: number;
   upheld_rate: number | null;
+  counts?: ArbitratorPerformanceCounts;
+}
+
+export interface LlmJudgePerformanceCounts {
+  overturned: RateCount;
+  final_agreement: RateCount;
 }
 
 export interface LlmJudgePerformance {
@@ -111,6 +136,7 @@ export interface LlmJudgePerformance {
   judged: number;
   overturned_rate: number | null;
   final_agreement_rate: number | null;
+  counts?: LlmJudgePerformanceCounts;
 }
 
 export interface PerformanceReport {
@@ -419,6 +445,17 @@ export async function computePerformance(
       overturned_rate: rate(overturnedNum, overturnedDen),
       resample_overturned_rate: rate(resampleNum, resampleDen),
       golden_accuracy: rate(goldenCorrect, golden.length),
+      ...(filter.includeCounts
+        ? {
+            counts: {
+              active_days: activeDays.size,
+              agreement: { num: agreementNum, den: agreementDen },
+              overturned: { num: overturnedNum, den: overturnedDen },
+              resample_overturned: { num: resampleNum, den: resampleDen },
+              golden: { num: goldenCorrect, den: golden.length },
+            },
+          }
+        : {}),
     });
   }
   raters.sort(byName);
@@ -441,6 +478,13 @@ export async function computePerformance(
       name: nameOf(userId),
       arbitrated: rows.length,
       upheld_rate: rate(upheldNum, resampledPairs.size),
+      ...(filter.includeCounts
+        ? {
+            counts: {
+              upheld: { num: upheldNum, den: resampledPairs.size },
+            },
+          }
+        : {}),
     });
   }
   arbitrators.sort(byName);
@@ -483,6 +527,14 @@ export async function computePerformance(
       judged: votes.length,
       overturned_rate: rate(overturnedNum, overturnedDen),
       final_agreement_rate: rate(finalNum, finalDen),
+      ...(filter.includeCounts
+        ? {
+            counts: {
+              overturned: { num: overturnedNum, den: overturnedDen },
+              final_agreement: { num: finalNum, den: finalDen },
+            },
+          }
+        : {}),
     });
   }
   llmJudges.sort(byName);

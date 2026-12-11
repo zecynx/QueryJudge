@@ -1073,4 +1073,39 @@ describe("GET /api/projects/:id/judgments — admin drilldown", () => {
     const llmRow = body.judgments.find((j) => j.source === "llm")!;
     expect(llmRow.judge_name).toBe("gamma-judge");
   });
+
+  it("supports source, grade, search query, query_id, and judgments.csv export", async () => {
+    const bySource = await fetchJudgments(jPmCookie, "?source=arbitration&grade=2");
+    expect(bySource.body.total).toBe(1);
+    expect(bySource.body.judgments[0].query_id).toBeTruthy();
+
+    const byHuman = await fetchJudgments(jPmCookie, "?source=human&grade=1");
+    expect(byHuman.body.total).toBe(1);
+
+    const bySearch = await fetchJudgments(jPmCookie, "?q=无线耳机");
+    expect(bySearch.body.total).toBe(4);
+
+    const csvRes = await SELF.fetch(
+      `${BASE}/api/projects/${jProject}/judgments.csv?source=human`,
+      { headers: { cookie: jPmCookie } },
+    );
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get("content-type")).toContain("text/csv");
+    const csvText = await csvRes.text();
+    expect(csvText).toContain("created_at,judge_name");
+    expect(csvText).toContain("无线耳机");
+  });
+
+  it("returns counts on performance report when include_counts=1", async () => {
+    const res = await SELF.fetch(
+      `${BASE}/api/projects/${projectId}/performance?include_counts=1`,
+      { headers: { cookie: pmCookie } },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      raters: Array<{ user_id: string; counts?: { agreement: { num: number; den: number } } }>;
+    };
+    const raterA = body.raters.find((r) => r.user_id === raterAId);
+    expect(raterA?.counts?.agreement).toEqual({ num: 4, den: 9 });
+  });
 });

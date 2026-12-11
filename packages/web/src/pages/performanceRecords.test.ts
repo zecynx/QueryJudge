@@ -198,9 +198,9 @@ describe("performance page", () => {
     expect(summary).not.toBeNull();
     expect(summary?.textContent).toContain("标注员");
     expect(summary?.textContent).toContain("仲裁员");
-    expect(summary?.textContent).toContain("LLM 评分员");
-    expect(summary?.textContent).toContain("判定记录");
-    expect(el.textContent).toContain("判定明细使用独立筛选");
+    expect(summary?.textContent).toContain("AI 评分员");
+    expect(summary?.textContent).toContain("累计完成判分");
+    expect(el.textContent).toContain("同步上方时间与轮次");
   });
 
   it("reloads with the round filter and downloads the matching CSV", async () => {
@@ -223,7 +223,9 @@ describe("performance page", () => {
     );
 
     await vi.waitFor(() =>
-      expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/performance?round_id=r1"),
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/projects/p1/performance?round_id=r1&include_counts=1",
+      ),
     );
 
     el.querySelector<HTMLButtonElement>(".page-header__actions .app-button")!.click();
@@ -253,8 +255,9 @@ describe("performance page", () => {
     await vi.waitFor(() => {
       expect(el.textContent).toContain("暂无标注员数据");
       expect(el.textContent).toContain("暂无仲裁员数据");
-      expect(el.textContent).toContain("暂无 LLM 评分员数据");
+      expect(el.textContent).toContain("暂无 AI 评分员数据");
       expect(el.textContent).toContain("暂无判定数据");
+      expect(el.textContent).not.toContain("NaN");
     });
     expect(el.querySelector(".error-state")).toBeNull();
     expect(el.querySelector(".skeleton-stack")).toBeNull();
@@ -284,6 +287,37 @@ describe("performance page", () => {
 
     await vi.waitFor(() => expect(el.textContent).toContain("张三"));
     expect(attempts).toBe(2);
+  });
+
+  it("drills down from a rater row to judgments and supports date presets", async () => {
+    apiMock.mockImplementation((path: string) => mockPerformance(path));
+    const el = mountPage(PerformancePage);
+    await vi.waitFor(() => expect(el.textContent).toContain("张三"));
+
+    const drillBtn = [...el.querySelectorAll<HTMLButtonElement>("button")].find(
+      (btn) => btn.textContent?.trim() === "明细",
+    );
+    expect(drillBtn).toBeDefined();
+    drillBtn!.click();
+
+    await vi.waitFor(() => {
+      expect(el.textContent).toContain("当前下钻：张三");
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/projects/p1/judgments?limit=20&offset=0&user_id=u1"),
+      );
+    });
+
+    const preset7d = [...el.querySelectorAll<HTMLButtonElement>(".date-preset-btn")].find(
+      (btn) => btn.textContent?.trim() === "近 7 天",
+    );
+    expect(preset7d).toBeDefined();
+    preset7d!.click();
+
+    await vi.waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/projects\/p1\/performance\?from=\d+&to=\d+&include_counts=1/),
+      ),
+    );
   });
 });
 

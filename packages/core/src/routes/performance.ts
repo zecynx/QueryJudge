@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, like, lte, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { zValidator } from "../validation";
@@ -37,6 +37,7 @@ interface PerformanceParams {
   from?: number;
   to?: number;
   roundId?: string;
+  includeCounts?: boolean;
 }
 
 /**
@@ -65,6 +66,7 @@ async function resolveFilter(
   const filter: PerformanceParams = {
     from: parseUnixSeconds(c.req.query("from")),
     to: parseUnixSeconds(c.req.query("to")),
+    includeCounts: c.req.query("include_counts") === "1",
   };
   const roundId = c.req.query("round_id");
   if (roundId !== undefined && roundId !== "") {
@@ -201,10 +203,40 @@ app.get(
 
 const judgmentsQuerySchema = z.object({
   user_id: z.string().optional(),
+  llm_config_id: z.string().optional(),
   round_id: z.string().optional(),
+  source: z.enum(["human", "llm", "arbitration", "reused", "resample"]).optional(),
+  grade: z.coerce.number().int().min(0).max(3).optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  q: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+function buildJudgmentConds(
+  projectId: string,
+  params: Omit<z.infer<typeof judgmentsQuerySchema>, "limit" | "offset">,
+) {
+  const conds = [eq(evalRounds.projectId, projectId)];
+  if (params.user_id) conds.push(eq(judgments.judgeId, params.user_id));
+  if (params.llm_config_id) conds.push(eq(judgments.llmConfigId, params.llm_config_id));
+  if (params.round_id) conds.push(eq(pairs.roundId, params.round_id));
+  if (params.source) conds.push(eq(judgments.source, params.source));
+  if (params.grade !== undefined) conds.push(eq(judgments.grade, params.grade));
+
+  const fromSec = parseUnixSeconds(params.from);
+  if (fromSec !== undefined) conds.push(gte(judgments.createdAt, new Date(fromSec * 1000)));
+  const toSec = parseUnixSeconds(params.to);
+  if (toSec !== undefined) conds.push(lte(judgments.createdAt, new Date(toSec * 1000)));
+
+  const q = params.q?.trim();
+  if (q) {
+    const pattern = `%${q}%`;
+    conds.push(or(like(queries.text, pattern), like(productSnapshots.title, pattern))!);
+  }
+  return conds;
+}
 
 /**
  * GET /api/projects/:id/judgments — the PM/admin drilldown behind the
@@ -220,7 +252,7 @@ app.get(
     const db = dbFor(c);
     const projectId = c.req.param("id") ?? "";
     const tenantId = c.get("tenantId");
-    const { user_id, round_id, limit, offset } = c.req.valid("query");
+    const { limit, offset, ...filterParams } = c.req.valid("query");
 
     const owned = await db
       .select({ id: projects.id })
@@ -231,9 +263,7 @@ app.get(
       return c.json({ error: "not_found" }, 404);
     }
 
-    const conds = [eq(evalRounds.projectId, projectId)];
-    if (user_id) conds.push(eq(judgments.judgeId, user_id));
-    if (round_id) conds.push(eq(pairs.roundId, round_id));
+    const conds = buildJudgmentConds(projectId, filterParams);
 
     const base = db
       .select({
@@ -245,6 +275,7 @@ app.get(
         reason: judgments.reason,
         roundId: pairs.roundId,
         roundName: evalRounds.name,
+        queryId: queries.id,
         queryText: queries.text,
         productTitle: productSnapshots.title,
         createdAt: judgments.createdAt,
@@ -267,6 +298,8 @@ app.get(
       .from(judgments)
       .innerJoin(pairs, eq(judgments.pairId, pairs.id))
       .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
       .where(and(...conds));
 
     return c.json({
@@ -278,11 +311,80 @@ app.get(
         reason: r.reason,
         round_id: r.roundId,
         round_name: r.roundName,
+        query_id: r.queryId,
         query_text: r.queryText,
         product_title: r.productTitle,
         created_at: r.createdAt.toISOString(),
       })),
       total: Number(totalRows[0]?.n ?? 0),
+    });
+  },
+);
+
+const judgmentsCsvQuerySchema = judgmentsQuerySchema.omit({ limit: true, offset: true });
+
+app.get(
+  "/projects/:id/judgments.csv",
+  requireRole("tenant_admin", "project_manager"),
+  zValidator("query", judgmentsCsvQuerySchema),
+  async (c) => {
+    const db = dbFor(c);
+    const projectId = c.req.param("id") ?? "";
+    const tenantId = c.get("tenantId");
+    const filterParams = c.req.valid("query");
+
+    const owned = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.tenantId, tenantId)))
+      .limit(1);
+    if (owned.length === 0) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    const conds = buildJudgmentConds(projectId, filterParams);
+    const rows = await db
+      .select({
+        createdAt: judgments.createdAt,
+        judgeName: users.name,
+        llmConfigName: llmConfigs.name,
+        roundName: evalRounds.name,
+        queryText: queries.text,
+        productTitle: productSnapshots.title,
+        grade: judgments.grade,
+        source: judgments.source,
+        reason: judgments.reason,
+      })
+      .from(judgments)
+      .innerJoin(pairs, eq(judgments.pairId, pairs.id))
+      .innerJoin(evalRounds, eq(pairs.roundId, evalRounds.id))
+      .innerJoin(queries, eq(pairs.queryId, queries.id))
+      .innerJoin(productSnapshots, eq(pairs.snapshotId, productSnapshots.id))
+      .leftJoin(users, eq(judgments.judgeId, users.id))
+      .leftJoin(llmConfigs, eq(judgments.llmConfigId, llmConfigs.id))
+      .where(and(...conds))
+      .orderBy(desc(judgments.createdAt), desc(judgments.id))
+      .limit(5000);
+
+    const lines = ["created_at,judge_name,round_name,query_text,product_title,grade,source,reason"];
+    for (const r of rows) {
+      lines.push(
+        [
+          csvCell(r.createdAt.toISOString()),
+          csvCell(r.judgeName ?? r.llmConfigName ?? ""),
+          csvCell(r.roundName),
+          csvCell(r.queryText),
+          csvCell(r.productTitle ?? ""),
+          String(r.grade),
+          csvCell(r.source),
+          csvCell(r.reason ?? ""),
+        ].join(","),
+      );
+    }
+
+    return c.body(`\uFEFF${lines.join("\n")}\n`, 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="judgments.csv"',
     });
   },
 );

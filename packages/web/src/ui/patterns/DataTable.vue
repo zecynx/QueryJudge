@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ElTable, ElTableColumn } from "element-plus";
+import { ElTable, ElTableColumn, ElTooltip } from "element-plus";
 import { useIsCompact, useIsPhone } from "../../composables/useMediaQuery";
 
 interface DataColumnMobile {
@@ -23,6 +23,8 @@ interface DataColumn {
   mono?: boolean;
   overflowTooltip?: boolean;
   fixed?: boolean | "left" | "right";
+  sortable?: boolean;
+  headerTooltip?: string;
   mobile?: DataColumnMobile;
 }
 
@@ -38,12 +40,14 @@ const props = withDefaults(
     emptyText?: string;
     rowClassName?: RowClassName;
     rowKey?: string;
+    defaultSort?: { prop: string; order: "ascending" | "descending" };
   }>(),
   {
     loading: false,
     emptyText: "暂无数据",
     rowClassName: "",
     rowKey: "",
+    defaultSort: undefined,
   },
 );
 
@@ -94,6 +98,17 @@ const hasRowClick = computed(
   () => typeof instance?.vnode.props?.onRowClick === "function",
 );
 
+function compareCellValues(a: Record<string, unknown>, b: Record<string, unknown>, key: string): number {
+  const va = a[key];
+  const vb = b[key];
+  const emptyA = va === null || va === undefined || va === "";
+  const emptyB = vb === null || vb === undefined || vb === "";
+  if (emptyA && emptyB) return 0;
+  if (emptyA) return -1;
+  if (emptyB) return 1;
+  if (typeof va === "number" && typeof vb === "number") return va - vb;
+  return String(va).localeCompare(String(vb), "zh-CN");
+}
 function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object") return JSON.stringify(value);
@@ -252,6 +267,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
       :empty-text="emptyText"
       :row-class-name="rowClassName"
       :row-key="rowKey || undefined"
+      :default-sort="defaultSort"
       class="data-table__table"
       @row-click="onRowClick"
     >
@@ -266,7 +282,39 @@ function cardClass(row: Record<string, unknown>, index: number) {
         :header-align="column.align ?? 'left'"
         :show-overflow-tooltip="column.overflowTooltip ?? false"
         :fixed="isCompact ? false : column.fixed"
+        :sortable="column.sortable ? true : false"
+        :sort-orders="column.sortable ? ['descending', 'ascending', null] : undefined"
+        :sort-method="
+          column.sortable
+            ? (a: Record<string, unknown>, b: Record<string, unknown>) =>
+                compareCellValues(a, b, column.key)
+            : undefined
+        "
       >
+        <template v-if="column.headerTooltip" #header>
+          <span class="data-table__header">
+            <span>{{ column.label }}</span>
+            <el-tooltip :content="column.headerTooltip" placement="top" :show-after="150">
+              <button
+                type="button"
+                class="data-table__header-tip"
+                :aria-label="column.headerTooltip"
+                @click.stop
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3" />
+                  <path
+                    d="M6.4 6.2a1.7 1.7 0 0 1 3.2.7c0 1.1-1.6 1.4-1.6 2.5"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                  />
+                  <circle cx="8" cy="11.8" r="0.8" fill="currentColor" />
+                </svg>
+              </button>
+            </el-tooltip>
+          </span>
+        </template>
         <template #default="{ row, $index }">
           <slot
             :name="`cell-${column.key}`"
@@ -409,6 +457,44 @@ function cardClass(row: Record<string, unknown>, index: number) {
   --el-table-text-color: var(--text);
   --el-table-row-hover-bg-color: var(--surface-hover);
   width: 100%;
+}
+
+.data-table__table :deep(th.el-table__cell .cell) {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+.data-table__table :deep(th.el-table__cell.is-right .cell) {
+  justify-content: flex-end;
+}
+
+.data-table__table :deep(th.el-table__cell.is-center .cell) {
+  justify-content: center;
+}
+
+.data-table__header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.data-table__header-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: help;
+  transition: color var(--motion);
+}
+
+.data-table__header-tip:hover,
+.data-table__header-tip:focus-visible {
+  color: var(--accent);
 }
 
 .data-table__cell {
