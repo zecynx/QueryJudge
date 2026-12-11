@@ -89,8 +89,9 @@ function onImageError(): void {
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 
 .query-product-card__label,
@@ -128,7 +129,7 @@ function onImageError(): void {
   width: 100%;
   height: 100%;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface-raised);
 }
 
@@ -186,6 +187,9 @@ function onImageError(): void {
   flex-direction: column;
   gap: var(--space-1);
   margin-top: var(--space-1);
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: var(--space-1);
 }
 
 .query-product-card__missing {

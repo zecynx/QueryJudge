@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest";
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
 
 describe("task pages responsive contract", () => {
-  it.each(["RatingPage.vue", "ArbitrationPage.vue", "ExamPage.vue"])("%s uses the narrow page shell", (file) => {
+  it.each(["RatingPage.vue", "ArbitrationPage.vue"])("%s uses the default page shell for split workspace", (file) => {
     const source = read(`src/pages/${file}`);
+    expect(source).toContain("qj-page");
+    expect(source).not.toMatch(/max-width:\s*860px/);
+  });
+  it("ExamPage.vue uses the narrow page shell", () => {
+    const source = read("src/pages/ExamPage.vue");
     expect(source).toContain("qj-page qj-page--narrow");
     expect(source).not.toMatch(/max-width:\s*860px/);
   });

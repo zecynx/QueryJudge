@@ -894,7 +894,12 @@ onUnmounted(stopPolling);
 
     <!-- 指标 -->
     <template v-if="activeTab === 'metrics' && canManageRound">
-      <RoundReport v-if="showRatingPanels" :round-id="roundId" :refresh-nonce="panelsNonce" />
+      <RoundReport
+        v-if="showRatingPanels"
+        :round-id="roundId"
+        :project-id="projectId"
+        :refresh-nonce="panelsNonce"
+      />
       <RoundCompare
         v-if="progress && showRatingPanels"
         :round-id="roundId"

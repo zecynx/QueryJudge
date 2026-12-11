@@ -14,7 +14,7 @@ export function dig(obj: unknown, path: string): unknown {
 describe("术语统一（2026-12-02 设计）", () => {
   const expectedValues: Array<[string, string]> = [
     ["layout.navRounds", "评测轮次"],
-    ["layout.navGolden", "黄金题库"],
+    ["layout.navGolden", "标准题库"],
     ["page.myRecords.colGrade", "我的判分"],
     ["page.projectDetail.roundWizard.judging.modeLlmPanel", "双 LLM 判分"],
     ["page.projectDetail.roundWizard.judging.configALabel", "LLM 配置 A"],
@@ -22,7 +22,7 @@ describe("术语统一（2026-12-02 设计）", () => {
     ["page.roundDetail.invalidations.rejudge", "重新判分"],
     [
       "page.roundDetail.invalidations.reasonDialogHint",
-      "豁免后，所选比对对将直接以旧标签值定稿，不再重新判分。",
+      "豁免后，所选样本将直接以旧标签值终判，不再重新判分。",
     ],
     ["page.performance.raters.colOverturned", "被仲裁翻案率"],
     ["page.performance.llmJudges.colOverturned", "被翻案率"],

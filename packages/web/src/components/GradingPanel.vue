@@ -114,9 +114,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <QueryProductCard :query-text="queryText" :product="product" />
+  <div class="grading-workspace">
+    <div class="grading-workspace__card">
+      <QueryProductCard :query-text="queryText" :product="product" />
+    </div>
 
-  <section class="grading-panel">
+    <section class="grading-panel">
     <el-alert
       v-if="errorText"
       type="error"
@@ -160,15 +163,40 @@ onBeforeUnmount(() => {
         {{ submitting ? submittingLabel : submitLabel }}
       </AppButton>
     </div>
-  </section>
+    </section>
+  </div>
 </template>
 
 <style scoped>
+.grading-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.grading-workspace__card {
+  min-width: 0;
+}
+
 .grading-panel {
-  margin-top: var(--space-4);
+  position: sticky;
+  top: var(--space-6);
   padding: var(--space-4);
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 959px) {
+  .grading-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .grading-panel {
+    position: static;
+  }
 }
 
 .grading-error {

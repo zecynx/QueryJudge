@@ -80,9 +80,9 @@ describe("routing report card", () => {
     expect(el.textContent).toContain("已升级复评 4 / 10 对");
     expect(el.textContent).toContain("触发器分布");
     expect(el.textContent).toContain("重点类目 / 新类目");
-    expect(el.textContent).toContain("单票定稿 6 对");
-    expect(el.textContent).toContain("双票定稿 3 对");
-    expect(el.textContent).toContain("兜底模型不可用，2 对降级为单票定稿");
+    expect(el.textContent).toContain("单票终判 6 对");
+    expect(el.textContent).toContain("双票终判 3 对");
+    expect(el.textContent).toContain("兜底模型不可用，2 对降级为单票终判");
   });
 
   it("stays hidden for non-cascade rounds", async () => {

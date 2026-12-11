@@ -106,8 +106,8 @@ describe("round metrics report", () => {
     expect(metricTile("NDCG@10")?.textContent).toContain("0.8123");
     expect(metricTile("Precision@10")?.textContent).toContain("0.3456");
     expect(metricTile("MRR@10")?.textContent).toContain("0.2345");
-    expect(el.textContent).toContain("按已定稿 6/10 对计算");
-    expect(el.textContent).toContain("定稿来源覆盖");
+    expect(el.textContent).toContain("按已终判 6/10 对计算");
+    expect(el.textContent).toContain("终判来源覆盖");
     expect(el.textContent).toContain("抽样重评翻案 1 对");
     expect(el.textContent).toContain("家电");
     expect(el.textContent).toContain("品类词");

@@ -141,12 +141,12 @@ describe("golden bank page", () => {
       expect(el.querySelector(".empty-state")).not.toBeNull();
     });
 
-    expect(el.querySelector(".page-header__title")?.textContent).toContain("黄金题库");
+    expect(el.querySelector(".page-header__title")?.textContent).toContain("标准题库");
     expect(el.querySelector(".page-header__subtitle")?.textContent).toContain("人工维护的标准答案题");
     expect(el.querySelector(".page-header__actions")?.textContent).toContain("去校准");
-    expect(el.querySelector(".empty-state")?.textContent).toContain("暂无黄金题");
+    expect(el.querySelector(".empty-state")?.textContent).toContain("暂无标准题");
     expect(el.querySelector(".empty-state")?.textContent).toContain("从查询中挑选标准答案题");
-    expect(el.querySelector(".filter-bar")?.textContent).toContain("共 0 道黄金题");
+    expect(el.querySelector(".filter-bar")?.textContent).toContain("共 0 道标准题");
   });
 
   it("shows the error state and retries the list request", async () => {

@@ -144,7 +144,7 @@ watch(projectId, (id) => {
 </script>
 
 <template>
-  <div class="arbitration-page qj-page qj-page--narrow">
+  <div class="arbitration-page qj-page">
     <TaskShell kind="arbitration" :completed="sessionCount">
       <template #header>
         <span v-if="justSubmitted" class="task-toast" role="status">
@@ -167,13 +167,16 @@ watch(projectId, (id) => {
         :description="t('page.arbitration.emptyHint')"
       />
 
-      <template v-else>
-        <QueryProductCard
-          :query-text="currentCase.query.text"
-          :product="currentCase.product"
-        />
+      <div v-else class="arbitration-workspace">
+        <div class="arbitration-workspace__card">
+          <QueryProductCard
+            :query-text="currentCase.query.text"
+            :product="currentCase.product"
+          />
+        </div>
 
-        <section class="ballot-section">
+        <div class="arbitration-workspace__panel">
+          <section class="ballot-section">
           <SectionHeader :title="t('page.arbitration.judgmentsTitle')" />
           <div class="judgments-grid">
             <article
@@ -243,8 +246,9 @@ watch(projectId, (id) => {
               {{ store.submitting ? t("page.arbitration.submitting") : t("page.arbitration.submit") }}
             </AppButton>
           </div>
-        </section>
-      </template>
+          </section>
+        </div>
+      </div>
     </TaskShell>
   </div>
 </template>
@@ -258,15 +262,46 @@ watch(projectId, (id) => {
   font-size: 12px;
 }
 
+.arbitration-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.arbitration-workspace__card {
+  min-width: 0;
+}
+
+.arbitration-workspace__panel {
+  position: sticky;
+  top: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
 .ballot-section,
 .verdict-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  margin-top: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--line);
+  border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 959px) {
+  .arbitration-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arbitration-workspace__panel {
+    position: static;
+  }
 }
 
 .judgments-grid {

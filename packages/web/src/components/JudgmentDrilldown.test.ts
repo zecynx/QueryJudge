@@ -93,7 +93,7 @@ describe("judgment drilldown", () => {
 
     await vi.waitFor(() => expect(apiMock).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(document.body.textContent).toContain("咖啡机"));
-    expect(document.body.textContent).toContain("该查询在本轮没有比对比");
+    expect(document.body.textContent).toContain("该查询在本轮暂无商品结果");
   });
 
   it("renders the final grade source label and round name", async () => {

@@ -44,6 +44,13 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
     if (has(...EXAM_TAKERS)) {
       work.push({ key: "exam", path: `${p}/exam`, labelKey: "layout.navExam" });
     }
+    if (has(...PM_ADMIN)) {
+      work.push({
+        key: "performance",
+        path: `${p}/performance`,
+        labelKey: "layout.navPerformance",
+      });
+    }
     sections.push({ key: "work", labelKey: "layout.navWork", items: work });
 
     const data: NavItem[] = [];
@@ -63,8 +70,7 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
     sections.push({ key: "data", labelKey: "layout.navData", items: data });
   }
 
-  // Every signed-in user owns API tokens; the AI 评分员 config stays PM/admin
-  // only and needs a current project for its project-scoped path.
+  // The AI 评分员 config stays PM/admin only and needs a current project.
   const ai: NavItem[] = [];
   if (projectId && has(...PM_ADMIN)) {
     ai.push({
@@ -73,26 +79,21 @@ export function buildNavSections(roles: string[], projectId: string | null): Nav
       labelKey: "layout.navLlm",
     });
   }
-  ai.push({ key: "tokens", path: "/settings/tokens", labelKey: "layout.navTokens" });
-  sections.push({ key: "ai", labelKey: "layout.navAi", items: ai });
-
-  const settings: NavItem[] = [];
-  if (has(...PM_ADMIN) && projectId) {
-    settings.push({
-      key: "performance",
-      path: `/projects/${projectId}/performance`,
-      labelKey: "layout.navPerformance",
-    });
+  if (ai.length > 0) {
+    sections.push({ key: "ai", labelKey: "layout.navAi", items: ai });
   }
+
+  // Every signed-in user owns API tokens; keep them in settings alongside
+  // project management and members.
+  const settings: NavItem[] = [];
   if (has(...PM_ADMIN)) {
     settings.push({ key: "projectManage", path: "/settings/projects", labelKey: "layout.navProjectManage" });
   }
   if (roles.includes("tenant_admin")) {
     settings.push({ key: "members", path: "/members", labelKey: "layout.navMembers" });
   }
-  if (settings.length > 0) {
-    sections.push({ key: "settings", labelKey: "layout.navSettings", items: settings });
-  }
+  settings.push({ key: "tokens", path: "/settings/tokens", labelKey: "layout.navTokens" });
+  sections.push({ key: "settings", labelKey: "layout.navSettings", items: settings });
 
   return sections;
 }

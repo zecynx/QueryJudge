@@ -77,7 +77,7 @@ function goExam(): void {
 </script>
 
 <template>
-  <div class="rating-page qj-page qj-page--narrow">
+  <div class="rating-page qj-page">
     <TaskShell kind="rating" :completed="sessionCount">
       <template #header>
         <span v-if="justSubmitted" class="task-toast" role="status">

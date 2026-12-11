@@ -198,9 +198,9 @@ describe("round detail workbench", () => {
     mockApi();
     await mountPage(["project_manager"]);
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立终判"));
     expect(tabLabels()).toEqual(["概览", "质量", "指标", "路由"]);
-    expect(metricTile("AI 独立定稿")?.textContent).toContain("2");
+    expect(metricTile("AI 独立终判")?.textContent).toContain("2");
     expect(metricTile("AI 参与")?.textContent).toContain("3");
     expect(metricTile("人工参与")?.textContent).toContain("3");
     expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
@@ -211,12 +211,12 @@ describe("round detail workbench", () => {
     mockApi();
     await mountPage(["project_manager"]);
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立终判"));
     clickTab("路由");
     await nextTick();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("触发器分布"));
-    expect(document.body.textContent).toContain("单票定稿 6 对");
+    expect(document.body.textContent).toContain("单票终判 6 对");
   });
 
   it("keeps the progress hero when metrics fail", async () => {
@@ -255,17 +255,17 @@ describe("round detail workbench", () => {
     mockApi();
     await mountPage(["project_manager"]);
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立终判"));
     expect(document.body.textContent).not.toContain("待分配");
-    expect(document.body.textContent).not.toContain("全量比对对");
+    expect(document.body.textContent).not.toContain("全量样本");
 
     findButton("任务进度").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("待分配"));
 
-    findButton("定稿来源与漏斗").click();
+    findButton("终判来源与漏斗").click();
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("定稿来源覆盖");
-      expect(document.body.textContent).toContain("全量比对对");
+      expect(document.body.textContent).toContain("终判来源覆盖");
+      expect(document.body.textContent).toContain("全量样本");
     });
   });
 
@@ -365,7 +365,7 @@ describe("round detail workbench", () => {
     mockApi();
     await mountPage(["project_manager"]);
 
-    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立终判"));
     expect(document.querySelector(".el-tabs__item.is-active")?.textContent?.trim()).toBe("概览");
   });
 

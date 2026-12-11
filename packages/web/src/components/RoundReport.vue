@@ -20,6 +20,7 @@ const auth = useAuthStore();
 
 const props = defineProps<{
   roundId: string;
+  projectId?: string;
   /** Bumped by the parent after QC resamples / invalidation resolutions so
    *  the metrics reload against the changed finalized data. */
   refreshNonce?: number;
@@ -74,6 +75,46 @@ const loadError = ref("");
 const selectedK = ref<number | null>(null);
 const gain = ref<GainMode>("exp");
 const weight = ref<WeightMode>("frequency");
+
+interface SiblingRound {
+  id: string;
+  name: string;
+  status: string;
+}
+
+interface CompareSummary {
+  per_query: Array<{ delta: number | null }>;
+}
+
+const siblingRounds = ref<SiblingRound[]>([]);
+const baselineRoundId = ref("");
+const baselineReport = ref<MetricsReport | null>(null);
+const baselineCompare = ref<CompareSummary | null>(null);
+
+const baselineOptions = computed(() =>
+  siblingRounds.value
+    .filter((r) => r.id !== props.roundId)
+    .map((r) => ({ value: r.id, label: r.name })),
+);
+
+const baselineName = computed(
+  () => siblingRounds.value.find((r) => r.id === baselineRoundId.value)?.name ?? "",
+);
+
+const winTieLoss = computed(() => {
+  if (!baselineCompare.value) return null;
+  let win = 0;
+  let tie = 0;
+  let loss = 0;
+  for (const row of baselineCompare.value.per_query) {
+    if (row.delta === null) continue;
+    if (row.delta > 1e-6) win += 1;
+    else if (row.delta < -1e-6) loss += 1;
+    else tie += 1;
+  }
+  if (win + tie + loss === 0) return null;
+  return { win, tie, loss };
+});
 
 const isPartial = computed(
   () => report.value !== null && report.value.graded_pairs < report.value.total_pairs,
@@ -156,10 +197,36 @@ function overallValue(metric: "ndcg" | "precision" | "mrr"): number | null {
   return report.value.overall[metric][String(selectedK.value)] ?? null;
 }
 
+function baselineDelta(metric: "ndcg" | "precision" | "mrr"): number | null {
+  if (!baselineReport.value || selectedK.value === null) return null;
+  const curr = overallValue(metric);
+  const base = baselineReport.value.overall[metric][String(selectedK.value)] ?? null;
+  if (curr === null || base === null) return null;
+  return curr - base;
+}
+
+function baselineHint(metric: "ndcg" | "precision" | "mrr"): string {
+  const delta = baselineDelta(metric);
+  if (delta === null) return "";
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  return t("page.roundDetail.report.baselineDelta", {
+    delta: `${sign}${Math.abs(delta).toFixed(4)}`,
+  });
+}
+
+function baselineTone(metric: "ndcg" | "precision" | "mrr"): "default" | "success" | "warning" {
+  const delta = baselineDelta(metric);
+  if (delta === null || Math.abs(delta) < 1e-6) return "default";
+  return delta > 0 ? "success" : "warning";
+}
+
 function onKChange(value: string | string[]): void {
   const raw = Array.isArray(value) ? value[0] : value;
   const next = Number(raw);
-  if (Number.isFinite(next)) selectedK.value = next;
+  if (Number.isFinite(next)) {
+    selectedK.value = next;
+    void loadBaselineCompare();
+  }
 }
 
 function onGainChange(value: string | string[]): void {
@@ -195,8 +262,60 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadBaselineMetrics(): Promise<void> {
+  if (!baselineRoundId.value) {
+    baselineReport.value = null;
+    return;
+  }
+  try {
+    const params = new URLSearchParams({ gain: gain.value, weight: weight.value });
+    baselineReport.value = await api<MetricsReport>(
+      `/api/rounds/${baselineRoundId.value}/metrics?${params}`,
+    );
+  } catch {
+    baselineReport.value = null;
+  }
+}
+
+async function loadBaselineCompare(): Promise<void> {
+  if (!baselineRoundId.value || selectedK.value === null) {
+    baselineCompare.value = null;
+    return;
+  }
+  try {
+    baselineCompare.value = await api<CompareSummary>(
+      `/api/rounds/${baselineRoundId.value}/compare/${props.roundId}?k=${selectedK.value}`,
+    );
+  } catch {
+    baselineCompare.value = null;
+  }
+}
+
+async function loadSiblingRounds(): Promise<void> {
+  if (!props.projectId) return;
+  try {
+    const res = await api<{ rounds: SiblingRound[] }>(`/api/projects/${props.projectId}/rounds`);
+    siblingRounds.value = res.rounds;
+    if (!baselineRoundId.value) {
+      const done = res.rounds.find((r) => r.id !== props.roundId && r.status === "done");
+      if (done) {
+        baselineRoundId.value = done.id;
+        void Promise.allSettled([loadBaselineMetrics(), loadBaselineCompare()]);
+      }
+    }
+  } catch {
+    siblingRounds.value = [];
+  }
+}
+
+function onBaselineChange(value: string | string[]): void {
+  baselineRoundId.value = Array.isArray(value) ? (value[0] ?? "") : value;
+  void Promise.allSettled([loadBaselineMetrics(), loadBaselineCompare()]);
+}
+
 function onParamsChange(): void {
   void load();
+  if (baselineRoundId.value) void loadBaselineMetrics();
 }
 
 // Parent-driven refresh: a resample / invalidation resolution elsewhere on
@@ -204,12 +323,19 @@ function onParamsChange(): void {
 watch(
   () => props.refreshNonce,
   () => {
-    if (canManage.value) void load();
+    if (canManage.value) {
+      void load();
+      if (baselineRoundId.value) {
+        void Promise.allSettled([loadBaselineMetrics(), loadBaselineCompare()]);
+      }
+    }
   },
 );
 
 onMounted(() => {
-  if (canManage.value) void load();
+  if (canManage.value) {
+    void load().then(() => loadSiblingRounds());
+  }
 });
 </script>
 
@@ -268,21 +394,49 @@ onMounted(() => {
             @update:model-value="onWeightChange"
           />
         </div>
+        <div v-if="baselineOptions.length > 0" class="report-control">
+          <span class="report-control-label">{{ t("page.roundDetail.report.baselineLabel") }}</span>
+          <AppSelect
+            :model-value="baselineRoundId"
+            :options="baselineOptions"
+            :placeholder="t('page.roundDetail.report.baselinePlaceholder')"
+            clearable
+            class="report-select report-select--baseline"
+            @update:model-value="onBaselineChange"
+          />
+        </div>
       </div>
 
       <div class="report-metrics">
         <MetricTile
           :label="`NDCG@${selectedK}`"
           :value="formatValue(overallValue('ndcg'))"
+          :hint="baselineHint('ndcg')"
+          :tone="baselineTone('ndcg')"
         />
         <MetricTile
           :label="`Precision@${selectedK}`"
           :value="formatValue(overallValue('precision'))"
+          :hint="baselineHint('precision')"
+          :tone="baselineTone('precision')"
         />
         <MetricTile
           :label="`MRR@${selectedK}`"
           :value="formatValue(overallValue('mrr'))"
+          :hint="baselineHint('mrr')"
+          :tone="baselineTone('mrr')"
         />
+      </div>
+
+      <div v-if="baselineRoundId && winTieLoss" class="report-baseline-summary">
+        {{
+          t("page.roundDetail.report.baselineSummary", {
+            name: baselineName,
+            win: winTieLoss.win,
+            tie: winTieLoss.tie,
+            loss: winTieLoss.loss,
+          })
+        }}
       </div>
 
       <div class="report-coverage">
@@ -438,6 +592,17 @@ onMounted(() => {
 }
 .report-drill:last-child {
   margin-bottom: 0;
+}
+.report-select--baseline {
+  width: 220px;
+}
+.report-baseline-summary {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 13px;
 }
 .report-empty {
   margin: 0;

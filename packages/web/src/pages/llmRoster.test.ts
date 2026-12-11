@@ -239,9 +239,9 @@ describe("AI judge roster", () => {
 
     await vi.waitFor(() => expect(el.textContent).toContain("还没有 AI 评分员"));
     expect(el.textContent).toContain("新建评分员");
-    expect(el.textContent).toContain("去黄金题库");
+    expect(el.textContent).toContain("去标准题库");
 
-    const golden = buttonByText(el, "去黄金题库");
+    const golden = buttonByText(el, "去标准题库");
     golden?.click();
     expect(push).toHaveBeenCalledWith("/projects/p1/golden");
   });

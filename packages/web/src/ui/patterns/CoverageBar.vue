@@ -46,8 +46,8 @@ const items = computed(() =>
 );
 
 const ariaLabel = computed(() => {
-  if (items.value.length === 0) return "定稿来源覆盖：无数据";
-  return `定稿来源覆盖：${items.value
+  if (items.value.length === 0) return "终判来源覆盖：无数据";
+  return `终判来源覆盖：${items.value
     .map((segment) => `${segment.label} ${segment.count}（${segment.percent}%）`)
     .join("，")}`;
 });

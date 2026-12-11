@@ -59,11 +59,11 @@ html.dark {
   --el-table-border-color: var(--line);
   --el-table-text-color: var(--text);
   --el-popover-bg-color: var(--surface-raised);
-  --el-border-radius-base: 0;
-  --el-border-radius-small: 0;
-  --el-border-radius-round: 0;
-  --el-box-shadow-light: none;
-  --el-box-shadow: none;
+  --el-border-radius-base: var(--radius);
+  --el-border-radius-small: var(--radius-sm);
+  --el-border-radius-round: 999px;
+  --el-box-shadow-light: var(--shadow-card);
+  --el-box-shadow: var(--shadow-card);
 }
 
 :root {

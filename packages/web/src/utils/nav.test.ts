@@ -12,22 +12,21 @@ function sectionKeys(roles: string[], projectId: string | null, key: string): st
 }
 
 describe("buildNavSections", () => {
-  it("keeps AI tokens and tenant settings when there is no project", () => {
+  it("keeps tenant settings and API tokens when there is no project", () => {
     const raterSections = buildNavSections(["rater"], null);
-    expect(raterSections.map((s) => s.key)).toEqual(["ai"]);
+    expect(raterSections.map((s) => s.key)).toEqual(["settings"]);
     expect(raterSections[0].items.map((i) => i.key)).toEqual(["tokens"]);
     expect(raterSections[0].items[0].path).toBe("/settings/tokens");
 
-    // PM keeps the settings group (project management) even with no project.
+    // PM keeps the settings group (project management + tokens) even with no project.
     const pmSections = buildNavSections(["project_manager"], null);
-    expect(pmSections.map((s) => s.key)).toEqual(["ai", "settings"]);
-    expect(pmSections[0].items.map((i) => i.key)).toEqual(["tokens"]);
-    expect(pmSections[1].items.map((i) => i.key)).toEqual(["projectManage"]);
+    expect(pmSections.map((s) => s.key)).toEqual(["settings"]);
+    expect(pmSections[0].items.map((i) => i.key)).toEqual(["projectManage", "tokens"]);
   });
 
   it("gives raters the dashboard, rating desk, rounds, records, exam, query library, and tokens", () => {
     const sections = buildNavSections(["rater"], "p1");
-    expect(sections.map((s) => s.key)).toEqual(["work", "data", "ai"]);
+    expect(sections.map((s) => s.key)).toEqual(["work", "data", "settings"]);
     expect(itemKeys(["rater"], "p1")).toEqual([
       "dashboard",
       "rating",
@@ -74,7 +73,9 @@ describe("buildNavSections", () => {
     ]) {
       expect(keys).toContain(key);
     }
-    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm", "tokens"]);
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm"]);
+    expect(sectionKeys(["project_manager"], "p1", "work")).toContain("performance");
+    expect(sectionKeys(["project_manager"], "p1", "settings")).toEqual(["projectManage", "tokens"]);
   });
 
   it("puts the dashboard first with the project home path", () => {
@@ -104,30 +105,38 @@ describe("buildNavSections", () => {
       "arbitration",
       "rounds",
       "exam",
+      "performance",
       "querySets",
       "queries",
       "golden",
       "searchSources",
       "llm",
-      "tokens",
-      "performance",
       "projectManage",
+      "tokens",
     ]);
   });
 });
 
 describe("API token nav item", () => {
-  it("shows the AI group with tokens only to raters and arbitrators", () => {
-    expect(sectionKeys(["rater"], "p1", "ai")).toEqual(["tokens"]);
-    expect(sectionKeys(["arbitrator"], "p1", "ai")).toEqual(["tokens"]);
+  it("shows settings with tokens only to raters and arbitrators", () => {
+    expect(sectionKeys(["rater"], "p1", "ai")).toEqual([]);
+    expect(sectionKeys(["rater"], "p1", "settings")).toEqual(["tokens"]);
+    expect(sectionKeys(["arbitrator"], "p1", "settings")).toEqual(["tokens"]);
   });
 
-  it("shows tokens plus AI 评分员 to PM and admin", () => {
-    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm", "tokens"]);
-    expect(sectionKeys(["tenant_admin"], "p1", "ai")).toEqual(["llm", "tokens"]);
+  it("shows AI 评分员 in AI and tokens in settings for PM and admin", () => {
+    expect(sectionKeys(["project_manager"], "p1", "ai")).toEqual(["llm"]);
+    expect(sectionKeys(["tenant_admin"], "p1", "ai")).toEqual(["llm"]);
+    expect(sectionKeys(["project_manager"], "p1", "work")).toContain("performance");
+    expect(sectionKeys(["project_manager"], "p1", "settings")).toEqual(["projectManage", "tokens"]);
+    expect(sectionKeys(["tenant_admin"], "p1", "settings")).toEqual([
+      "projectManage",
+      "members",
+      "tokens",
+    ]);
   });
 
-  it("builds the token path and label for the AI group", () => {
+  it("builds the token path and label for the settings group", () => {
     const tokens = buildNavSections(["rater"], "p1")
       .flatMap((s) => s.items)
       .find((i) => i.key === "tokens");

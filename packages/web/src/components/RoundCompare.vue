@@ -6,11 +6,13 @@ import { api } from "../api/client";
 import { useAuthStore } from "../stores/auth";
 import {
   AppButton,
+  AppDialog,
   AppSelect,
   AppSkeleton,
   DataTable,
   EmptyState,
   ErrorState,
+  GradeBadge,
   MetricTile,
   SectionHeader,
 } from "../ui";
@@ -77,6 +79,62 @@ interface DrillTarget {
 }
 const drillTarget = ref<DrillTarget | null>(null);
 
+interface SerpPair {
+  pair_id: string;
+  rank: number;
+  product: {
+    product_id: string;
+    title: string;
+    category: string | null;
+    image_url: string | null;
+    price: string | null;
+  };
+  final_grade: number | null;
+}
+
+interface SerpState {
+  open: boolean;
+  queryText: string;
+  loading: boolean;
+  error: string;
+  aName: string;
+  bName: string;
+  aPairs: SerpPair[];
+  bPairs: SerpPair[];
+}
+
+const serp = ref<SerpState>({
+  open: false,
+  queryText: "",
+  loading: false,
+  error: "",
+  aName: "",
+  bName: "",
+  aPairs: [],
+  bPairs: [],
+});
+
+const overallDelta = computed(() => {
+  if (!compare.value) return null;
+  const { a, b } = compare.value;
+  if (a.overall_ndcg_at_k === null || b.overall_ndcg_at_k === null) return null;
+  return b.overall_ndcg_at_k - a.overall_ndcg_at_k;
+});
+
+const winTieLoss = computed(() => {
+  if (!compare.value) return { win: 0, tie: 0, loss: 0 };
+  let win = 0;
+  let tie = 0;
+  let loss = 0;
+  for (const row of compare.value.per_query) {
+    if (row.delta === null) continue;
+    if (row.delta > 1e-6) win += 1;
+    else if (row.delta < -1e-6) loss += 1;
+    else tie += 1;
+  }
+  return { win, tie, loss };
+});
+
 /** Candidates for side B: every sibling round except the one on screen. */
 const otherRounds = computed(() => rounds.value.filter((r) => r.id !== props.roundId));
 
@@ -101,7 +159,7 @@ const compareColumns = computed(() => [
   {
     key: "actions",
     label: t("page.roundDetail.compare.colActions"),
-    width: 200,
+    width: 280,
     mobile: { action: true },
   },
 ]);
@@ -208,6 +266,33 @@ function openDrill(side: "a" | "b", row: PerQueryRow): void {
   };
 }
 
+async function openSerpCompare(row: PerQueryRow): Promise<void> {
+  if (!compare.value) return;
+  const { a, b } = compare.value;
+  serp.value = {
+    open: true,
+    queryText: row.query_text,
+    loading: true,
+    error: "",
+    aName: a.name,
+    bName: b.name,
+    aPairs: [],
+    bPairs: [],
+  };
+  try {
+    const [resA, resB] = await Promise.all([
+      api<{ pairs: SerpPair[] }>(`/api/rounds/${a.round_id}/queries/${row.query_id}/judgments`),
+      api<{ pairs: SerpPair[] }>(`/api/rounds/${b.round_id}/queries/${row.query_id}/judgments`),
+    ]);
+    serp.value.aPairs = [...resA.pairs].sort((x, y) => x.rank - y.rank);
+    serp.value.bPairs = [...resB.pairs].sort((x, y) => x.rank - y.rank);
+  } catch {
+    serp.value.error = t("page.roundDetail.compare.serpLoadError");
+  } finally {
+    serp.value.loading = false;
+  }
+}
+
 onMounted(() => {
   if (canManage.value) void loadRounds();
 });
@@ -267,6 +352,12 @@ onMounted(() => {
           :value="formatOverall(compare.b.overall_ndcg_at_k)"
           :hint="t('page.roundDetail.compare.ndcgLabel', { k: compare.k })"
         />
+        <MetricTile
+          :label="t('page.roundDetail.compare.overallDeltaLabel')"
+          :value="formatDelta(overallDelta)"
+          :hint="t('page.roundDetail.compare.winTieLoss', winTieLoss)"
+          :tone="overallDelta === null || Math.abs(overallDelta) < 1e-6 ? 'default' : overallDelta > 0 ? 'success' : 'warning'"
+        />
       </div>
 
       <div class="compare-shared">
@@ -299,6 +390,14 @@ onMounted(() => {
           <AppButton
             variant="ghost"
             size="sm"
+            :disabled="row.a === null || row.b === null"
+            @click="openSerpCompare(asPerQueryRow(row))"
+          >
+            {{ t("page.roundDetail.compare.serpCompare") }}
+          </AppButton>
+          <AppButton
+            variant="ghost"
+            size="sm"
             :disabled="row.a === null"
             @click="openDrill('a', asPerQueryRow(row))"
           >
@@ -323,6 +422,57 @@ onMounted(() => {
       :round-name="drillTarget.roundName"
       @close="drillTarget = null"
     />
+
+    <AppDialog
+      v-model="serp.open"
+      :title="t('page.roundDetail.compare.serpTitle', { query: serp.queryText })"
+      width="920px"
+    >
+      <AppSkeleton v-if="serp.loading" :rows="6" />
+      <ErrorState v-else-if="serp.error" :title="serp.error" />
+      <div v-else class="serp-diff">
+        <div class="serp-col">
+          <h4 class="serp-col__title">A · {{ serp.aName }}</h4>
+          <p v-if="serp.aPairs.length === 0" class="serp-empty">
+            {{ t("page.roundDetail.compare.serpEmpty") }}
+          </p>
+          <div v-else class="serp-list">
+            <div v-for="pair in serp.aPairs" :key="pair.pair_id" class="serp-item">
+              <span class="serp-rank">#{{ pair.rank }}</span>
+              <div class="serp-item__body">
+                <div class="serp-item__title">{{ pair.product.title }}</div>
+                <div class="serp-item__meta">
+                  <span v-if="pair.product.category">{{ pair.product.category }}</span>
+                  <span v-if="pair.product.price">¥{{ pair.product.price }}</span>
+                </div>
+              </div>
+              <GradeBadge v-if="pair.final_grade !== null" :grade="pair.final_grade" :max="3" />
+              <span v-else class="serp-ungraded">—</span>
+            </div>
+          </div>
+        </div>
+        <div class="serp-col">
+          <h4 class="serp-col__title">B · {{ serp.bName }}</h4>
+          <p v-if="serp.bPairs.length === 0" class="serp-empty">
+            {{ t("page.roundDetail.compare.serpEmpty") }}
+          </p>
+          <div v-else class="serp-list">
+            <div v-for="pair in serp.bPairs" :key="pair.pair_id" class="serp-item">
+              <span class="serp-rank">#{{ pair.rank }}</span>
+              <div class="serp-item__body">
+                <div class="serp-item__title">{{ pair.product.title }}</div>
+                <div class="serp-item__meta">
+                  <span v-if="pair.product.category">{{ pair.product.category }}</span>
+                  <span v-if="pair.product.price">¥{{ pair.product.price }}</span>
+                </div>
+              </div>
+              <GradeBadge v-if="pair.final_grade !== null" :grade="pair.final_grade" :max="3" />
+              <span v-else class="serp-ungraded">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </AppDialog>
   </section>
 </template>
 
@@ -382,9 +532,77 @@ onMounted(() => {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+.serp-diff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.serp-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.serp-col__title {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.serp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 460px;
+  overflow-y: auto;
+}
+.serp-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.serp-rank {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.serp-item__body {
+  flex: 1;
+  min-width: 0;
+}
+.serp-item__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.serp-item__meta {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.serp-empty,
+.serp-ungraded {
+  color: var(--text-faint);
+  font-size: 12px;
+}
 @media (max-width: 639px) {
   .compare-select {
     width: 100%;
+  }
+  .serp-diff {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

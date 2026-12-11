@@ -159,7 +159,7 @@ describe("performance page", () => {
     expect(raterHeaders).toContain("姓名");
     expect(raterHeaders).toContain("完成量");
     expect(raterHeaders).toContain("被仲裁翻案率");
-    expect(raterHeaders).toContain("黄金题准确率");
+    expect(raterHeaders).toContain("标准题准确率");
     expect(raters.querySelector("th.el-table-fixed-column--left")).not.toBeNull();
     expect(raters.textContent).toContain("80.0%");
     expect(raters.textContent).toContain("25.0%");
@@ -171,7 +171,7 @@ describe("performance page", () => {
 
     const llmJudges = tables[2];
     expect(llmJudges.textContent).toContain("模型");
-    expect(llmJudges.textContent).toContain("与定稿一致率");
+    expect(llmJudges.textContent).toContain("与终判一致率");
     expect(llmJudges.querySelector("th.el-table-fixed-column--left")).not.toBeNull();
 
     expect(el.textContent).toContain("判定明细");
