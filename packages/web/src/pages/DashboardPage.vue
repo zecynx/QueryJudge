@@ -120,6 +120,8 @@ const focusRoundId = ref<string | null>(null);
 const dashboardHealth = ref<DashboardHealth | null>(null);
 const focusDetailsOpen = ref(false);
 const focusDetailsLoaded = ref(false);
+const roundsOpen = ref(false);
+const aiOpen = ref(false);
 
 const metricsReport = ref<MetricsReport | null>(null);
 const metricsLoading = ref(false);
@@ -148,6 +150,14 @@ const subtitle = computed(() =>
   canManage.value
     ? t("page.dashboard.subtitle")
     : t("page.dashboard.subtitleRater"),
+);
+
+watch(
+  canManage,
+  (manager) => {
+    roundsOpen.value = !manager;
+  },
+  { immediate: true },
 );
 
 const focusRound = computed(() => {
@@ -715,6 +725,8 @@ async function load(): Promise<void> {
   resetFocusSections();
   focusDetailsOpen.value = false;
   focusDetailsLoaded.value = false;
+  roundsOpen.value = !canManage.value;
+  aiOpen.value = false;
   dashboardHealth.value = null;
   focusRoundId.value = null;
   if (canManage.value) {
@@ -1135,46 +1147,64 @@ onMounted(load);
         <SectionHeader
           :title="t('page.dashboard.rounds.title')"
           :description="t('page.dashboard.rounds.description')"
-        />
-        <div v-if="recentRounds.length > 0" class="round-list">
-          <button
-            v-for="row in recentRounds"
-            :key="row.id"
-            type="button"
-            class="round-row"
-            :class="{ 'round-row--focus': row.id === focusRound.id }"
-            @click="openRound(row.id)"
-          >
-            <span class="round-row__identity">
-              <span class="round-row__name">{{ row.name }}</span>
-              <span class="round-row__meta">
-                <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
-                <span v-if="modeLabel(row)" class="round-row__mode">{{ modeLabel(row) }}</span>
-                <span v-if="row.id === focusRound.id" class="round-row__focus">
-                  {{ t("page.dashboard.rounds.focus") }}
+        >
+          <template #actions>
+            <AppButton
+              variant="ghost"
+              size="sm"
+              aria-controls="dashboard-rounds"
+              :aria-expanded="roundsOpen"
+              @click="roundsOpen = !roundsOpen"
+            >
+              {{
+                roundsOpen
+                  ? t("page.dashboard.disclosure.collapse")
+                  : t("page.dashboard.disclosure.expand")
+              }}
+            </AppButton>
+          </template>
+        </SectionHeader>
+        <div v-if="roundsOpen" id="dashboard-rounds">
+          <div v-if="recentRounds.length > 0" class="round-list">
+            <button
+              v-for="row in recentRounds"
+              :key="row.id"
+              type="button"
+              class="round-row"
+              :class="{ 'round-row--focus': row.id === focusRound.id }"
+              @click="openRound(row.id)"
+            >
+              <span class="round-row__identity">
+                <span class="round-row__name">{{ row.name }}</span>
+                <span class="round-row__meta">
+                  <StatusBadge :label="statusLabel(row.status)" :tone="statusTone(row.status)" />
+                  <span v-if="modeLabel(row)" class="round-row__mode">{{ modeLabel(row) }}</span>
+                  <span v-if="row.id === focusRound.id" class="round-row__focus">
+                    {{ t("page.dashboard.rounds.focus") }}
+                  </span>
+                  <span class="round-row__date">{{ formatDate(row.createdAt) }}</span>
                 </span>
-                <span class="round-row__date">{{ formatDate(row.createdAt) }}</span>
               </span>
-            </span>
-            <span class="round-row__progress">
-              <span class="round-row__progress-text">
-                {{
-                  t("page.dashboard.rounds.pairs", {
-                    finalized: row.pairCounts?.finalized ?? 0,
-                    total: progressOf(row).total,
-                  })
-                }}
+              <span class="round-row__progress">
+                <span class="round-row__progress-text">
+                  {{
+                    t("page.dashboard.rounds.pairs", {
+                      finalized: row.pairCounts?.finalized ?? 0,
+                      total: progressOf(row).total,
+                    })
+                  }}
+                </span>
+                <span class="round-row__track" aria-hidden="true">
+                  <span
+                    class="round-row__bar"
+                    :style="{ width: `${progressOf(row).percent}%` }"
+                  />
+                </span>
               </span>
-              <span class="round-row__track" aria-hidden="true">
-                <span
-                  class="round-row__bar"
-                  :style="{ width: `${progressOf(row).percent}%` }"
-                />
-              </span>
-            </span>
-          </button>
+            </button>
+          </div>
+          <p v-else class="muted">{{ t("page.dashboard.rounds.empty") }}</p>
         </div>
-        <p v-else class="muted">{{ t("page.dashboard.rounds.empty") }}</p>
       </section>
 
       <section v-if="canManage" id="dashboard-ai-section" class="dashboard-section">
@@ -1190,10 +1220,23 @@ onMounted(load);
             >
               {{ t("page.dashboard.ai.manage") }}
             </AppButton>
+            <AppButton
+              variant="ghost"
+              size="sm"
+              aria-controls="dashboard-ai"
+              :aria-expanded="aiOpen"
+              @click="aiOpen = !aiOpen"
+            >
+              {{
+                aiOpen
+                  ? t("page.dashboard.disclosure.collapse")
+                  : t("page.dashboard.disclosure.expand")
+              }}
+            </AppButton>
           </template>
         </SectionHeader>
 
-        <div class="ai-strip">
+        <div v-if="aiOpen" id="dashboard-ai" class="ai-strip">
           <p v-if="llmConfigs.length === 0" class="muted">
             {{ t("page.dashboard.ai.empty") }}
           </p>

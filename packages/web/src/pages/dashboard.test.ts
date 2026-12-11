@@ -305,6 +305,35 @@ describe("dashboard page", () => {
     expect(document.body.textContent).not.toContain("AI 独立定稿");
   });
 
+  it("keeps recent rounds and AI reviewer as independent disclosures", async () => {
+    mockApi();
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
+
+    const roundsToggle = document.querySelector<HTMLButtonElement>(
+      'button[aria-controls="dashboard-rounds"]',
+    );
+    const aiToggle = document.querySelector<HTMLButtonElement>(
+      'button[aria-controls="dashboard-ai"]',
+    );
+    expect(roundsToggle).not.toBeNull();
+    expect(aiToggle).not.toBeNull();
+    expect(roundsToggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(aiToggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("#dashboard-rounds")).toBeNull();
+    expect(document.querySelector("#dashboard-ai")).toBeNull();
+
+    roundsToggle!.click();
+    await vi.waitFor(() => expect(document.querySelector("#dashboard-rounds")).not.toBeNull());
+    expect(roundsToggle!.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("#dashboard-ai")).toBeNull();
+
+    aiToggle!.click();
+    await vi.waitFor(() => expect(document.querySelector("#dashboard-ai")).not.toBeNull());
+    expect(aiToggle!.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("#dashboard-rounds")).not.toBeNull();
+  });
+
   it("shows the newest draft card with finalized/invalidation counts and opens quality", async () => {
     mockApi();
     await mountDashboard(["project_manager"]);
@@ -408,15 +437,21 @@ describe("dashboard page", () => {
     expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
   });
 
-  it("shows work entry points and recent rounds but no management health to a rater", async () => {
+  it("opens recent rounds by default for a rater and hides management sections", async () => {
     mockApi();
     await mountDashboard(["rater"]);
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("去标注"));
+    expect(document.body.textContent).toContain("第 1 轮");
     expect(document.body.textContent).toContain("第 2 轮");
     expect(document.body.textContent).toContain("焦点轮次、最近轮次与待办入口");
     expect(document.body.textContent).toContain("最近轮次");
     expect(document.body.textContent).not.toContain("新建评测");
+    const roundsToggle = document.querySelector<HTMLButtonElement>(
+      'button[aria-controls="dashboard-rounds"]',
+    );
+    expect(roundsToggle?.getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector("#dashboard-rounds")).not.toBeNull();
     expect(document.querySelector("#focus-health")).toBeNull();
     expect(document.querySelector("#focus-details")).toBeNull();
     expect(findButton("查看这一轮的深入分析")).toBeUndefined();
