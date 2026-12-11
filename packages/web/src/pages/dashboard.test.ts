@@ -1,7 +1,7 @@
-import { createApp, type Component } from "vue";
+import { createApp, type App, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import ElementPlus from "element-plus";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api/client", () => ({
   api: vi.fn(),
@@ -16,12 +16,19 @@ vi.mock("../api/client", () => ({
   },
 }));
 
-const routerMocks = vi.hoisted(() => ({ push: vi.fn() }));
-
-vi.mock("vue-router", () => ({
-  useRoute: () => ({ params: { id: "p1" }, query: {} }),
-  useRouter: () => ({ push: routerMocks.push, replace: vi.fn() }),
+const routerMock = vi.hoisted(() => ({
+  route: { params: { id: "p1" }, query: {} as Record<string, string> },
+  push: vi.fn(),
 }));
+
+vi.mock("vue-router", async () => {
+  const { reactive } = await import("vue");
+  routerMock.route = reactive({ params: { id: "p1" }, query: {} });
+  return {
+    useRoute: () => routerMock.route,
+    useRouter: () => ({ push: routerMock.push, replace: vi.fn() }),
+  };
+});
 
 import { ApiError, api } from "../api/client";
 import { i18n } from "../i18n";
@@ -29,6 +36,7 @@ import { useAuthStore } from "../stores/auth";
 import DashboardPage from "./DashboardPage.vue";
 
 const apiMock = vi.mocked(api);
+const mountedApps: Array<{ app: App; el: HTMLElement }> = [];
 
 const ROUNDS = [
   {
@@ -132,10 +140,10 @@ const CONFIGS = {
 
 function mockApi(options: { metricsFails?: boolean; tokenSavings?: number | null } = {}): void {
   apiMock.mockImplementation((path: string) => {
-    if (path === "/api/projects/p1/dashboard") {
+    if (/^\/api\/projects\/p[12]\/dashboard$/.test(path)) {
       return Promise.resolve(DASHBOARD);
     }
-    if (path === "/api/projects/p1/rounds") {
+    if (/^\/api\/projects\/p[12]\/rounds$/.test(path)) {
       return Promise.resolve({ rounds: ROUNDS });
     }
     if (path === "/api/rounds/r2/metrics") {
@@ -220,6 +228,7 @@ async function mountDashboard(roles: string[]): Promise<HTMLElement> {
   app.use(i18n);
   app.use(ElementPlus);
   app.mount(el);
+  mountedApps.push({ app, el });
   return el;
 }
 
@@ -231,26 +240,47 @@ function findButton(text: string): HTMLButtonElement | undefined {
 
 beforeEach(() => {
   apiMock.mockReset();
-  routerMocks.push.mockReset();
+  routerMock.route.params.id = "p1";
+  routerMock.push.mockReset();
   document.body.innerHTML = "";
 });
 
+afterEach(() => {
+  for (const { app, el } of mountedApps.splice(0)) {
+    app.unmount();
+    el.remove();
+  }
+});
+
 describe("dashboard page", () => {
-  it("keeps the manager first screen to focus, health signals and the advanced toggle", async () => {
+  it("keeps the focus round, health signals and focus details in one module", async () => {
     mockApi();
     await mountDashboard(["project_manager"]);
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
-    expect(document.body.textContent).toContain("AI 级联");
-    expect(document.body.textContent).toContain("项目当前运行状态");
-    expect(document.body.textContent).toContain("新建评测轮次");
-    expect(document.body.textContent).toContain("深入分析");
 
-    expect(metricTile("第二票一致率")?.textContent).toContain("94.4%");
-    expect(metricTile("第二票一致率")?.textContent).toContain("双票 17 / 18 对一致");
-    expect(metricTile("黄金题准确率")?.textContent).toContain("50.0%");
-    expect(metricTile("升级率")?.textContent).toContain("40.0%");
-    expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
+    const focusModule = document.querySelector<HTMLElement>("#focus-module");
+    const focusCard = focusModule?.querySelector<HTMLElement>(".dashboard-focus-card");
+    expect(focusModule).not.toBeNull();
+    expect(focusCard).not.toBeNull();
+    expect(metricTile("第二票一致率", focusCard!)).toBeDefined();
+    expect(metricTile("黄金题准确率", focusCard!)?.textContent).toContain("50.0%");
+    const detailsToggle = findButton("查看这一轮的深入分析");
+    expect(detailsToggle).toBeDefined();
+    expect(detailsToggle!.getAttribute("aria-expanded")).toBe("false");
+
+    const draftCard = document.querySelector<HTMLElement>(".dashboard-draft-card");
+    expect(draftCard).not.toBeNull();
+    expect(focusCard!.contains(draftCard!)).toBe(false);
+    expect(
+      focusCard!.compareDocumentPosition(draftCard!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const roundsSection = document.querySelector<HTMLElement>("#dashboard-rounds-section");
+    expect(roundsSection).not.toBeNull();
+    expect(
+      draftCard!.compareDocumentPosition(roundsSection!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     // Detailed reports are lazy: the aggregate endpoint is the only request
     // needed for the first screen.
@@ -258,6 +288,20 @@ describe("dashboard page", () => {
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/metrics");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/qc");
     expect(apiMock).not.toHaveBeenCalledWith("/api/rounds/r2/routing-report");
+    expect(document.body.textContent).not.toContain("AI 独立定稿");
+  });
+
+  it("resets focus details when the project route changes", async () => {
+    mockApi();
+    await mountDashboard(["project_manager"]);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("查看这一轮的深入分析"));
+
+    findButton("查看这一轮的深入分析")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#focus-details")).not.toBeNull());
+
+    routerMock.route.params.id = "p2";
+    await vi.waitFor(() => expect(document.querySelector("#focus-details")).toBeNull());
+    expect(apiMock).toHaveBeenCalledWith("/api/projects/p2/dashboard");
     expect(document.body.textContent).not.toContain("AI 独立定稿");
   });
 
@@ -271,7 +315,7 @@ describe("dashboard page", () => {
     expect(card!.textContent).toContain("已定稿 95 / 100 对");
     expect(card!.textContent).toContain("5 个失效待确认");
     findButton("继续编辑")!.click();
-    expect(routerMocks.push).toHaveBeenCalledWith("/projects/p1/rounds/r3?tab=quality");
+    expect(routerMock.push).toHaveBeenCalledWith("/projects/p1/rounds/r3?tab=quality");
   });
 
   it("does not show the draft card to a rater", async () => {
@@ -295,7 +339,7 @@ describe("dashboard page", () => {
     await mountDashboard(["project_manager"]);
     await vi.waitFor(() => expect(document.body.textContent).toContain("人工双评一致率"));
     expect(metricTile("人工双评一致率")?.textContent).toContain("75.0%");
-    findButton("深入分析")!.click();
+    findButton("查看这一轮的深入分析")!.click();
     await vi.waitFor(() =>
       expect(metricTile("人工双评 Kappa")).toBeDefined(),
     );
@@ -323,7 +367,7 @@ describe("dashboard page", () => {
     await mountDashboard(["project_manager"]);
     await vi.waitFor(() => expect(document.body.textContent).toContain("AI 双评一致率"));
     expect(metricTile("AI 双评一致率")?.textContent).toContain("80.0%");
-    findButton("深入分析")!.click();
+    findButton("查看这一轮的深入分析")!.click();
     await vi.waitFor(() => expect(metricTile("AI 双评 Kappa")).toBeDefined());
     expect(metricTile("AI 双评 Kappa")?.textContent).toContain("0.70");
   });
@@ -347,20 +391,20 @@ describe("dashboard page", () => {
   it("loads the detailed reports only when the manager expands the advanced area", async () => {
     mockApi();
     await mountDashboard(["project_manager"]);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("查看这一轮的深入分析"));
 
-    findButton("深入分析")!.click();
+    findButton("查看这一轮的深入分析")!.click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("AI 独立定稿"));
+    expect(findButton("查看这一轮的深入分析")!.getAttribute("aria-expanded")).toBe("true");
     expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/metrics");
     expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/qc");
     expect(apiMock).toHaveBeenCalledWith("/api/rounds/r2/routing-report");
     expect(document.body.textContent).toContain("质量信号");
     expect(document.body.textContent).toContain("路由信号");
-    expect(document.body.textContent).toContain("AI 评分员");
-    const advanced = document.querySelector("#dashboard-advanced")!;
-    expect(metricTile("第二票一致率", advanced)?.textContent).toContain("94.4%");
-    expect(metricTile("第二票 Kappa", advanced)?.textContent).toContain("0.81");
+    const details = document.querySelector("#focus-details")!;
+    expect(metricTile("第二票一致率", details)?.textContent).toContain("94.4%");
+    expect(metricTile("第二票 Kappa", details)?.textContent).toContain("0.81");
     expect(metricTile("Token 节省")?.textContent).toContain("40.0%");
   });
 
@@ -373,8 +417,10 @@ describe("dashboard page", () => {
     expect(document.body.textContent).toContain("焦点轮次、最近轮次与待办入口");
     expect(document.body.textContent).toContain("最近轮次");
     expect(document.body.textContent).not.toContain("新建评测");
-    expect(document.body.textContent).not.toContain("健康信号");
-    expect(document.body.textContent).not.toContain("深入分析");
+    expect(document.querySelector("#focus-health")).toBeNull();
+    expect(document.querySelector("#focus-details")).toBeNull();
+    expect(findButton("查看这一轮的深入分析")).toBeUndefined();
+    expect(document.querySelector("#dashboard-ai-section")).toBeNull();
     expect(apiMock).toHaveBeenCalledWith("/api/projects/p1/rounds");
     expect(apiMock).not.toHaveBeenCalledWith("/api/projects/p1/dashboard");
   });
@@ -384,7 +430,7 @@ describe("dashboard page", () => {
     await mountDashboard(["project_manager"]);
     await vi.waitFor(() => expect(document.body.textContent).toContain("第 2 轮"));
 
-    findButton("深入分析")!.click();
+    findButton("查看这一轮的深入分析")!.click();
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("指标加载失败"));
     expect(document.body.textContent).toContain("第 2 轮");
@@ -394,13 +440,13 @@ describe("dashboard page", () => {
   it("keeps token savings visible when metrics fail but routing succeeds", async () => {
     mockApi({ metricsFails: true });
     await mountDashboard(["project_manager"]);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
-    findButton("深入分析")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("查看这一轮的深入分析"));
+    findButton("查看这一轮的深入分析")!.click();
 
     await vi.waitFor(() => {
-      const advanced = document.querySelector("#dashboard-advanced");
-      expect(advanced).not.toBeNull();
-      expect(metricTile("Token 节省", advanced!)?.textContent).toContain("40.0%");
+      const details = document.querySelector("#focus-details");
+      expect(details).not.toBeNull();
+      expect(metricTile("Token 节省", details!)?.textContent).toContain("40.0%");
     });
     expect(document.body.textContent).toContain("指标加载失败");
   });
@@ -408,13 +454,13 @@ describe("dashboard page", () => {
   it("shows a dash for token savings when routing has no value", async () => {
     mockApi({ metricsFails: true, tokenSavings: null });
     await mountDashboard(["project_manager"]);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("深入分析"));
-    findButton("深入分析")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("查看这一轮的深入分析"));
+    findButton("查看这一轮的深入分析")!.click();
 
     await vi.waitFor(() => {
-      const advanced = document.querySelector("#dashboard-advanced");
-      expect(advanced).not.toBeNull();
-      expect(metricTile("Token 节省", advanced!)?.textContent).toContain("—");
+      const details = document.querySelector("#focus-details");
+      expect(details).not.toBeNull();
+      expect(metricTile("Token 节省", details!)?.textContent).toContain("—");
     });
   });
 
@@ -439,6 +485,6 @@ describe("dashboard page", () => {
     expect(create, "create CTA should render").toBeDefined();
     create!.click();
 
-    expect(routerMocks.push).toHaveBeenCalledWith("/projects/p1/rounds?create=1");
+    expect(routerMock.push).toHaveBeenCalledWith("/projects/p1/rounds?create=1");
   });
 });

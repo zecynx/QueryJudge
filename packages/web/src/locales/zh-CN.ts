@@ -133,7 +133,7 @@ export default {
       },
       focus: {
         title: "焦点轮次",
-        description: "优先展示评定/仲裁/抓取中的轮次；没有时展示最近草稿，最后展示最近完成轮次",
+        description: "优先展示评定/仲裁/抓取中的轮次；健康信号与深入分析都针对这一轮",
         progress: "已定稿 {finalized} / 共 {total} 对",
         progressLabel: "焦点轮次进度：{name}",
         open: "查看轮次",
@@ -155,7 +155,7 @@ export default {
       },
       health: {
         title: "健康信号",
-        description: "焦点轮次的四个关键信号，详细报表收在深入分析中",
+        description: "当前焦点轮次的四个关键信号",
       },
       draft: {
         title: "最近草稿",
@@ -165,8 +165,10 @@ export default {
         invalidations: "{count} 个失效待确认",
       },
       advanced: {
-        title: "深入分析",
-        description: "最近轮次、定稿来源、质量信号、路由与 AI 评分员",
+        title: "查看这一轮的深入分析",
+        description: "定稿来源、质量信号与路由",
+      },
+      disclosure: {
         expand: "展开",
         collapse: "收起",
       },

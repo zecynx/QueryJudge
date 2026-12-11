@@ -118,8 +118,8 @@ const roundsLoading = ref(true);
 const roundsError = ref("");
 const focusRoundId = ref<string | null>(null);
 const dashboardHealth = ref<DashboardHealth | null>(null);
-const advancedOpen = ref(false);
-const advancedLoaded = ref(false);
+const focusDetailsOpen = ref(false);
+const focusDetailsLoaded = ref(false);
 
 const metricsReport = ref<MetricsReport | null>(null);
 const metricsLoading = ref(false);
@@ -713,8 +713,8 @@ async function loadFocusSections(): Promise<void> {
 
 async function load(): Promise<void> {
   resetFocusSections();
-  advancedOpen.value = false;
-  advancedLoaded.value = false;
+  focusDetailsOpen.value = false;
+  focusDetailsLoaded.value = false;
   dashboardHealth.value = null;
   focusRoundId.value = null;
   if (canManage.value) {
@@ -724,10 +724,10 @@ async function load(): Promise<void> {
   }
 }
 
-function toggleAdvanced(): void {
-  advancedOpen.value = !advancedOpen.value;
-  if (advancedOpen.value && !advancedLoaded.value) {
-    advancedLoaded.value = true;
+function toggleFocusDetails(): void {
+  focusDetailsOpen.value = !focusDetailsOpen.value;
+  if (focusDetailsOpen.value && !focusDetailsLoaded.value) {
+    focusDetailsLoaded.value = true;
     void loadFocusSections();
   }
 }
@@ -809,12 +809,12 @@ onMounted(load);
     </EmptyState>
 
     <template v-else-if="focusRound">
-      <section class="dashboard-section">
+      <section id="focus-module" class="dashboard-section">
         <SectionHeader
           :title="t('page.dashboard.focus.title')"
           :description="t('page.dashboard.focus.description')"
         />
-        <article class="focus-card">
+        <article class="focus-card dashboard-focus-card">
           <div class="focus-card__head">
             <div class="focus-card__identity">
               <h3 class="focus-card__name">{{ focusRound.name }}</h3>
@@ -863,6 +863,193 @@ onMounted(load);
             <AppButton variant="secondary" size="sm" @click="openRound(focusRound.id)">
               {{ t("page.dashboard.focus.open") }}
             </AppButton>
+          </div>
+          <div v-if="canManage" id="focus-health" class="focus-card__health">
+            <SectionHeader
+              :title="t('page.dashboard.health.title')"
+              :description="t('page.dashboard.health.description')"
+            />
+            <div class="metric-grid health-grid">
+              <MetricTile
+                :label="healthAgreementLabel"
+                :value="healthAgreementValue"
+                :hint="healthAgreementHint"
+              />
+              <MetricTile
+                :label="t('page.dashboard.quality.golden')"
+                :value="healthGoldenValue"
+                :hint="healthGoldenHint"
+              />
+              <MetricTile
+                :label="t('page.dashboard.routing.triggerRate')"
+                :value="healthRoutingValue"
+                :hint="healthRoutingHint"
+              />
+              <MetricTile
+                :label="t('page.dashboard.kpi.tokenSavings')"
+                :value="healthTokenSavingsValue"
+              />
+            </div>
+          </div>
+          <div v-if="canManage" class="focus-card__details">
+            <button
+              type="button"
+              class="advanced-toggle"
+              :aria-expanded="focusDetailsOpen"
+              :aria-controls="focusDetailsOpen ? 'focus-details' : undefined"
+              @click="toggleFocusDetails"
+            >
+              <span class="advanced-toggle__copy">
+                <span class="advanced-toggle__title">
+                  {{ t("page.dashboard.advanced.title") }}
+                </span>
+                <span class="advanced-toggle__desc">
+                  {{ t("page.dashboard.advanced.description") }}
+                </span>
+              </span>
+              <span class="advanced-toggle__action">
+                {{
+                  focusDetailsOpen
+                    ? t("page.dashboard.disclosure.collapse")
+                    : t("page.dashboard.disclosure.expand")
+                }}
+              </span>
+            </button>
+            <div
+              v-if="focusDetailsOpen"
+              id="focus-details"
+              class="advanced-body focus-card__details-body"
+            >
+              <section class="dashboard-section">
+                <SectionHeader
+                  :title="t('page.dashboard.kpi.title')"
+                  :description="t('page.dashboard.kpi.description')"
+                />
+
+                <AppSkeleton v-if="metricsLoading" :rows="3" />
+                <ErrorState
+                  v-else-if="metricsError"
+                  :title="metricsError"
+                  @retry="retryMetrics"
+                />
+                <div class="metric-grid">
+                  <template v-if="metricsReport">
+                    <MetricTile
+                      :label="t('page.dashboard.kpi.aiOnly')"
+                      :value="kpis.aiOnly"
+                      :hint="t('page.dashboard.kpi.aiOnlyHint')"
+                    />
+                    <MetricTile
+                      :label="t('page.dashboard.kpi.aiInvolved')"
+                      :value="kpis.aiInvolved"
+                      :hint="t('page.dashboard.kpi.aiInvolvedHint')"
+                    />
+                    <MetricTile
+                      :label="t('page.dashboard.kpi.humanInvolved')"
+                      :value="kpis.humanInvolved"
+                      :hint="t('page.dashboard.kpi.humanInvolvedHint')"
+                    />
+                    <MetricTile
+                      :label="t('page.dashboard.kpi.arbitration')"
+                      :value="kpis.arbitration"
+                    />
+                    <MetricTile
+                      :label="t('page.dashboard.kpi.reused')"
+                      :value="kpis.reused"
+                      :hint="t('page.dashboard.kpi.reusedHint')"
+                    />
+                  </template>
+                  <MetricTile
+                    :label="t('page.dashboard.kpi.tokenSavings')"
+                    :value="tokenSavings"
+                  />
+            </div>
+
+            <div v-if="metricsReport" class="coverage-block">
+              <SectionHeader :title="t('page.dashboard.kpi.coverage')" />
+              <CoverageBar
+                v-if="coverageSegments.length > 0"
+                :segments="coverageSegments"
+              />
+              <p v-else class="muted">{{ t("page.dashboard.kpi.noData") }}</p>
+            </div>
+          </section>
+
+          <section class="dashboard-section">
+            <SectionHeader
+              :title="t('page.dashboard.quality.title')"
+              :description="t('page.dashboard.quality.description')"
+            />
+
+            <AppSkeleton v-if="qcLoading" :rows="3" />
+            <ErrorState v-else-if="qcError" :title="qcError" @retry="retryQc" />
+            <div v-else class="metric-grid">
+              <MetricTile
+                :label="qcAgreementLabel"
+                :value="qcAgreementValue"
+                :hint="qcAgreementHint"
+              />
+              <MetricTile
+                :label="qcKappaLabel"
+                :value="qcKappaValue"
+                :hint="qcKappaHint"
+                :tone="qcKappaTone"
+              />
+              <MetricTile
+                :label="t('page.dashboard.quality.golden')"
+                :value="qcGoldenValue"
+                :hint="qcGoldenHint"
+              />
+              <MetricTile
+                :label="t('page.dashboard.quality.suspended')"
+                :value="qcSuspendedValue"
+                :hint="qcSuspendedHint"
+                :tone="qcSuspendedTone"
+              />
+              <MetricTile
+                :label="t('page.dashboard.quality.resample')"
+                :value="resampleValue"
+                :hint="resampleHint"
+              />
+            </div>
+          </section>
+
+          <section class="dashboard-section">
+            <SectionHeader :title="t('page.dashboard.routing.title')" />
+
+            <AppSkeleton v-if="routingLoading" :rows="2" />
+            <ErrorState
+              v-else-if="routingError"
+              :title="routingError"
+              @retry="retryRouting"
+            />
+            <p v-else-if="routingUnavailable" class="muted">
+              {{ t("page.dashboard.routing.unavailable") }}
+            </p>
+            <div v-else-if="routingReport" class="routing-block">
+              <div class="metric-grid">
+                <MetricTile
+                  :label="t('page.dashboard.routing.triggerRate')"
+                  :value="routingTriggerRate"
+                  :hint="routingTriggerHint"
+                />
+                <MetricTile
+                  :label="t('page.dashboard.routing.secondVote')"
+                  :value="formatPercent(routingReport.second_vote_agreement_rate)"
+                />
+                <MetricTile
+                  :label="t('page.dashboard.routing.audit')"
+                  :value="formatPercent(routingReport.audit_disagreement_rate)"
+                />
+              </div>
+              <div class="routing-funnel">
+                <SectionHeader :title="t('page.dashboard.routing.funnelTitle')" />
+                <CascadeFunnel :stages="routingStages" />
+              </div>
+            </div>
+          </section>
+
+            </div>
           </div>
         </article>
       </section>
@@ -925,60 +1112,6 @@ onMounted(load);
         </article>
       </section>
 
-      <section v-if="canManage" class="dashboard-section">
-        <SectionHeader
-          :title="t('page.dashboard.health.title')"
-          :description="t('page.dashboard.health.description')"
-        />
-        <div class="metric-grid health-grid">
-          <MetricTile
-            :label="healthAgreementLabel"
-            :value="healthAgreementValue"
-            :hint="healthAgreementHint"
-          />
-          <MetricTile
-            :label="t('page.dashboard.quality.golden')"
-            :value="healthGoldenValue"
-            :hint="healthGoldenHint"
-          />
-          <MetricTile
-            :label="t('page.dashboard.routing.triggerRate')"
-            :value="healthRoutingValue"
-            :hint="healthRoutingHint"
-          />
-          <MetricTile
-            :label="t('page.dashboard.kpi.tokenSavings')"
-            :value="healthTokenSavingsValue"
-          />
-        </div>
-      </section>
-
-      <section v-if="canManage" class="advanced-toggle-wrap">
-        <button
-          type="button"
-          class="advanced-toggle"
-          :aria-expanded="advancedOpen"
-          :aria-controls="advancedOpen ? 'dashboard-advanced' : undefined"
-          @click="toggleAdvanced"
-        >
-          <span class="advanced-toggle__copy">
-            <span class="advanced-toggle__title">
-              {{ t("page.dashboard.advanced.title") }}
-            </span>
-            <span class="advanced-toggle__desc">
-              {{ t("page.dashboard.advanced.description") }}
-            </span>
-          </span>
-          <span class="advanced-toggle__action">
-            {{
-              advancedOpen
-                ? t("page.dashboard.advanced.collapse")
-                : t("page.dashboard.advanced.expand")
-            }}
-          </span>
-        </button>
-      </section>
-
       <section v-if="!canManage && workEntries.length > 0" class="dashboard-section">
         <SectionHeader
           :title="t('page.dashboard.work.title')"
@@ -998,7 +1131,7 @@ onMounted(load);
         </div>
       </section>
 
-      <section v-if="!canManage || advancedOpen" class="dashboard-section">
+      <section id="dashboard-rounds-section" class="dashboard-section">
         <SectionHeader
           :title="t('page.dashboard.rounds.title')"
           :description="t('page.dashboard.rounds.description')"
@@ -1044,176 +1177,41 @@ onMounted(load);
         <p v-else class="muted">{{ t("page.dashboard.rounds.empty") }}</p>
       </section>
 
-      <div
-        v-if="canManage && advancedOpen"
-        id="dashboard-advanced"
-        class="advanced-body"
-      >
-        <section class="dashboard-section">
-          <SectionHeader
-            :title="t('page.dashboard.kpi.title')"
-            :description="t('page.dashboard.kpi.description')"
-          />
+      <section v-if="canManage" id="dashboard-ai-section" class="dashboard-section">
+        <SectionHeader
+          :title="t('page.dashboard.ai.title')"
+          :description="t('page.dashboard.ai.description')"
+        >
+          <template #actions>
+            <AppButton
+              variant="ghost"
+              size="sm"
+              @click="go(projectPath('/llm-configs'))"
+            >
+              {{ t("page.dashboard.ai.manage") }}
+            </AppButton>
+          </template>
+        </SectionHeader>
 
-          <AppSkeleton v-if="metricsLoading" :rows="3" />
-          <ErrorState
-            v-else-if="metricsError"
-            :title="metricsError"
-            @retry="retryMetrics"
-          />
-          <div class="metric-grid">
-            <template v-if="metricsReport">
-              <MetricTile
-                :label="t('page.dashboard.kpi.aiOnly')"
-                :value="kpis.aiOnly"
-                :hint="t('page.dashboard.kpi.aiOnlyHint')"
-              />
-              <MetricTile
-                :label="t('page.dashboard.kpi.aiInvolved')"
-                :value="kpis.aiInvolved"
-                :hint="t('page.dashboard.kpi.aiInvolvedHint')"
-              />
-              <MetricTile
-                :label="t('page.dashboard.kpi.humanInvolved')"
-                :value="kpis.humanInvolved"
-                :hint="t('page.dashboard.kpi.humanInvolvedHint')"
-              />
-              <MetricTile
-                :label="t('page.dashboard.kpi.arbitration')"
-                :value="kpis.arbitration"
-              />
-              <MetricTile
-                :label="t('page.dashboard.kpi.reused')"
-                :value="kpis.reused"
-                :hint="t('page.dashboard.kpi.reusedHint')"
-              />
-            </template>
-            <MetricTile
-              :label="t('page.dashboard.kpi.tokenSavings')"
-              :value="tokenSavings"
-            />
-          </div>
-
-          <div v-if="metricsReport" class="coverage-block">
-            <SectionHeader :title="t('page.dashboard.kpi.coverage')" />
-            <CoverageBar
-              v-if="coverageSegments.length > 0"
-              :segments="coverageSegments"
-            />
-            <p v-else class="muted">{{ t("page.dashboard.kpi.noData") }}</p>
-          </div>
-        </section>
-
-        <section class="dashboard-section">
-          <SectionHeader
-            :title="t('page.dashboard.quality.title')"
-            :description="t('page.dashboard.quality.description')"
-          />
-
-          <AppSkeleton v-if="qcLoading" :rows="3" />
-          <ErrorState v-else-if="qcError" :title="qcError" @retry="retryQc" />
-          <div v-else class="metric-grid">
-            <MetricTile
-              :label="qcAgreementLabel"
-              :value="qcAgreementValue"
-              :hint="qcAgreementHint"
-            />
-            <MetricTile
-              :label="qcKappaLabel"
-              :value="qcKappaValue"
-              :hint="qcKappaHint"
-              :tone="qcKappaTone"
-            />
-            <MetricTile
-              :label="t('page.dashboard.quality.golden')"
-              :value="qcGoldenValue"
-              :hint="qcGoldenHint"
-            />
-            <MetricTile
-              :label="t('page.dashboard.quality.suspended')"
-              :value="qcSuspendedValue"
-              :hint="qcSuspendedHint"
-              :tone="qcSuspendedTone"
-            />
-            <MetricTile
-              :label="t('page.dashboard.quality.resample')"
-              :value="resampleValue"
-              :hint="resampleHint"
-            />
-          </div>
-        </section>
-
-        <section class="dashboard-section">
-          <SectionHeader :title="t('page.dashboard.routing.title')" />
-
-          <AppSkeleton v-if="routingLoading" :rows="2" />
-          <ErrorState
-            v-else-if="routingError"
-            :title="routingError"
-            @retry="retryRouting"
-          />
-          <p v-else-if="routingUnavailable" class="muted">
-            {{ t("page.dashboard.routing.unavailable") }}
+        <div class="ai-strip">
+          <p v-if="llmConfigs.length === 0" class="muted">
+            {{ t("page.dashboard.ai.empty") }}
           </p>
-          <div v-else-if="routingReport" class="routing-block">
-            <div class="metric-grid">
-              <MetricTile
-                :label="t('page.dashboard.routing.triggerRate')"
-                :value="routingTriggerRate"
-                :hint="routingTriggerHint"
-              />
-              <MetricTile
-                :label="t('page.dashboard.routing.secondVote')"
-                :value="formatPercent(routingReport.second_vote_agreement_rate)"
-              />
-              <MetricTile
-                :label="t('page.dashboard.routing.audit')"
-                :value="formatPercent(routingReport.audit_disagreement_rate)"
-              />
-            </div>
-            <div class="routing-funnel">
-              <SectionHeader :title="t('page.dashboard.routing.funnelTitle')" />
-              <CascadeFunnel :stages="routingStages" />
-            </div>
-          </div>
-        </section>
-
-        <section class="dashboard-section">
-          <SectionHeader
-            :title="t('page.dashboard.ai.title')"
-            :description="t('page.dashboard.ai.description')"
-          >
-            <template #actions>
-              <AppButton
-                variant="ghost"
-                size="sm"
-                @click="go(projectPath('/llm-configs'))"
-              >
-                {{ t("page.dashboard.ai.manage") }}
-              </AppButton>
-            </template>
-          </SectionHeader>
-
-          <div class="ai-strip">
-            <p v-if="llmConfigs.length === 0" class="muted">
-              {{ t("page.dashboard.ai.empty") }}
+          <template v-else>
+            <p class="ai-strip__line">
+              {{
+                t("page.dashboard.ai.enabled", {
+                  enabled: aiEnabledCount,
+                  total: llmConfigs.length,
+                })
+              }}
             </p>
-            <template v-else>
-              <p class="ai-strip__line">
-                {{
-                  t("page.dashboard.ai.enabled", {
-                    enabled: aiEnabledCount,
-                    total: llmConfigs.length,
-                  })
-                }}
-              </p>
-              <p v-if="aiEnabledCount < 2" class="ai-strip__hint">
-                {{ t("page.dashboard.ai.cascadeHint") }}
-              </p>
-            </template>
-          </div>
-        </section>
-      </div>
+            <p v-if="aiEnabledCount < 2" class="ai-strip__hint">
+              {{ t("page.dashboard.ai.cascadeHint") }}
+            </p>
+          </template>
+        </div>
+      </section>
     </template>
   </div>
 </template>
@@ -1226,8 +1224,17 @@ onMounted(load);
   min-width: 0;
 }
 
-.advanced-toggle-wrap {
-  min-width: 0;
+.focus-card__health,
+.focus-card__details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.focus-card__details-body {
+  gap: var(--space-4);
 }
 
 .advanced-toggle {
