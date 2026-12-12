@@ -60,7 +60,7 @@ function onChange(value: number | null | undefined): void {
 
 <style scoped>
 .app-number-input {
-  --el-input-border-radius: 0;
+  --el-input-border-radius: var(--radius-sm);
   --el-input-bg-color: var(--surface);
   --el-input-border-color: var(--line);
   --el-input-text-color: var(--text);
@@ -71,7 +71,7 @@ function onChange(value: number | null | undefined): void {
 }
 
 .app-number-input :deep(.el-input__wrapper) {
-  border-radius: 0;
+  border-radius: var(--radius-sm);
 }
 
 .app-number-input :deep(.el-input-number__decrease),

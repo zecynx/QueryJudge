@@ -374,8 +374,9 @@ onMounted(load);
             @confirm="onDeleteRow(row)"
           >
             <AppButton
-              variant="danger"
+              variant="ghost"
               size="sm"
+              class="row-action-danger"
               :loading="deletingId === row.id"
               @click.stop
             >

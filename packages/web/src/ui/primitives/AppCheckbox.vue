@@ -41,7 +41,7 @@ function onUpdate(value: string | number | boolean): void {
   --el-checkbox-checked-text-color: var(--text);
   --el-checkbox-input-border-color-hover: var(--accent);
   --el-checkbox-text-color: var(--text);
-  --el-checkbox-border-radius: 0;
+  --el-checkbox-border-radius: var(--radius-xs);
   height: 24px;
   font-size: 13px;
 }

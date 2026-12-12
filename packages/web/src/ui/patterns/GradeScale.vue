@@ -16,7 +16,7 @@ const emit = defineEmits<{
   "update:modelValue": [value: number];
 }>();
 
-const gradeLabels = ["0 不相关", "1 弱相关", "2 部分满足", "3 完全满足"];
+const gradeLabels = ["不相关", "弱相关", "部分满足", "完全满足"];
 
 const options = computed(() => {
   const levels = Number.isFinite(props.levels) ? Math.max(0, Math.floor(props.levels)) : 0;
@@ -75,7 +75,7 @@ function select(grade: number): void {
   min-height: 64px;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-strong);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
@@ -110,20 +110,31 @@ function select(grade: number): void {
   line-height: 1.4;
 }
 
-.grade-0 {
-  border-color: color-mix(in srgb, var(--grade-0) 55%, var(--line-strong));
-}
-
-.grade-1 {
-  border-color: color-mix(in srgb, var(--grade-1) 55%, var(--line-strong));
-}
-
-.grade-2 {
-  border-color: color-mix(in srgb, var(--grade-2) 55%, var(--line-strong));
-}
-
+.grade-0,
+.grade-1,
+.grade-2,
 .grade-3 {
-  border-color: color-mix(in srgb, var(--grade-3) 55%, var(--line-strong));
+  border-color: var(--line-strong);
+}
+
+.grade-0:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-0) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-0) 6%, var(--surface));
+}
+
+.grade-1:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-1) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-1) 6%, var(--surface));
+}
+
+.grade-2:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-2) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-2) 6%, var(--surface));
+}
+
+.grade-3:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-3) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-3) 6%, var(--surface));
 }
 
 .grade-0 .grade-scale__number {

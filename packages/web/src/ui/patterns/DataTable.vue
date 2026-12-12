@@ -264,7 +264,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
     <el-table
       v-else
       :data="rows"
-      :empty-text="emptyText"
+      :empty-text="loading ? ' ' : emptyText"
       :row-class-name="rowClassName"
       :row-key="rowKey || undefined"
       :default-sort="defaultSort"
@@ -346,8 +346,9 @@ function cardClass(row: Record<string, unknown>, index: number) {
   position: relative;
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
   background: var(--surface);
+  overflow: hidden;
 }
 
 .data-table--cards {
@@ -367,6 +368,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 

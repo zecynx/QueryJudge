@@ -48,7 +48,7 @@ function onUpdate(value: string | number | null | undefined): void {
 
 <style scoped>
 .app-input {
-  --el-input-border-radius: 0;
+  --el-input-border-radius: var(--radius-sm);
   --el-input-bg-color: var(--surface);
   --el-input-border-color: var(--line);
   --el-input-hover-border-color: var(--line-strong);

@@ -64,7 +64,6 @@ function onImageError(): void {
           </span>
         </div>
         <div v-if="attrs.length > 0" class="query-product-card__attrs">
-          <span class="query-product-card__label">属性</span>
           <div
             v-for="[key, value] in attrs"
             :key="key"
@@ -89,7 +88,7 @@ function onImageError(): void {
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }

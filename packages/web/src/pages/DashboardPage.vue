@@ -524,6 +524,7 @@ onMounted(load);
               <MetricTile
                 :label="t('page.dashboard.kpi.tokenSavings')"
                 :value="healthTokenSavingsValue"
+                hint="级联节省模型调用"
               />
             </div>
           </div>
@@ -659,8 +660,7 @@ onMounted(load);
   gap: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -736,8 +736,7 @@ onMounted(load);
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--text-muted);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }

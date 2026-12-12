@@ -49,7 +49,7 @@ function onClose(): void {
   --el-alert-description-font-size: 12px;
   --el-alert-padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
 }
 
 .app-alert--success {

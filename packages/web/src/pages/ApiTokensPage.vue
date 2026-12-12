@@ -253,8 +253,9 @@ onMounted(load);
         <template #cell-actions="{ row }">
           <div class="row-actions">
             <AppButton
-              variant="danger"
+              variant="ghost"
               size="sm"
+              class="row-action-danger"
               :disabled="Boolean(row.revokedAt)"
               @click="onRevokeRow(row)"
             >
@@ -598,7 +599,7 @@ onMounted(load);
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
   user-select: all;
 }
 

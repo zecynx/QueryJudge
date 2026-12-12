@@ -189,7 +189,7 @@ export default {
       },
       kpi: {
         title: "终判来源",
-        description: "指标只映射现有覆盖率字段，不增加新的判断口径",
+        description: "展示当前焦点轮次的覆盖率与关键质量信号",
         aiOnly: "AI 独立终判",
         aiInvolved: "AI 参与",
         humanInvolved: "人工参与",
@@ -376,7 +376,7 @@ export default {
       },
       kpi: {
         title: "关键指标",
-        description: "只映射现有覆盖率字段，不新增判断口径",
+        description: "展示当前轮次的覆盖率与关键质量信号",
         aiOnly: "AI 独立终判",
         aiInvolved: "AI 参与",
         humanInvolved: "人工参与",

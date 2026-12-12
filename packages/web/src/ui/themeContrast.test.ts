@@ -38,48 +38,46 @@ const dataTable = readFileSync(resolve(process.cwd(), "src/ui/patterns/DataTable
 
 describe("theme contrast", () => {
   it("keeps light body and metadata text at AA", () => {
-    expect(contrast("#1A1D21", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#4F5763", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#636C79", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#0267FE", "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#0F172A", "#F7F8FA")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#475569", "#F7F8FA")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#5D6B7E", "#F7F8FA")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#2563EB", "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps filled buttons readable in both themes", () => {
-    expect(contrast("#FFFFFF", "#0267FE")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#0252CC")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#2E6BE0")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#3370E6")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#2A63D4")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#2E6BE0", "#09090B")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#FFFFFF", "#2563EB")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#FFFFFF", "#1D4ED8")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#FFFFFF", "#3B82F6")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#2563EB", "#0B0D11")).toBeGreaterThanOrEqual(3);
   });
 
   it("keeps status fills readable", () => {
-    expect(contrast("#FFFFFF", "#BE123C")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#B45309")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#09090B", "#FB7185")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#09090B", "#FBBF24")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#FFFFFF", "#DC2626")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#FFFFFF", "#C2410C")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#0B0D11", "#FB7185")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#0B0D11", "#FBBF24")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps text on tint readable in light mode", () => {
-    expect(contrast("#0252CC", blend("#0267FE", "#FFFFFF", 0.08))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#1D4ED8", blend("#2563EB", "#FFFFFF", 0.08))).toBeGreaterThanOrEqual(4.5);
     expect(contrast("#166534", blend("#15803D", "#FFFFFF", 0.08))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#92400E", blend("#B45309", "#FFFFFF", 0.08))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#C2410C", blend("#EA580C", "#FFFFFF", 0.1))).toBeGreaterThanOrEqual(4.5);
     expect(contrast("#475569", blend("#64748B", "#FFFFFF", 0.08))).toBeGreaterThanOrEqual(4.5);
   });
 
   it("keeps grade and focus colors accessible", () => {
-    for (const grade of ["#6B7280", "#C2410C", "#A16207", "#15803D"]) {
+    for (const grade of ["#475569", "#DC2626", "#0369A1", "#15803D"]) {
       expect(contrast("#FFFFFF", grade)).toBeGreaterThanOrEqual(4.5);
     }
-    expect(contrast("#0267FE", "#FFFFFF")).toBeGreaterThanOrEqual(3);
-    expect(contrast("#68A8FD", "#09090B")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#2563EB", "#FFFFFF")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#60A5FA", "#0B0D11")).toBeGreaterThanOrEqual(3);
   });
 
   it("keeps loading overlays readable in both themes", () => {
-    const lightMask = blend("#1A1D21", "#FFFFFF", 0.32);
-    const darkMask = blend("#09090B", "#111113", 0.72);
-    expect(contrast("#1A1D21", lightMask)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FAFAFA", darkMask)).toBeGreaterThanOrEqual(4.5);
+    const lightMask = blend("#0F172A", "#FFFFFF", 0.32);
+    const darkMask = blend("#0B0D11", "#12151B", 0.72);
+    expect(contrast("#0F172A", lightMask)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#F8FAFC", darkMask)).toBeGreaterThanOrEqual(4.5);
 
     expect(theme).toContain(".el-loading-mask .el-loading-spinner .el-loading-text");
     expect(theme).toContain(".el-loading-mask .el-loading-spinner .path");
@@ -89,24 +87,24 @@ describe("theme contrast", () => {
 
   it("pins the exact light/dark token values", () => {
     for (const token of [
-      "--bg: #FAFAF7",
+      "--bg: #F7F8FA",
       "--surface: #FFFFFF",
-      "--surface-raised: #F4F4EF",
-      "--surface-hover: #EDEDE7",
-      "--line: #E3E4DE",
-      "--line-strong: #C9CCC5",
-      "--text: #1A1D21",
-      "--text-muted: #4F5763",
-      "--text-faint: #636C79",
-      "--accent: #0267FE",
-      "--accent-fill: #2E6BE0",
+      "--surface-raised: #F1F3F6",
+      "--surface-hover: #E8ECF2",
+      "--line: #E2E6EC",
+      "--line-strong: #CBD2DC",
+      "--text: #0F172A",
+      "--text-muted: #475569",
+      "--text-faint: #5D6B7E",
+      "--accent: #2563EB",
+      "--accent-fill: #2563EB",
       "--success: #15803D",
-      "--warning: #B45309",
-      "--danger: #BE123C",
+      "--warning: #EA580C",
+      "--danger: #DC2626",
       "--info: #64748B",
-      "--grade-0: #6B7280",
-      "--grade-1: #C2410C",
-      "--grade-2: #A16207",
+      "--grade-0: #475569",
+      "--grade-1: #DC2626",
+      "--grade-2: #0369A1",
       "--grade-3: #15803D",
     ]) {
       expect(tokens).toContain(token);

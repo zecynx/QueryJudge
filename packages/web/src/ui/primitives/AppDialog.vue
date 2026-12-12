@@ -73,7 +73,7 @@ function handleClose() {
 <style>
 .app-dialog {
   --el-dialog-bg-color: var(--surface-raised);
-  --el-dialog-border-radius: 0;
+  --el-dialog-border-radius: var(--radius-md);
   --el-dialog-padding-primary: var(--space-6);
   border: 1px solid var(--line);
 }
