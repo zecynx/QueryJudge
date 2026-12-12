@@ -245,11 +245,15 @@ function onUserCommand(command: string): void {
 
 <style scoped>
 .app-layout {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   flex-direction: column;
 }
 .app-header {
   --el-header-height: var(--shell-header);
+  flex-shrink: 0;
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: 24px;
@@ -383,9 +387,14 @@ function onUserCommand(command: string): void {
 }
 .app-body {
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 .app-aside {
   --el-aside-width: var(--shell-aside);
+  height: 100%;
+  overflow-y: auto;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line);
@@ -393,42 +402,56 @@ function onUserCommand(command: string): void {
 }
 .app-menu {
   flex: 1;
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   border-right: none;
   background: transparent;
   --el-menu-bg-color: transparent;
   --el-menu-hover-bg-color: var(--surface-hover);
-  --el-menu-text-color: var(--text-muted);
+  --el-menu-text-color: var(--text);
   --el-menu-active-color: var(--accent-on-tint);
-  --el-menu-item-height: var(--nav-item-height);
+  --el-menu-item-height: 34px;
+}
+.app-menu :deep(.el-menu-item-group + .el-menu-item-group) {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
 }
 .app-menu :deep(.el-menu-item-group__title) {
-  padding: 12px 16px 4px;
+  padding: 4px 16px 6px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-faint);
-}
-.app-menu :deep(.el-menu-item-group:first-child .el-menu-item-group__title) {
-  padding-top: 4px;
+  user-select: none;
+  cursor: default;
 }
 .app-menu :deep(.el-menu-item) {
-  height: var(--nav-item-height);
-  line-height: var(--nav-item-height);
-  margin: 1px 8px;
-  padding: 0 12px !important;
+  height: 34px;
+  line-height: 34px;
+  margin: 2px 10px;
+  padding: 0 10px !important;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--text-muted);
   transition:
     background var(--motion),
     color var(--motion);
 }
+.app-menu :deep(.el-menu-item:hover) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
 .app-menu :deep(.el-menu-item.is-active) {
   background: var(--accent-soft);
   color: var(--accent-on-tint);
-  font-weight: 500;
+  font-weight: 600;
 }
 .app-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
   padding: var(--page-pad);
   background: var(--bg);
 }

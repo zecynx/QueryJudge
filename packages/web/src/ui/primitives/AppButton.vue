@@ -85,11 +85,11 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
   --el-button-bg-color: transparent;
   --el-button-border-color: transparent;
   --el-button-text-color: var(--text-muted);
-  --el-button-hover-bg-color: var(--surface-hover);
-  --el-button-hover-border-color: transparent;
+  --el-button-hover-bg-color: color-mix(in srgb, var(--text) 7%, transparent);
+  --el-button-hover-border-color: var(--line);
   --el-button-hover-text-color: var(--text);
-  --el-button-active-bg-color: var(--surface-hover);
-  --el-button-active-border-color: transparent;
+  --el-button-active-bg-color: color-mix(in srgb, var(--text) 11%, transparent);
+  --el-button-active-border-color: var(--line-strong);
   --el-button-active-text-color: var(--text);
 }
 

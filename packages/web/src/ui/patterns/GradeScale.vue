@@ -110,20 +110,31 @@ function select(grade: number): void {
   line-height: 1.4;
 }
 
-.grade-0 {
-  border-color: color-mix(in srgb, var(--grade-0) 55%, var(--line-strong));
-}
-
-.grade-1 {
-  border-color: color-mix(in srgb, var(--grade-1) 55%, var(--line-strong));
-}
-
-.grade-2 {
-  border-color: color-mix(in srgb, var(--grade-2) 55%, var(--line-strong));
-}
-
+.grade-0,
+.grade-1,
+.grade-2,
 .grade-3 {
-  border-color: color-mix(in srgb, var(--grade-3) 55%, var(--line-strong));
+  border-color: var(--line-strong);
+}
+
+.grade-0:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-0) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-0) 6%, var(--surface));
+}
+
+.grade-1:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-1) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-1) 6%, var(--surface));
+}
+
+.grade-2:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-2) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-2) 6%, var(--surface));
+}
+
+.grade-3:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--grade-3) 48%, var(--line));
+  background: color-mix(in srgb, var(--grade-3) 6%, var(--surface));
 }
 
 .grade-0 .grade-scale__number {

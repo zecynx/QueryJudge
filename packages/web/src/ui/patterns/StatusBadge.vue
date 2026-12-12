@@ -44,23 +44,26 @@ withDefaults(
 }
 
 .status-badge--accent {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   background: var(--accent-soft);
   color: var(--accent-on-tint);
 }
 
 .status-badge--success {
-  border-color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 28%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success-on-tint);
 }
 
 .status-badge--warning {
-  border-color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 28%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
   color: var(--warning-on-tint);
 }
 
 .status-badge--danger {
-  border-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--danger-on-tint);
 }
 </style>

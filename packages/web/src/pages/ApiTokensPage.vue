@@ -253,8 +253,9 @@ onMounted(load);
         <template #cell-actions="{ row }">
           <div class="row-actions">
             <AppButton
-              variant="danger"
+              variant="ghost"
               size="sm"
+              class="row-action-danger"
               :disabled="Boolean(row.revokedAt)"
               @click="onRevokeRow(row)"
             >
