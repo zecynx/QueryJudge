@@ -298,9 +298,13 @@ const rows = [
     font-size: 24px;
   }
 
-  .rs-from,
-  .rs-values-arrow {
-    display: none;
+  /* Keep the round-1 baseline visible: "from → to" is the whole point. */
+  .rs-from {
+    font-size: 12px;
+  }
+
+  .rs-to {
+    font-size: 22px;
   }
 }
 </style>

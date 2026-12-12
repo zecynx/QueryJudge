@@ -13,6 +13,8 @@ vi.mock("element-plus", async (importOriginal) => {
 import { ElMessage } from "element-plus";
 import { api } from "./api/client";
 import DashboardPage from "./pages/DashboardPage.vue";
+import LandingPage from "./pages/LandingPage.vue";
+import NewLandingV3Page from "./pages/NewLandingV3Page.vue";
 import ProjectEmptyPage from "./pages/ProjectEmptyPage.vue";
 import QuerySetsPage from "./pages/QuerySetsPage.vue";
 import { projectContextGuard, requireAuthGuard, resolveRoundPath, router } from "./router";
@@ -75,7 +77,16 @@ describe("requireAuthGuard", () => {
 
   it("allows the landing page without authentication", async () => {
     await expect(requireAuthGuard(to("/"), {} as never, {} as never)).resolves.toBe(true);
+    await expect(requireAuthGuard(to("/landing_bk"), {} as never, {} as never)).resolves.toBe(true);
+    await expect(requireAuthGuard(to("/new_landing_v3"), {} as never, {} as never)).resolves.toBe(true);
     expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it("serves the new landing at / and keeps the previous landing at /landing_bk", async () => {
+    expect(router.resolve("/").matched.at(-1)?.components?.default).toBe(NewLandingV3Page);
+    expect(router.resolve("/landing_bk").matched.at(-1)?.components?.default).toBe(LandingPage);
+    await router.push("/new_landing_v3");
+    expect(router.currentRoute.value.path).toBe("/");
   });
 
   it("sees a fresh login within the same tab (negative cache is reset)", async () => {

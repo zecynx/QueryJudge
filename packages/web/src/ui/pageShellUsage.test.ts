@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const AUTH_OR_REDIRECT = new Set([
   "LandingPage.vue",
+  "NewLandingV3Page.vue",
   "LoginPage.vue",
   "SetupPage.vue",
   "RoundRedirectPage.vue",

@@ -10,6 +10,7 @@ import ArbitrationPage from "./pages/ArbitrationPage.vue";
 import DashboardPage from "./pages/DashboardPage.vue";
 import ExamPage from "./pages/ExamPage.vue";
 import LandingPage from "./pages/LandingPage.vue";
+import NewLandingV3Page from "./pages/NewLandingV3Page.vue";
 import ForbiddenPage from "./pages/ForbiddenPage.vue";
 import GoldenBankPage from "./pages/GoldenBankPage.vue";
 import LlmConfigsPage from "./pages/LlmConfigsPage.vue";
@@ -32,7 +33,13 @@ import { useCurrentProjectStore } from "./stores/currentProject";
 
 export const requireAuthGuard: NavigationGuard = async (to) => {
   // Public pages: the landing page, login, and first-user setup.
-  if (to.path === "/" || to.path === "/login" || to.path === "/setup") {
+  if (
+    to.path === "/" ||
+    to.path === "/landing_bk" ||
+    to.path === "/new_landing_v3" ||
+    to.path === "/login" ||
+    to.path === "/setup"
+  ) {
     return true;
   }
   const auth = useAuthStore();
@@ -99,7 +106,9 @@ async function resolveProjectHome(section: "tasks" | "arbitration" | "home") {
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/", component: LandingPage },
+    { path: "/", component: NewLandingV3Page },
+    { path: "/landing_bk", component: LandingPage },
+    { path: "/new_landing_v3", redirect: "/" },
     { path: "/login", component: LoginPage },
     { path: "/setup", component: SetupPage },
     {

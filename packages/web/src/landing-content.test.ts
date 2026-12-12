@@ -25,7 +25,7 @@ describe("landing content (repositioning)", () => {
   });
 
   it("mode matrix has four modes in AI-first order", () => {
-    expect(landing.modesTitle).toBe("HAI 协同评测");
+    expect(landing.modesTitle).toBe("人机协同评测");
     expect(landing.modes.map((mode) => mode.key)).toEqual([
       "cascade",
       "panel",
@@ -70,7 +70,7 @@ describe("landing content (repositioning)", () => {
     expect(landing.qcTitle).toBe("评测质量控制");
     expect(landing.qc.map((item) => item.title)).toEqual([
       "校准门禁",
-      "黄金题持续监测",
+      "标准题持续监测",
       "双盲与盲仲裁",
       "审计抽样",
     ]);
@@ -79,7 +79,7 @@ describe("landing content (repositioning)", () => {
   it("AI support lists five capabilities with only the report marked coming soon", () => {
     expect(landing.aiTitle).toBe("AI 支持");
     expect(landing.aiNote).toBe("降低评测成本");
-    expect(landing.aiComingSoon).toBe("Coming soon");
+    expect(landing.aiComingSoon).toBe("即将推出");
     expect(landing.ai.map((item) => item.title)).toEqual([
       "AI 级联",
       "多模型评测员",
