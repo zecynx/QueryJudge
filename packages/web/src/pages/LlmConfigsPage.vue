@@ -556,59 +556,59 @@ const calibrationColumns = computed(() => [
   {
     key: "config_name",
     label: t("page.llmConfigs.calibration.colConfig"),
-    width: 150,
+    minWidth: 120,
     mobile: { primary: true },
   },
   {
     key: "model",
     label: t("page.llmConfigs.calibration.colModel"),
-    width: 190,
+    minWidth: 140,
     mobile: { order: 10 },
   },
   {
     key: "status",
     label: t("page.llmConfigs.calibration.colStatus"),
-    width: 110,
+    width: 96,
     mobile: { order: 60 },
   },
   {
     key: "accuracy",
     label: t("page.llmConfigs.calibration.colAccuracy"),
-    width: 110,
+    width: 88,
     mono: true,
     mobile: { order: 20 },
   },
   {
     key: "kappa",
     label: t("page.llmConfigs.calibration.colKappa"),
-    width: 150,
+    width: 96,
     mono: true,
     mobile: { order: 30 },
   },
   {
     key: "ece",
     label: t("page.llmConfigs.calibration.colEce"),
-    width: 100,
+    width: 80,
     mono: true,
     mobile: { order: 40 },
   },
   {
     key: "gate",
     label: t("page.llmConfigs.calibration.colGate"),
-    width: 130,
+    width: 96,
     mobile: { order: 50 },
   },
   {
     key: "created_at",
     label: t("page.llmConfigs.calibration.colCreatedAt"),
-    width: 170,
+    width: 152,
     mono: true,
     mobile: { order: 70 },
   },
   {
     key: "detail",
     label: t("page.llmConfigs.colActions"),
-    width: 100,
+    width: 80,
     align: "right" as const,
     mobile: { action: true },
   },
@@ -803,7 +803,7 @@ onUnmounted(stopPolling);
 
           <div class="roster-card__actions">
             <AppButton
-              variant="primary"
+              variant="secondary"
               size="sm"
               :loading="calibratingId === config.id"
               :disabled="!config.enabled || calibratingId !== null"
@@ -1201,11 +1201,16 @@ onUnmounted(stopPolling);
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--motion);
+}
+.roster-card:hover {
+  border-color: var(--line-strong);
 }
 .roster-card--disabled {
-  border-left-color: var(--line-strong);
+  opacity: 0.78;
 }
 .roster-card__head {
   display: flex;

@@ -39,10 +39,10 @@ function onUpdate(value: string | number | boolean): void {
 }
 
 .app-switch :deep(.el-switch__core) {
-  border-radius: 0;
+  border-radius: var(--radius-full);
 }
 
 .app-switch :deep(.el-switch__action) {
-  border-radius: 0;
+  border-radius: var(--radius-full);
 }
 </style>

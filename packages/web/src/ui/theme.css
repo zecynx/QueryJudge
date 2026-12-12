@@ -59,11 +59,13 @@ html.dark {
   --el-table-border-color: var(--line);
   --el-table-text-color: var(--text);
   --el-popover-bg-color: var(--surface-raised);
-  --el-border-radius-base: var(--radius);
-  --el-border-radius-small: var(--radius-sm);
-  --el-border-radius-round: 999px;
+  --el-border-radius-base: var(--radius-sm);
+  --el-border-radius-small: var(--radius-xs);
+  --el-border-radius-round: var(--radius-full);
   --el-box-shadow-light: var(--shadow-card);
   --el-box-shadow: var(--shadow-card);
+  --el-dialog-border-radius: var(--radius-md);
+  --el-card-border-radius: var(--radius-md);
 }
 
 :root {
@@ -125,7 +127,7 @@ html.dark {
 .el-button--warning.is-disabled {
   --el-button-disabled-bg-color: var(--surface-hover);
   --el-button-disabled-border-color: var(--line);
-  --el-button-disabled-text-color: var(--text-faint);
+  --el-button-disabled-text-color: var(--text-muted);
 }
 
 .auth-theme-toggle {

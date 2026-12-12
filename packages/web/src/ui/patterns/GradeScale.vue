@@ -16,7 +16,7 @@ const emit = defineEmits<{
   "update:modelValue": [value: number];
 }>();
 
-const gradeLabels = ["0 不相关", "1 弱相关", "2 部分满足", "3 完全满足"];
+const gradeLabels = ["不相关", "弱相关", "部分满足", "完全满足"];
 
 const options = computed(() => {
   const levels = Number.isFinite(props.levels) ? Math.max(0, Math.floor(props.levels)) : 0;
@@ -75,7 +75,7 @@ function select(grade: number): void {
   min-height: 64px;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-strong);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;

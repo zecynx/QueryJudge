@@ -70,7 +70,7 @@ function onSelect(): void {
   width: 100%;
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;

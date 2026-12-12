@@ -58,7 +58,10 @@
   --space-8: 32px;
   --space-12: 48px;
   --radius: 6px;
-  --radius-sm: 4px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-full: 9999px;
   --shadow-card: 0 1px 2px rgba(26, 29, 33, 0.04);
   --motion: 140ms cubic-bezier(0.2, 0, 0, 1);
 
@@ -73,6 +76,7 @@
   --shell-aside-compact: 184px;
   --shell-header: 56px;
   --shell-header-phone: 48px;
+  --nav-item-height: 36px;
   --page-pad: 24px;
 
   /* touch */

@@ -37,7 +37,7 @@ function onUpdate(value: string | number | null | undefined): void {
 
 <style scoped>
 .app-textarea {
-  --el-input-border-radius: 0;
+  --el-input-border-radius: var(--radius-sm);
   --el-input-bg-color: var(--surface);
   --el-input-border-color: var(--line);
   --el-input-hover-border-color: var(--line-strong);
@@ -47,7 +47,7 @@ function onUpdate(value: string | number | null | undefined): void {
 }
 
 .app-textarea :deep(.el-textarea__inner) {
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--line) inset;
   color: var(--text);

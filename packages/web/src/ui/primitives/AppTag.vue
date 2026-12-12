@@ -48,8 +48,8 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
 
 <style scoped>
 .app-tag {
-  --el-tag-border-radius: 0;
-  border-radius: 0;
+  --el-tag-border-radius: var(--radius-xs);
+  border-radius: var(--radius-xs);
   font-weight: 500;
   letter-spacing: 0.01em;
 }

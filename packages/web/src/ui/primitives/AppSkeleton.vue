@@ -42,7 +42,7 @@ const rowHeight = computed(() => `${Math.max(1, props.height)}px`);
 
 .app-skeleton__row {
   width: 100%;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background-color: var(--surface-hover);
 }
 </style>

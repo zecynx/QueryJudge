@@ -29,7 +29,7 @@ const label = computed(() => `${props.grade}/${props.max}`);
   height: 20px;
   padding: 0 6px;
   border: 1px solid currentColor;
-  border-radius: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--grade-0);
   font-family: var(--font-mono);

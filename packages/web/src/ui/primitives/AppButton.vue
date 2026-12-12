@@ -52,8 +52,8 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
 
 <style scoped>
 .app-button {
-  --el-border-radius-base: 0;
-  border-radius: 0;
+  --el-border-radius-base: var(--radius-sm);
+  border-radius: var(--radius-sm);
   font-weight: 500;
 }
 

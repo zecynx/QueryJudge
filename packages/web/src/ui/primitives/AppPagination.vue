@@ -44,7 +44,7 @@ function onPageSize(value: number): void {
 
 <style scoped>
 .app-pagination {
-  --el-pagination-border-radius: 0;
+  --el-pagination-border-radius: var(--radius-sm);
   --el-pagination-button-bg-color: transparent;
   --el-pagination-hover-color: var(--accent);
   --el-pagination-text-color: var(--text-muted);
@@ -57,7 +57,7 @@ function onPageSize(value: number): void {
 .app-pagination :deep(.btn-next),
 .app-pagination :deep(.el-pager li),
 .app-pagination :deep(.el-select__wrapper) {
-  border-radius: 0;
+  border-radius: var(--radius-sm);
 }
 
 .app-pagination :deep(.el-pager li.is-active) {

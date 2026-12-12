@@ -272,6 +272,7 @@ function onUserCommand(command: string): void {
   height: var(--tap-primary);
   padding: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -345,7 +346,7 @@ function onUserCommand(command: string): void {
   height: var(--tap-primary);
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--text);
   cursor: pointer;
@@ -392,7 +393,40 @@ function onUserCommand(command: string): void {
 }
 .app-menu {
   flex: 1;
+  padding: var(--space-2) 0;
   border-right: none;
+  background: transparent;
+  --el-menu-bg-color: transparent;
+  --el-menu-hover-bg-color: var(--surface-hover);
+  --el-menu-text-color: var(--text-muted);
+  --el-menu-active-color: var(--accent-on-tint);
+  --el-menu-item-height: var(--nav-item-height);
+}
+.app-menu :deep(.el-menu-item-group__title) {
+  padding: 12px 16px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-faint);
+}
+.app-menu :deep(.el-menu-item-group:first-child .el-menu-item-group__title) {
+  padding-top: 4px;
+}
+.app-menu :deep(.el-menu-item) {
+  height: var(--nav-item-height);
+  line-height: var(--nav-item-height);
+  margin: 1px 8px;
+  padding: 0 12px !important;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  transition:
+    background var(--motion),
+    color var(--motion);
+}
+.app-menu :deep(.el-menu-item.is-active) {
+  background: var(--accent-soft);
+  color: var(--accent-on-tint);
+  font-weight: 500;
 }
 .app-main {
   padding: var(--page-pad);

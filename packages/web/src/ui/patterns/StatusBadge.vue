@@ -27,7 +27,7 @@ withDefaults(
   height: 20px;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--text-muted);
   font-size: 11px;
@@ -38,6 +38,7 @@ withDefaults(
 .status-badge__dot {
   width: 5px;
   height: 5px;
+  border-radius: var(--radius-full);
   flex-shrink: 0;
   background: currentColor;
 }

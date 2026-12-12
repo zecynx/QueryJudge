@@ -33,6 +33,7 @@ const label = computed(() => (isDark.value ? t("theme.toLight") : t("theme.toDar
   height: 28px;
   padding: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;

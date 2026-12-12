@@ -598,7 +598,7 @@ onMounted(load);
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
   user-select: all;
 }
 
