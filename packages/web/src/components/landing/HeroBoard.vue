@@ -160,7 +160,7 @@ const metrics = [
   border-top: 1px solid var(--line);
   opacity: 0;
   animation: hb-row-in 420ms cubic-bezier(0.2, 0, 0, 1) both;
-  animation-delay: calc(var(--row-index) * 90ms + 120ms);
+  animation-delay: calc(var(--row-index) * 60ms);
 }
 
 .hb-row--review {

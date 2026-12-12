@@ -8,32 +8,32 @@ const theme = readFileSync(resolve(process.cwd(), "src/ui/theme.css"), "utf8");
 const appButton = readFileSync(resolve(process.cwd(), "src/ui/primitives/AppButton.vue"), "utf8");
 const all = tokens + theme;
 
-describe("brand accent is the logo blue", () => {
-  it("light scope uses the light-logo blue and solid fill family", () => {
-    expect(tokens).toContain("--accent: #0267FE");
-    expect(tokens).toContain("--accent-strong: #0252CC");
-    expect(tokens).toContain("--accent-fill: #0267FE");
-    expect(tokens).toContain("--accent-fill-hover: #0252CC");
-    expect(tokens).toContain("--accent-fill-active: #013E9E");
+describe("brand accent is the cobalt scale", () => {
+  it("light scope uses the cobalt accent and solid fill family", () => {
+    expect(tokens).toContain("--accent: #2563EB");
+    expect(tokens).toContain("--accent-strong: #1D4ED8");
+    expect(tokens).toContain("--accent-fill: #2563EB");
+    expect(tokens).toContain("--accent-fill-hover: #1D4ED8");
+    expect(tokens).toContain("--accent-fill-active: #1E40AF");
     expect(tokens).toContain("--on-accent: #FFFFFF");
   });
 
   it("dark scope keeps the light-blue text accent and adds the deep fill", () => {
-    expect(tokens).toContain("--accent: #68A8FD");
-    expect(tokens).toContain("--accent-strong: #4593F2");
-    expect(tokens).toContain("--accent-fill: #2E6BE0");
-    expect(tokens).toContain("--accent-fill-hover: #3370E6");
-    expect(tokens).toContain("--accent-fill-active: #2A63D4");
-    expect(tokens).toContain("--focus: #68A8FD");
+    expect(tokens).toContain("--accent: #60A5FA");
+    expect(tokens).toContain("--accent-strong: #3B82F6");
+    expect(tokens).toContain("--accent-fill: #2563EB");
+    expect(tokens).toContain("--accent-fill-hover: #3B82F6");
+    expect(tokens).toContain("--accent-fill-active: #1D4ED8");
+    expect(tokens).toContain("--focus: #60A5FA");
   });
 
   it("ships the tint and status foreground tokens", () => {
     for (const value of [
-      "--accent-on-tint: #0252CC",
+      "--accent-on-tint: #1D4ED8",
       "--success-on-tint: #166534",
-      "--warning-on-tint: #92400E",
+      "--warning-on-tint: #C2410C",
       "--info-on-tint: #475569",
-      "--danger-on-tint: #BE123C",
+      "--danger-on-tint: #B91C1C",
       "--on-grade: #FFFFFF",
     ]) {
       expect(tokens).toContain(value);
@@ -41,11 +41,11 @@ describe("brand accent is the logo blue", () => {
   });
 
   it("defines the light and dark surfaces", () => {
-    expect(tokens).toContain("--bg: #FAFAF7");
+    expect(tokens).toContain("--bg: #F7F8FA");
     expect(tokens).toContain("--surface: #FFFFFF");
-    expect(tokens).toContain("--text: #1A1D21");
-    expect(tokens).toContain("--bg: #09090b");
-    expect(tokens).toContain("--text: #fafafa");
+    expect(tokens).toContain("--text: #0F172A");
+    expect(tokens).toContain("--bg: #0B0D11");
+    expect(tokens).toContain("--text: #F8FAFC");
   });
 
   it("element-plus light tints moved to the blue scale", () => {

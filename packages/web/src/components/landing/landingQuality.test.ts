@@ -24,7 +24,7 @@ describe("quality gates", () => {
     expect(el.querySelectorAll(".gate-station")).toHaveLength(4);
     expect(el.querySelectorAll(".gate-note")).toHaveLength(4);
     expect(el.querySelector(".gate-map")?.getAttribute("aria-hidden")).toBe("true");
-    for (const title of ["校准门禁", "黄金题持续监测", "双盲与盲仲裁", "审计抽样"]) {
+    for (const title of ["校准门禁", "标准题持续监测", "双盲与盲仲裁", "审计抽样"]) {
       expect(el.textContent).toContain(title);
     }
     expect(el.textContent).toContain("未达标 · 不进入评测");

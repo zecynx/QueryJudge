@@ -69,7 +69,7 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
               </div>
               <div class="console-field">
                 <span>{{ t("page.landing.flowConsoleGate") }}</span>
-                <strong>黄金题校准</strong>
+                <strong>标准题校准</strong>
               </div>
             </div>
             <span class="console-start">{{ t("page.landing.flowConsoleStart") }}</span>
@@ -262,12 +262,16 @@ const chromeIcons: LandingIconName[] = ["plug", "layers", "scale"];
 .console-start {
   display: block;
   margin-top: auto;
-  padding: 12px;
-  background: var(--accent-fill);
-  color: var(--on-accent);
+  padding: 11px;
+  /* Illustration only (not a button): outlined so it doesn't read as a live CTA. */
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   text-align: center;
+  cursor: default;
+  user-select: none;
 }
 
 .console-review {

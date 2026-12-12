@@ -116,5 +116,16 @@ const { t } = useI18n();
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
+
+  /* Stack nodes vertically so a wrapped row never strands an arrow at line end. */
+  .deploy-flow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .deploy-arrow {
+    transform: rotate(90deg);
+    margin-left: 10px;
+  }
 }
 </style>

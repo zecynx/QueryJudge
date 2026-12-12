@@ -303,8 +303,8 @@ describe("query library and query sets dark shell", () => {
     await vi.waitFor(() => expect(el.textContent).toContain("集合 A"));
 
     // ElTable also renders hidden-column clones without row data; click the
-    // real fixed-column cell button in the body.
-    const deleteButton = [...el.querySelectorAll<HTMLButtonElement>(".app-button--danger")].find(
+    // real row-action button in the body.
+    const deleteButton = [...el.querySelectorAll<HTMLButtonElement>("button.row-action-danger")].find(
       (button) => button.closest("td") !== null,
     );
     expect(deleteButton).toBeDefined();

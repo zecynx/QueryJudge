@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
@@ -55,7 +55,25 @@ const ctaLabel = computed(() => {
 const heroTitleLines = computed(() => tm("page.landing.heroTitleLines") as string[]);
 const heroSubLines = computed(() => tm("page.landing.heroSubLines") as string[]);
 
+// Past the hero the demo entries scroll out of view, so surface one in the nav.
+const scrolled = ref(false);
+function onScroll(): void {
+  scrolled.value = window.scrollY > 520;
+}
+const showNavCta = computed(() => cta.value.kind !== "demo" || scrolled.value);
+const navCtaLabel = computed(() =>
+  cta.value.kind === "demo" ? t("page.landing.navDemoQuick") : ctaLabel.value,
+);
+function onNavCta(): void {
+  if (cta.value.kind === "demo") void enterAs("admin");
+  else void onCta();
+}
+
+onBeforeUnmount(() => window.removeEventListener("scroll", onScroll));
+
 onMounted(async () => {
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
   const loggedIn = await auth.fetchMe();
   // Only a self-hosted instance with no users yet needs the setup probe.
   if (!loggedIn && !isDemoInstance.value) {
@@ -101,10 +119,12 @@ async function enterAs(role: DemoRole): Promise<void> {
 </script>
 
 <template>
-  <div class="landing">
+  <div id="top" class="landing">
     <header class="landing-nav">
       <div class="nav-inner">
-        <span class="wordmark"><BrandLockup :width="108" :height="17" /></span>
+        <a class="wordmark-link" href="#top" :aria-label="t('page.landing.navHome')"
+          ><span class="wordmark"><BrandLockup :width="108" :height="17" /></span
+        ></a>
         <nav class="nav-links" :aria-label="t('page.landing.navAria')">
           <a class="nav-link" href="#modes">{{ t("page.landing.navModes") }}</a>
           <a class="nav-link" href="#results">{{ t("page.landing.navResults") }}</a>
@@ -116,13 +136,13 @@ async function enterAs(role: DemoRole): Promise<void> {
           <!-- Demo role entries live in the hero only, so the sticky nav and
                the hero don't show the same pair twice in one viewport. -->
           <AppButton
-            v-if="cta.kind !== 'demo'"
+            v-if="showNavCta"
             variant="primary"
             size="sm"
             :loading="entering"
-            @click="onCta"
+            @click="onNavCta"
           >
-            {{ ctaLabel }}
+            {{ navCtaLabel }}
           </AppButton>
           <ThemeToggle />
         </div>
@@ -166,6 +186,7 @@ async function enterAs(role: DemoRole): Promise<void> {
               GitHub <span aria-hidden="true">↗</span>
             </a>
           </div>
+          <p v-if="cta.kind === 'demo'" class="hero-hint">{{ t("page.landing.heroHint") }}</p>
           <p v-if="enterError" class="hero-error" role="alert">
             {{ t("page.landing.heroDemoError") }}
           </p>
@@ -353,6 +374,12 @@ docker run -d -p 3000:3000 \
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+.hero-hint {
+  margin: 12px 0 0;
+  color: var(--text-faint);
+  font-size: 12px;
 }
 
 .nav-links {

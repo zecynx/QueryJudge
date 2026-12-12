@@ -1537,11 +1537,14 @@ export default {
     },
     landing: {
       navAria: "页面导航",
-      navModes: "HAI 协同评测",
+      navModes: "人机协同评测",
       navResults: "评测结果",
       navQc: "质量控制",
       navAi: "AI 支持",
       navDemo: "进入演示",
+      navDemoQuick: "免注册体验",
+      navHome: "回到顶部",
+      heroHint: "无需注册，一键进入真实环境 · 演示数据每日重置",
       navDemoRater: "以标注员身份体验",
       navDemoAdmin: "以管理员身份体验",
       navConsole: "进入控制台",
@@ -1627,7 +1630,7 @@ export default {
       flowConsoleCategory: "类目重点 · 转人工",
       flowConsoleAudit: "审计抽样 · 待抽检",
       flowConsoleSampleUi: "示例界面",
-      modesTitle: "HAI 协同评测",
+      modesTitle: "人机协同评测",
       modesNote: "默认 AI 级联；四种人机分工，在质量保障与产量之间取舍。",
       modesBoardMode: "模式",
       modesBoardRoutine: "常规判定",
@@ -1684,7 +1687,7 @@ export default {
           qualityDetail: "双盲 · 专家仲裁",
           output: "低",
           outputLevel: 1,
-          fit: "黄金基线",
+          fit: "标准基线",
         },
       ],
       resultsTitle: "评测结果与多轮对比",
@@ -1695,7 +1698,7 @@ export default {
       resultsQuery: "关键词",
       resultsDelta: "环比",
       resultsScrollHint: "左右滑动查看完整指标",
-      resultsDrillNote: "每个数字都可下钻到判定明细与 AI 判定理由。",
+      resultsDrillNote: "产品内每个数字都可下钻到判定明细与 AI 判定理由。",
       qcMapLabel: "样本流 · 四道质量闸门",
       qcGateFail: "未达标 · 不进入评测",
       qcDrift: "准入 + 任务内混入",
@@ -1705,10 +1708,10 @@ export default {
       qc: [
         {
           title: "校准门禁",
-          desc: "主力模型先过黄金题校准，未达标不进入评测。",
+          desc: "主力模型先过标准题校准，未达标不进入评测。",
         },
         {
-          title: "黄金题持续监测",
+          title: "标准题持续监测",
           desc: "准入考试与任务内混入，持续监测人和模型的判分漂移。",
         },
         {
@@ -1730,7 +1733,7 @@ export default {
       aiLeverReuse: "可复用",
       aiTitle: "AI 支持",
       aiNote: "降低评测成本",
-      aiComingSoon: "Coming soon",
+      aiComingSoon: "即将推出",
       ai: [
         {
           title: "AI 级联",
@@ -1742,7 +1745,7 @@ export default {
         },
         {
           title: "增量复用",
-          desc: "黄金标签跨轮复用，未变化样本零人力、零 Token。",
+          desc: "已验证标签跨轮复用，未变化样本零人力、零 Token。",
         },
         {
           title: "开放 API 与 MCP",
@@ -1779,7 +1782,7 @@ export default {
       title: "登录",
       brandCaption: "搜索相关性评测",
       formHint: "使用工作邮箱登录，继续你的评测工作。",
-      tagline: "双盲双评、专家仲裁、黄金题质控、AI 评分员——把搜索相关性测评变成每天的回归。",
+      tagline: "双盲双评、专家仲裁、标准题质控、AI 评分员——把搜索相关性测评变成每天的回归。",
       email: "邮箱",
       emailPlaceholder: "请输入邮箱",
       emailRequired: "请输入邮箱",

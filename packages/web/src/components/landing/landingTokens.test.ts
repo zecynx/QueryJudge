@@ -24,10 +24,10 @@ function contrast(foreground: string, background: string): number {
 
 describe("landing surface tokens", () => {
   it("keeps light faint text and grade-0 numerals at AA on paper", () => {
-    expect(tokens).toContain("--text-faint: #636C79;");
-    expect(tokens).toContain("--grade-0: #6B7280;");
-    expect(contrast("#636C79", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#6B7280", "#FAFAF7")).toBeGreaterThanOrEqual(4.5);
+    expect(tokens).toContain("--text-faint: #5D6B7E;");
+    expect(tokens).toContain("--grade-0: #475569;");
+    expect(contrast("#5D6B7E", "#F7F8FA")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#475569", "#F7F8FA")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("scopes the lifted dark values to html.dark", () => {

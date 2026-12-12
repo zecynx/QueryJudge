@@ -31,8 +31,8 @@ describe("solid selected controls", () => {
     expect(datePicker).toContain("--el-datepicker-active-color: var(--accent-fill)");
   });
 
-  it("uses the fill token for the console pseudo-button", () => {
-    expect(flowConsole).toContain("background: var(--accent-fill)");
-    expect(flowConsole).toContain("color: var(--on-accent)");
+  it("renders the console pseudo-button as an outlined illustration, not a live CTA", () => {
+    expect(flowConsole).toContain("border: 1px dashed var(--line-strong)");
+    expect(flowConsole).not.toContain("background: var(--accent-fill)");
   });
 });
