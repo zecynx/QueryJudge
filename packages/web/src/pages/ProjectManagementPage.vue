@@ -263,7 +263,7 @@ onMounted(load);
             {{ t("page.projects.rename") }}
           </AppButton>
           <AppButton
-            variant="danger"
+            variant="danger-ghost"
             size="sm"
             :loading="deletingId === row.id"
             @click.stop="onDeleteRow(row)"

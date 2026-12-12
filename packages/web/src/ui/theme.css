@@ -221,17 +221,3 @@ html.dark,
 .el-button.is-link:active {
   --el-button-hover-link-text-color: var(--accent-on-tint);
 }
-
-.row-action-danger:not(.is-disabled) {
-  color: var(--text-muted);
-}
-
-.row-action-danger:not(.is-disabled):hover,
-.row-action-danger:not(.is-disabled):focus-visible {
-  --el-button-hover-bg-color: color-mix(in srgb, var(--danger) 10%, transparent);
-  --el-button-hover-border-color: color-mix(in srgb, var(--danger) 28%, transparent);
-  --el-button-hover-text-color: var(--danger-on-tint);
-  color: var(--danger-on-tint);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 28%, transparent);
-}

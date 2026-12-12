@@ -133,8 +133,38 @@ describe("AppLayout responsive shell", () => {
     expect(source).toContain("--shell-aside-compact");
     expect(source).toMatch(/@media \(max-width: 959px\)[\s\S]*?\.app-aside\s*\{[^}]*display:\s*none/s);
     expect(source).toMatch(/@media \(max-width: 639px\)[\s\S]*?grid-template-areas/s);
-    // Square avatar menu keeps the 0-radius principle.
     expect(source).not.toContain("border-radius: 50%");
+  });
+
+  it("uses the nav token, keeps 36px targets, and marks the active item", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
+    expect(source).toContain("--el-menu-item-height: var(--nav-item-height)");
+    expect(source).toContain("height: var(--nav-item-height)");
+    expect(source).toContain("line-height: var(--nav-item-height)");
+    expect(source).not.toContain("padding: 0 10px !important");
+    expect(source).toContain("box-shadow: inset 2px 0 0 var(--accent)");
+  });
+
+  it("gives the token icon the same header control treatment", () => {
+    const source = readFileSync(resolve(process.cwd(), "src/components/AppLayout.vue"), "utf8");
+    expect(source).toMatch(
+      /\.header-token-button\s*\{[^}]*border:\s*1px solid var\(--line\)[^}]*border-radius:\s*var\(--radius-sm\)/s,
+    );
+  });
+
+  it("resets the main scroll container on navigation", async () => {
+    mockViewport(1440);
+    const scrollTo = vi
+      .spyOn(Element.prototype, "scrollTo")
+      .mockImplementation(() => undefined);
+    const { app } = mount();
+    await nextTick();
+    scrollTo.mockClear();
+    route.fullPath = "/settings/tokens";
+    await nextTick();
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+    app.unmount();
+    scrollTo.mockRestore();
   });
 
   it("scopes header identity hiding so the drawer footer stays visible", () => {

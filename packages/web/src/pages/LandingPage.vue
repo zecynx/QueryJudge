@@ -315,11 +315,11 @@ docker run -d -p 3000:3000 \
   font-family: var(--font-sans);
 }
 
-/* Dark landing surfaces are darker than the app shell; lift faint text and
- * the grade-0 numeral to meet 4.5:1 contrast on --surface (#111113). */
+/* Keep the landing's faint text and grade-0 numeral at 4.5:1 on the app
+ * dark background while the rest of the palette stays token-driven. */
 :global(html.dark .landing) {
-  --text-faint: #8b8b94;
-  --grade-0: #9aa3ae;
+  --text-faint: #8896AB;
+  --grade-0: #94A3B8;
 }
 
 :global(body:has(.landing)) {

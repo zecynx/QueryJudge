@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, type App as VueApp, type Component } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { i18n } from "../../i18n";
 import {
   DataTable,
   GradeScale,
@@ -21,6 +22,7 @@ function mount(
   const el = document.createElement("div");
   document.body.appendChild(el);
   const app = createApp({ render: () => h(component, props, slots) });
+  app.use(i18n);
   app.mount(el);
   mounted.push(app);
   return el;
@@ -287,10 +289,12 @@ describe("DataTable", () => {
       columns: [{ key: "name", label: "名称" }],
       rows: [],
       loading: true,
+      emptyText: "暂无记录",
     });
     await nextTick();
 
     expect(loadingEl.textContent).toContain("加载中");
+    expect(loadingEl.textContent).not.toContain("暂无记录");
 
     const emptyEl = mount(DataTable, {
       columns: [{ key: "name", label: "名称" }],

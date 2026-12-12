@@ -253,9 +253,8 @@ onMounted(load);
         <template #cell-actions="{ row }">
           <div class="row-actions">
             <AppButton
-              variant="ghost"
+              variant="danger-ghost"
               size="sm"
-              class="row-action-danger"
               :disabled="Boolean(row.revokedAt)"
               @click="onRevokeRow(row)"
             >
@@ -519,7 +518,7 @@ onMounted(load);
 }
 
 .guide-list li::marker {
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 
 .snippets {

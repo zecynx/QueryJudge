@@ -157,7 +157,7 @@ function onSelect(): void {
 .mode-card__disabled-reason {
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
-  color: var(--warning);
+  color: var(--warning-on-tint);
   font-size: 11px;
   line-height: 1.5;
 }

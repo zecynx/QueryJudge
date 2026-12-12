@@ -974,6 +974,7 @@ describe("GET /api/projects/:id/judgments — admin drilldown", () => {
     reason: string | null;
     round_id: string;
     round_name: string;
+    query_id: string;
     query_text: string;
     product_title: string | null;
     created_at: string;

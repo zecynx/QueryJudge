@@ -289,7 +289,7 @@ watch(projectId, (id) => {
   gap: var(--space-3);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
 }
@@ -316,6 +316,7 @@ watch(projectId, (id) => {
   gap: var(--space-3);
   padding: var(--space-3);
   border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--surface-raised);
 }
 

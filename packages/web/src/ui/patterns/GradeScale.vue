@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useI18n } from "vue-i18n";
+
+const { t, te } = useI18n();
 
 const props = withDefaults(
   defineProps<{
@@ -16,15 +19,14 @@ const emit = defineEmits<{
   "update:modelValue": [value: number];
 }>();
 
-const gradeLabels = ["不相关", "弱相关", "部分满足", "完全满足"];
-
 const options = computed(() => {
   const levels = Number.isFinite(props.levels) ? Math.max(0, Math.floor(props.levels)) : 0;
   return Array.from({ length: levels }, (_, index) => index);
 });
 
 function labelFor(grade: number): string {
-  return gradeLabels[grade] ?? `等级 ${grade}`;
+  const key = `page.rating.gradeScale${grade}`;
+  return te(key) ? t(key) : t("page.rating.gradeFallback", { n: grade });
 }
 
 function heatClass(grade: number): string {
@@ -38,7 +40,7 @@ function select(grade: number): void {
 </script>
 
 <template>
-  <div class="grade-scale" role="group" aria-label="相关度判分">
+  <div class="grade-scale" role="group" :aria-label="t('page.rating.gradeScaleLabel')">
     <button
       v-for="grade in options"
       :key="grade"
@@ -117,22 +119,22 @@ function select(grade: number): void {
   border-color: var(--line-strong);
 }
 
-.grade-0:hover:not(:disabled) {
+.grade-0:not(.is-selected):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--grade-0) 48%, var(--line));
   background: color-mix(in srgb, var(--grade-0) 6%, var(--surface));
 }
 
-.grade-1:hover:not(:disabled) {
+.grade-1:not(.is-selected):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--grade-1) 48%, var(--line));
   background: color-mix(in srgb, var(--grade-1) 6%, var(--surface));
 }
 
-.grade-2:hover:not(:disabled) {
+.grade-2:not(.is-selected):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--grade-2) 48%, var(--line));
   background: color-mix(in srgb, var(--grade-2) 6%, var(--surface));
 }
 
-.grade-3:hover:not(:disabled) {
+.grade-3:not(.is-selected):hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--grade-3) 48%, var(--line));
   background: color-mix(in srgb, var(--grade-3) 6%, var(--surface));
 }

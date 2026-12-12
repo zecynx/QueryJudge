@@ -53,8 +53,8 @@ describe("logo assets (2026-12 official version)", () => {
 
   it("lockup is the official dark version trimmed to its artwork", () => {
     expect(lockup).toContain('viewBox="179 166 1396 219"');
-    expect(lockup).toContain("#FBFCFD");
-    expect(lockup).toContain("#68A8FD");
+    expect(lockup).toContain("#F8FAFC");
+    expect(lockup).toContain("#60A5FA");
     expect(lockup).not.toContain("<text");
     expect(lockup).not.toContain("@font-face");
   });
@@ -63,10 +63,10 @@ describe("logo assets (2026-12 official version)", () => {
 
   it("favicon is the new Q on a dark rounded tile", () => {
     expect(icon).toContain('viewBox="0 0 512 512"');
-    expect(icon).toContain('fill="#111113"');
+    expect(icon).toContain('fill="#12151B"');
     expect(icon).toContain('rx="112"');
-    expect(icon).toContain("#FBFCFD");
-    expect(icon).toContain("#68A8FD");
+    expect(icon).toContain("#F8FAFC");
+    expect(icon).toContain("#60A5FA");
   });
 
   it("light lockup is trimmed to its artwork and keeps the official colors", () => {
@@ -75,8 +75,8 @@ describe("logo assets (2026-12 official version)", () => {
     expect(light).not.toContain("<metadata>");
     expect(light).not.toContain("M0 0L2172 0L2172 724L0 724L0 0Z");
     expect(light).toContain("#042262");
-    expect(light).toContain("#0267FE");
-    expect(light).toContain("#76A7FD");
+    expect(light).toContain("#2563EB");
+    expect(light).toContain("#60A5FA");
   });
 
   it("leaves no references to the retired dark-tile icon", () => {

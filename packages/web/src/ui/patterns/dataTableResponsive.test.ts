@@ -138,4 +138,20 @@ describe("DataTable responsive", () => {
     expect(document.querySelector(".data-table__empty")!.textContent).toContain("暂无记录");
     app.unmount();
   });
+
+  it("hides the empty card copy while loading", async () => {
+    mockViewport(375);
+    const el = document.createElement("div"); document.body.appendChild(el);
+    const app = createApp(DataTable, {
+      columns,
+      rows: [],
+      emptyText: "暂无记录",
+      loading: true,
+    });
+    app.use(ElementPlus); app.mount(el);
+    await nextTick();
+    expect(document.querySelector(".data-table__empty")).toBeNull();
+    expect(document.querySelector(".data-table__loading")?.textContent).toContain("加载中");
+    app.unmount();
+  });
 });

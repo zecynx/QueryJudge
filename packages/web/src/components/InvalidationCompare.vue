@@ -115,7 +115,7 @@ function snapshotValue(snapshot: Snapshot | null, field: CompareField): string {
   padding: 2px 6px;
   margin: -2px -6px;
   background: var(--surface-raised);
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 .compare-image {
   width: 72px;

@@ -32,11 +32,6 @@ withDefaults(
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
-  transition: border-color var(--motion);
-}
-
-.metric-tile:hover {
-  border-color: var(--line-strong);
 }
 
 .metric-tile__label {
@@ -66,7 +61,7 @@ withDefaults(
 }
 
 .metric-tile--warning .metric-tile__value {
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 
 .metric-tile--danger .metric-tile__value {

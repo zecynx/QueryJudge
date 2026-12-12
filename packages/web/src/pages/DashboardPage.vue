@@ -524,7 +524,7 @@ onMounted(load);
               <MetricTile
                 :label="t('page.dashboard.kpi.tokenSavings')"
                 :value="healthTokenSavingsValue"
-                hint="级联节省模型调用"
+                :hint="t('page.dashboard.kpi.tokenSavingsHint')"
               />
             </div>
           </div>
@@ -761,7 +761,7 @@ onMounted(load);
 }
 
 .draft-banner__invalidations {
-  color: var(--warning, #b45309);
+  color: var(--warning-on-tint);
   font-size: 12px;
 }
 
@@ -882,7 +882,7 @@ onMounted(load);
 .round-row__focus {
   padding: 0 4px;
   border: 1px solid var(--accent);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   color: var(--accent);
   font-size: 10px;
   line-height: 1.4;
@@ -912,7 +912,7 @@ onMounted(load);
   width: 100%;
   height: 4px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
   background: var(--surface-hover);
 }
 

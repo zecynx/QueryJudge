@@ -107,8 +107,8 @@ html.dark {
   --accent-strong: #3B82F6;
   --accent-on-tint: #60A5FA;
   --accent-fill: #2563EB;
-  --accent-fill-hover: #3B82F6;
-  --accent-fill-active: #1D4ED8;
+  --accent-fill-hover: #1D4ED8;
+  --accent-fill-active: #1E40AF;
   --on-accent: #FFFFFF;
   --accent-soft: rgba(96, 165, 250, 0.14);
   --focus: #60A5FA;
@@ -131,7 +131,7 @@ html.dark {
   --warning-fill-active: #F59E0B;
   --on-warning: #0B0D11;
 
-  --grade-0: #71717A;
+  --grade-0: #94A3B8;
   --grade-1: #FB923C;
   --grade-2: #FACC15;
   --grade-3: #34D399;

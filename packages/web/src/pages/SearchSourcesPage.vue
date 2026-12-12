@@ -493,9 +493,8 @@ onMounted(() => {
             @confirm="onDeleteRow(row)"
           >
             <AppButton
-              variant="ghost"
+              variant="danger-ghost"
               size="sm"
-              class="row-action-danger"
               :loading="deletingId === row.id"
             >
               {{ t("page.searchSources.delete") }}

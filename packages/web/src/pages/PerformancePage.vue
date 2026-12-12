@@ -1711,7 +1711,7 @@ onMounted(() => {
 }
 
 .rate--warning {
-  color: var(--warning);
+  color: var(--warning-on-tint);
 }
 
 .rate--danger {

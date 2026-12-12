@@ -46,6 +46,6 @@ const color = computed(() => `var(--${props.tone})`);
 
 .app-progress :deep(.el-progress-bar__outer),
 .app-progress :deep(.el-progress-bar__inner) {
-  border-radius: 0;
+  border-radius: var(--radius-full);
 }
 </style>

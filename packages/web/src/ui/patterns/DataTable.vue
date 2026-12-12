@@ -256,7 +256,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
         </div>
       </article>
 
-      <div v-if="rows.length === 0" class="data-table__empty">
+      <div v-if="rows.length === 0 && !loading" class="data-table__empty">
         {{ emptyText }}
       </div>
     </div>
@@ -264,7 +264,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
     <el-table
       v-else
       :data="rows"
-      :empty-text="loading ? ' ' : emptyText"
+      :empty-text="loading ? '' : emptyText"
       :row-class-name="rowClassName"
       :row-key="rowKey || undefined"
       :default-sort="defaultSort"
@@ -441,6 +441,7 @@ function cardClass(row: Record<string, unknown>, index: number) {
 .data-table__empty {
   padding: 32px 16px;
   border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text-muted);
   font-size: 13px;

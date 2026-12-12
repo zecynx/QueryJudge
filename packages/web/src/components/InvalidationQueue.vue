@@ -395,12 +395,12 @@ onMounted(() => {
   font-size: 13px;
 }
 .reuse-button.reuse-button {
-  --el-button-text-color: var(--warning);
+  --el-button-text-color: var(--warning-on-tint);
   --el-button-border-color: var(--warning);
-  --el-button-hover-text-color: var(--warning);
+  --el-button-hover-text-color: var(--warning-on-tint);
   --el-button-hover-border-color: var(--warning);
   --el-button-hover-bg-color: var(--surface-hover);
-  --el-button-active-text-color: var(--warning);
+  --el-button-active-text-color: var(--warning-on-tint);
   --el-button-active-border-color: var(--warning);
 }
 .queue-cards {

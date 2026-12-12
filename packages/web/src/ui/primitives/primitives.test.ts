@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import ElementPlus from "element-plus";
 import { createApp, h, nextTick, type App as VueApp, type Component } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,6 +60,21 @@ describe("AppButton", () => {
 
     el.querySelector("button")?.click();
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("renders a persistent danger-ghost row action", async () => {
+    const source = readFileSync(
+      resolve(process.cwd(), "src/ui/primitives/AppButton.vue"),
+      "utf8",
+    );
+    const el = mount(AppButton, { variant: "danger-ghost" });
+    await nextTick();
+
+    const button = el.querySelector("button");
+    expect(button?.classList.contains("app-button--danger-ghost")).toBe(true);
+    expect(button?.classList.contains("el-button--danger")).toBe(false);
+    expect(source).toContain(".app-button--danger-ghost");
+    expect(source).toContain("--el-button-text-color: var(--danger-on-tint)");
   });
 });
 
@@ -192,13 +210,13 @@ describe("AppProgress", () => {
 });
 
 describe("AppProgress corners", () => {
-  it("overrides Element Plus pill radii with square corners", () => {
+  it("uses the shared full radius for the track and fill", () => {
     // Vitest does not process SFC styles, so happy-dom cannot compute this
     // scoped :deep rule. Assert the component contract at the source level.
-    const squareRule =
-      /\.app-progress\s*:deep\(\.el-progress-bar__outer\),\s*\.app-progress\s*:deep\(\.el-progress-bar__inner\)\s*\{\s*border-radius:\s*0;?\s*\}/;
+    const roundedRule =
+      /\.app-progress\s*:deep\(\.el-progress-bar__outer\),\s*\.app-progress\s*:deep\(\.el-progress-bar__inner\)\s*\{\s*border-radius:\s*var\(--radius-full\);?\s*\}/;
 
-    expect(appProgressSource).toMatch(squareRule);
+    expect(appProgressSource).toMatch(roundedRule);
   });
 });
 

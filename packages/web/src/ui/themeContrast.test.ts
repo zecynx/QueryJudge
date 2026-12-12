@@ -35,6 +35,18 @@ function blend(foreground: string, background: string, alpha: number): string {
 const tokens = readFileSync(resolve(process.cwd(), "src/ui/tokens.css"), "utf8");
 const theme = readFileSync(resolve(process.cwd(), "src/ui/theme.css"), "utf8");
 const dataTable = readFileSync(resolve(process.cwd(), "src/ui/patterns/DataTable.vue"), "utf8");
+const gradeBadge = readFileSync(resolve(process.cwd(), "src/ui/patterns/GradeBadge.vue"), "utf8");
+const warningSources = [
+  "src/pages/DashboardPage.vue",
+  "src/pages/ApiTokensPage.vue",
+  "src/pages/LlmConfigsPage.vue",
+  "src/pages/PerformancePage.vue",
+  "src/components/InvalidationCompare.vue",
+  "src/components/InvalidationQueue.vue",
+  "src/components/RoundReport.vue",
+  "src/ui/patterns/ModeCard.vue",
+  "src/ui/patterns/MetricTile.vue",
+].map((path) => readFileSync(resolve(process.cwd(), path), "utf8"));
 
 describe("theme contrast", () => {
   it("keeps light body and metadata text at AA", () => {
@@ -47,8 +59,18 @@ describe("theme contrast", () => {
   it("keeps filled buttons readable in both themes", () => {
     expect(contrast("#FFFFFF", "#2563EB")).toBeGreaterThanOrEqual(4.5);
     expect(contrast("#FFFFFF", "#1D4ED8")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#FFFFFF", "#3B82F6")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#FFFFFF", "#1E40AF")).toBeGreaterThanOrEqual(4.5);
     expect(contrast("#2563EB", "#0B0D11")).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps warning text at AA on light surfaces", () => {
+    expect(contrast("#C2410C", "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#C2410C", "#F1F3F6")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#C2410C", blend("#EA580C", "#FFFFFF", 0.1))).toBeGreaterThanOrEqual(4.5);
+    for (const source of warningSources) {
+      expect(source).not.toMatch(/(?<![\w-])color:\s*var\(--warning\)/);
+      expect(source).not.toMatch(/--el-button-(?:hover-|active-)?text-color:\s*var\(--warning\)/);
+    }
   });
 
   it("keeps status fills readable", () => {
@@ -69,8 +91,31 @@ describe("theme contrast", () => {
     for (const grade of ["#475569", "#DC2626", "#0369A1", "#15803D"]) {
       expect(contrast("#FFFFFF", grade)).toBeGreaterThanOrEqual(4.5);
     }
+    for (const grade of ["#94A3B8", "#FB923C", "#FACC15", "#34D399"]) {
+      expect(contrast("#0B0D11", grade)).toBeGreaterThanOrEqual(4.5);
+    }
     expect(contrast("#2563EB", "#FFFFFF")).toBeGreaterThanOrEqual(3);
     expect(contrast("#60A5FA", "#0B0D11")).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps grade badge text readable on its tinted background", () => {
+    expect(gradeBadge).toContain("color: var(--text)");
+    expect(gradeBadge).toContain("--grade-tone");
+    expect(gradeBadge).toContain("10%");
+    const lightGrades = ["#475569", "#DC2626", "#0369A1", "#15803D"];
+    for (const grade of lightGrades) {
+      for (const surface of ["#FFFFFF", "#F1F3F6"]) {
+        const tint = blend(grade, surface, 0.1);
+        expect(contrast("#0F172A", tint), `${grade} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    const darkGrades = ["#94A3B8", "#FB923C", "#FACC15", "#34D399"];
+    for (const grade of darkGrades) {
+      for (const surface of ["#12151B", "#191D26"]) {
+        const tint = blend(grade, surface, 0.1);
+        expect(contrast("#F8FAFC", tint), `${grade} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 
   it("keeps loading overlays readable in both themes", () => {
@@ -98,11 +143,14 @@ describe("theme contrast", () => {
       "--text-faint: #5D6B7E",
       "--accent: #2563EB",
       "--accent-fill: #2563EB",
+      "--accent-fill-hover: #1D4ED8",
       "--success: #15803D",
       "--warning: #EA580C",
+      "--warning-on-tint: #C2410C",
       "--danger: #DC2626",
       "--info: #64748B",
       "--grade-0: #475569",
+      "--grade-0: #94A3B8",
       "--grade-1: #DC2626",
       "--grade-2: #0369A1",
       "--grade-3: #15803D",

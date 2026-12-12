@@ -23,6 +23,7 @@ const { demo: isDemoInstance } = useDemoStatus();
 const isCompact = useIsCompact();
 const navOpen = ref(false);
 const navToggleRef = ref<HTMLButtonElement | null>(null);
+const mainRef = ref<HTMLElement | null>(null);
 
 const roles = computed(() => auth.user?.roles ?? []);
 const canManage = computed(() =>
@@ -33,7 +34,11 @@ const userInitial = computed(() => auth.user?.name?.trim().charAt(0).toUpperCase
 
 // A navigation drawer must never survive the navigation it triggered, and
 // the same open state is meaningless once the permanent sidebar returns.
-watch(() => route.fullPath, () => { navOpen.value = false; });
+// The main column owns scrolling now, so reset it when the route changes.
+watch(() => route.fullPath, () => {
+  navOpen.value = false;
+  mainRef.value?.scrollTo({ top: 0 });
+});
 watch(isCompact, (compact) => { if (!compact) navOpen.value = false; });
 
 onMounted(() => {
@@ -189,8 +194,10 @@ function onUserCommand(command: string): void {
         </el-menu>
       </el-aside>
       <el-main class="app-main">
-        <div v-if="isDemoInstance" class="demo-banner">{{ t("layout.demoBanner") }}</div>
-        <router-view :key="pageViewKey(route.params)" />
+        <div ref="mainRef" class="app-main__scroll">
+          <div v-if="isDemoInstance" class="demo-banner">{{ t("layout.demoBanner") }}</div>
+          <router-view :key="pageViewKey(route.params)" />
+        </div>
       </el-main>
     </el-container>
   </el-container>
@@ -337,6 +344,14 @@ function onUserCommand(command: string): void {
   width: var(--tap-primary);
   height: var(--tap-primary);
   padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+.header-token-button:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 .app-header :deep(.theme-toggle) {
   width: var(--tap-primary);
@@ -409,7 +424,8 @@ function onUserCommand(command: string): void {
   --el-menu-hover-bg-color: var(--surface-hover);
   --el-menu-text-color: var(--text);
   --el-menu-active-color: var(--accent-on-tint);
-  --el-menu-item-height: 34px;
+  --el-menu-item-height: var(--nav-item-height);
+  --el-menu-base-level-padding: 10px;
 }
 .app-menu :deep(.el-menu-item-group + .el-menu-item-group) {
   margin-top: var(--space-2);
@@ -421,19 +437,18 @@ function onUserCommand(command: string): void {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-faint);
   user-select: none;
   cursor: default;
 }
 .app-menu :deep(.el-menu-item) {
-  height: 34px;
-  line-height: 34px;
+  height: var(--nav-item-height);
+  line-height: var(--nav-item-height);
   margin: 2px 10px;
-  padding: 0 10px !important;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: 13.5px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--text-muted);
   transition:
     background var(--motion),
@@ -445,15 +460,22 @@ function onUserCommand(command: string): void {
 }
 .app-menu :deep(.el-menu-item.is-active) {
   background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
   color: var(--accent-on-tint);
   font-weight: 600;
 }
 .app-main {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  background: var(--bg);
+}
+.app-main__scroll {
+  box-sizing: border-box;
+  height: 100%;
   overflow-y: auto;
   padding: var(--page-pad);
-  background: var(--bg);
 }
 .demo-banner {
   margin: calc(-1 * var(--page-pad)) calc(-1 * var(--page-pad)) var(--space-4);

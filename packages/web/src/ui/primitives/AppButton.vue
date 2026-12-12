@@ -2,7 +2,7 @@
 import { ElButton } from "element-plus";
 import { computed } from "vue";
 
-type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
 type ButtonSize = "sm" | "md";
 
 const props = withDefaults(
@@ -103,5 +103,17 @@ const elSize = computed(() => (props.size === "sm" ? "small" : "default"));
   --el-button-text-color: var(--on-danger);
   --el-button-hover-text-color: var(--on-danger);
   --el-button-active-text-color: var(--on-danger);
+}
+
+.app-button--danger-ghost {
+  --el-button-bg-color: transparent;
+  --el-button-border-color: transparent;
+  --el-button-text-color: var(--danger-on-tint);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--danger) 10%, transparent);
+  --el-button-hover-border-color: color-mix(in srgb, var(--danger) 28%, transparent);
+  --el-button-hover-text-color: var(--danger-on-tint);
+  --el-button-active-bg-color: color-mix(in srgb, var(--danger) 16%, transparent);
+  --el-button-active-border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  --el-button-active-text-color: var(--danger-on-tint);
 }
 </style>

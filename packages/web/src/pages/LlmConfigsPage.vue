@@ -839,10 +839,9 @@ onUnmounted(stopPolling);
             >
               <template #reference>
                 <AppButton
-                  variant="ghost"
+                  variant="danger-ghost"
                   size="sm"
                   :loading="deletingId === config.id"
-                  class="roster-card__delete"
                 >
                   {{ t("page.llmConfigs.delete") }}
                 </AppButton>
@@ -1206,11 +1205,12 @@ onUnmounted(stopPolling);
   box-shadow: var(--shadow-card);
   transition: border-color var(--motion);
 }
-.roster-card:hover {
+.roster-card:hover:not(.roster-card--disabled) {
   border-color: var(--line-strong);
 }
 .roster-card--disabled {
-  opacity: 0.78;
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
 }
 .roster-card__head {
   display: flex;
@@ -1299,13 +1299,6 @@ onUnmounted(stopPolling);
   justify-content: space-between;
   gap: var(--space-3);
 }
-.roster-card__delete {
-  padding-left: 0;
-  color: var(--text-faint);
-}
-.roster-card__delete:hover {
-  color: var(--danger);
-}
 .roster-card__updated {
   color: var(--text-faint);
   font-family: var(--font-mono);
@@ -1344,7 +1337,7 @@ onUnmounted(stopPolling);
   font-size: 11px;
   color: var(--text-muted);
   background: var(--surface-hover);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .version-tag {
   margin-left: 8px;
@@ -1372,7 +1365,7 @@ onUnmounted(stopPolling);
   font-size: 13px;
   color: var(--text-muted);
   background: var(--surface-hover);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   white-space: pre-wrap;
 }
 .detail-desc {
@@ -1380,7 +1373,7 @@ onUnmounted(stopPolling);
 }
 .kappa-warning {
   font-size: 12px;
-  color: var(--warning);
+  color: var(--warning-on-tint);
   line-height: 1.4;
 }
 .calibration-alert {

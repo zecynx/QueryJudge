@@ -581,7 +581,7 @@ onMounted(() => {
   height: 10px;
 }
 .coverage-overturns {
-  color: var(--warning);
+  color: var(--warning-on-tint);
   font-size: 12px;
 }
 .report-drill {

@@ -304,7 +304,9 @@ describe("query library and query sets dark shell", () => {
 
     // ElTable also renders hidden-column clones without row data; click the
     // real fixed-column cell button in the body.
-    const deleteButton = [...el.querySelectorAll<HTMLButtonElement>(".app-button--danger")].find(
+    const deleteButton = [
+      ...el.querySelectorAll<HTMLButtonElement>(".app-button--danger-ghost"),
+    ].find(
       (button) => button.closest("td") !== null,
     );
     expect(deleteButton).toBeDefined();
